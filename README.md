@@ -5,6 +5,7 @@ Proyecto final · Bases de Datos No Relacionales · ITAM, Otoño 2026
 **Equipo:** Tamara Terroba Schnaas, Fernando Villalobos Betancourt
 
 **Profesor:** Marco Vasquez Bletran
+
 ---
 
 ## 1. Stream de datos
