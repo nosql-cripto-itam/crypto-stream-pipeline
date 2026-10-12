@@ -1,8 +1,9 @@
 # Monitor de mercado cripto en tiempo real
 
-Proyecto final · Bases de Datos No Relacionales (COM-22102-001) · ITAM, Otoño 2026
+Proyecto final · Bases de Datos No Relacionales · ITAM, Otoño 2026
 
 **Equipo:** Tamara Terroba Schnaas, Fernando Villalobos Betancourt
+
 **Profesor:** Marco Vasquez Bletran
 ---
 
