@@ -34,7 +34,7 @@ Marcas en las notas:
 | 9 | BTC es el menos volátil y se mueve con ETH (0.83) | B | 0:55 | 0:44 |
 | 10 | A más spread, más volatilidad (r = 0.98, n = 5) | B | 1:00 | 1:02 |
 | 11 | Un trade real, del JSON crudo a la conclusión | A | 0:55 | 0:49 |
-| 12 | Cada cifra es rastreable hasta su evento crudo | A/B | 0:30 | 0:33 |
+| 12 | Cada cifra es rastreable hasta su evento crudo | B | 0:30 | 0:33 |
 | | **Total** | | **11:00** | |
 
 ---
@@ -93,13 +93,23 @@ Esto demuestra que no perdimos nada de lo que Coinbase nos mandó; lo que pasa d
 
 ## 7. Seguridad: Cada componente solo puede hacer lo que necesita (A, 0:40)
 
-«[A] Activamos autenticación y autorización en Cassandra, creamos nuestro propio superusuario y borramos el rol por defecto. Cada componente usa el rol mínimo: el colector solo escribe, Spark solo lee y el rol de monitoreo solo puede leer una tabla, collector_status. Lo probamos al revés: intentar insertar como analytics debe fallar; resultado: 5 de 5 pruebas de integración pasan (4 negativas de permisos + 1 de ida y vuelta). La limitación es que no hay TLS de cliente; por eso los puertos solo escuchan en localhost.»
+«[A]
+En seguridad aplicamos el principio de mínimo privilegio: cada componente solo puede hacer lo que necesita. Activamos usuario y contraseña en Cassandra, creamos nuestro propio administrador y eliminamos el que viene de fábrica. [pausa] 
+Luego creamos un rol para cada componente: el colector solo puede escribir, Spark solo puede leer, y el monitoreo solo ve una tabla de estado, no los precios. Y lo comprobamos al revés: intentamos acciones prohibidas, como escribir con el rol de lectura o entrar con la contraseña de fábrica, y Cassandra las bloqueó; pasaron las 5 pruebas. 
+La limitación es que no ciframos las conexiones; por eso la base solo acepta conexiones desde la misma computadora.»
 
 ---
 
 ## 8. Spark: Spark limpia y agrega sin inventar valores (A, 1:05)
 
-«[A] Spark 3.5 lee la tabla con el conector 3.5.1. Bronze es la tabla tal cual, filtrada a la corrida de la captura: 16,266 de 16,504 filas; se excluyen la prueba de humo y los ticks de prueba. Silver pone tipos decimales explícitos y tiempo UTC, elimina duplicados por producto y trade_id, marca problemas de calidad y enriquece cada tick con el nombre y la categoría del activo, desde un catálogo estático. Lo inservible va a cuarentena con su motivo: aquí fueron 0 filas; no corregimos inventando valores. Gold arma 366 barras de 10 segundos, 29 de ellas vacías, que se quedan nulas en vez de rellenarse. Un detalle que importa: volume_24h nunca se suma, porque es una ventana móvil de Coinbase. La deduplicación eliminó 0 filas, lo esperado porque la clave de Cassandra ya hace idempotentes las escrituras, y hubo 0 banderas de calidad; el trabajo lo comprueba en lugar de suponerlo. [→ B] Con esas barras contestamos las preguntas del principio.»
+«[A] Para procesar usamos Spark, que lee de Cassandra con su conector oficial y organiza los datos en tres capas. Bronze es el dato tal cual: de las 16,504 filas de la tabla nos quedamos con las 16,266 de la captura real y descartamos las de prueba. [pausa] 
+
+En Silver limpiamos: convertimos los precios a decimales exactos, ponemos todo en hora UTC, quitamos duplicados y agregamos el nombre y la categoría de cada moneda desde un catálogo. Lo que no sirve va a cuarentena; solo que aquí no hubo nada.
+
+Gold resume todo en barras de 10 segundos con apertura, cierre, máximo, mínimo y spread. Cuando una moneda no tuvo operaciones en esos 10 segundos, la barra queda vacía en lugar de rellenarla. 
+Y un detalle: el volumen de 24 horas nunca lo sumamos, porque cada tick ya trae el acumulado del día. 
+
+[→ B] Con esas barras contestamos las preguntas del principio.»
 
 ---
 
@@ -121,9 +131,9 @@ Esto demuestra que no perdimos nada de lo que Coinbase nos mandó; lo que pasa d
 
 ---
 
-## 12. Cierre: Cada cifra es rastreable hasta su evento crudo (A/B, 0:30)
+## 12. Cierre: Cada cifra es rastreable hasta su evento crudo (B, 0:30)
 
-«[A/B] Para cerrar: cada cifra que mostramos es rastreable hasta su evento crudo, y la tolerancia a fallas la probamos deteniendo nodos. A la izquierda, los 10 requisitos, cada uno con la diapositiva que lo respalda y su evidencia en docs/VERIFICATION.md. A la derecha, lo que no resolvimos: ventana corta, el canal ticker puede agrupar operaciones, tres nodos en una sola máquina y sin TLS. Siguiente paso: captura más larga, nodos en máquinas distintas y alertas en tiempo real. Gracias.»
+«[B] Para cerrar: cada cifra que mostramos es rastreable hasta su evento crudo, y la tolerancia a fallas la probamos deteniendo nodos. A la izquierda, los 10 requisitos, cada uno con la diapositiva que lo respalda y su evidencia en docs/VERIFICATION.md. A la derecha, lo que no resolvimos: ventana corta, el canal ticker puede agrupar operaciones, tres nodos en una sola máquina y sin TLS. Siguiente paso: captura más larga, nodos en máquinas distintas y alertas en tiempo real. Gracias.»
 
 <!-- notas:fin -->
 
