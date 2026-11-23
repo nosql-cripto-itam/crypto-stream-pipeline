@@ -12,7 +12,7 @@ Archivo `data/journal/capture-*/20261123T18.ndjson`, línea 12354 (no versionado
 {"received_at":"2026-11-23T18:52:49.984971+00:00","connection":1,"raw":"{\"type\":\"ticker\",\"sequence\":140116589279,\"product_id\":\"BTC-USD\",\"price\":\"61285.26\",\"open_24h\":\"60667.55\",\"volume_24h\":\"16014.77465566\",\"low_24h\":\"60286.92\",\"high_24h\":\"64533.96\",\"volume_30d\":\"307430.45785062\",\"best_bid\":\"61285.25\",\"best_bid_size\":\"0.00032678\",\"best_ask\":\"61285.26\",\"best_ask_size\":\"0.19221200\",\"side\":\"buy\",\"time\":\"2026-11-23T18:52:49.937467Z\",\"trade_id\":1144508450,\"last_size\":\"0.00001899\"}"}
 ```
 
-En la línea 12359 del mismo diario, el `heartbeat` de BTC-USD a las 18:52:50Z trae `last_trade_id` = 1144508450. Coinbase confirma así que esta era su última operación en ese instante, de modo que no falta ninguna operación intermedia.
+En la línea 12359 del mismo diario, el `heartbeat` de BTC-USD a las 18:52:50Z trae `last_trade_id` = 1144508450, lo que confirma que esta era la última operación de Coinbase en ese instante. Que no falten operaciones intermedias se sostiene en otra evidencia: la cobertura de 1.0 de su barra (§4) y los 0 huecos de `trade_id` del colector (`evidence/collect_20261123T184518Z.json`). Ambas se limitan a lo que Coinbase entregó por el canal `ticker`.
 
 ## 1. Payload crudo de Coinbase (`raw_json`, guardado tal cual en Cassandra)
 

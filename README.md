@@ -30,7 +30,7 @@ Convención de este documento: una cifra aparece solo si tiene evidencia en `evi
 
 ## Objetivo y problema de negocio
 
-**Objetivo.** Construir un sistema que capture en tiempo real el mercado de cinco criptomonedas, lo almacene en una base NoSQL distribuida y tolerante a fallas, y lo transforme en información para decidir, de modo que cualquier cifra final pueda rastrearse hasta el evento crudo que la originó.
+**Objetivo.** Construir un sistema que capture en tiempo real el mercado de cinco criptomonedas, lo almacene en una base NoSQL distribuida y replicada (tolera la caída de un nodo; aquí los 3 nodos comparten un host), y lo transforme en información para decidir, de modo que cualquier cifra final pueda rastrearse hasta el evento crudo que la originó.
 
 **Problema de negocio.** El mercado cripto opera 24/7 y su precio cambia varias veces por segundo. Una mesa de riesgo o un analista necesita responder, con datos propios y verificables:
 
@@ -128,7 +128,7 @@ Volumen esperado: a ~42 ev/s son ~3.6 millones de filas por día. Con la tasa de
 ### 1.5 Por qué Cassandra
 
 - La carga es **casi pura escritura** de series de tiempo con una consulta operativa conocida de antemano («los ticks más recientes de un producto»). Cassandra escribe en memtable + commit log (sin leer antes de escribir) y su modelo por consulta encaja con esa forma de acceso.
-- **Sin punto único de falla:** todos los nodos aceptan lecturas y escrituras; con RF=3 y QUORUM se tolera un nodo caído.
+- **Sin punto único de falla a nivel de nodo Cassandra (no de host):** todos los nodos aceptan lecturas y escrituras; con RF=3 y QUORUM se tolera un nodo caído. En este despliegue los 3 nodos comparten un host, así que no hay dominios de falla reales.
 - **Escalado horizontal:** agregar nodos redistribuye rangos de tokens sin rediseñar el esquema.
 - Escrituras **idempotentes** por clave primaria: reenviar un evento sobrescribe la misma fila con los mismos valores, así que el reintento y el *replay* no duplican.
 - Descartamos un documental (MongoDB) porque no necesitamos consultas *ad hoc* sobre documentos anidados, y un almacén clave-valor (Redis) porque no ofrece historia durable ni rangos ordenados por tiempo.
@@ -174,7 +174,7 @@ Más detalle de componentes en [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 ```mermaid
 flowchart LR
     CB["Coinbase Exchange<br/>WebSocket ticker + heartbeat"] --> COL["Colector Python 3.12<br/>asyncio"]
-    COL -->|"1. append + fsync"| J[("Diario NDJSON<br/>data/journal/")]
+    COL -->|"1. append (fsync cada ~1 s)"| J[("Diario NDJSON<br/>data/journal/")]
     COL -->|"2. cola acotada"| WR["Escritor async<br/>INSERT preparado, idempotente"]
     WR -->|"LOCAL_QUORUM"| CASS[("Cassandra 5.0<br/>3 nodos, RF=3")]
     J -->|"cb replay"| CASS
@@ -255,7 +255,7 @@ Decisiones:
 
 ## Ingesta y confiabilidad
 
-Principio **journal-first**: cada frame se escribe primero en el diario NDJSON durable y solo después se encola para Cassandra.
+Principio **journal-first**: cada frame se anexa primero al diario NDJSON y solo después se encola para Cassandra. El diario se sincroniza a disco (fsync) cada ~1 s, así que un `kill -9` puede perder como máximo ~1 s de diario (no probado aquí).
 
 1. **Lector WebSocket** (asyncio): nunca espera a la base, porque Coinbase desconecta a los consumidores lentos. Reconexión con *backoff* exponencial acotado y *jitter*.
 2. **Diario NDJSON:** una línea por frame con `received_at` y `connection` separados del payload crudo (`raw`). Es la fuente de verdad de «lo recibido».
@@ -264,7 +264,7 @@ Principio **journal-first**: cada frame se escribe primero en el diario NDJSON d
 5. **Recuperación:** `cb replay --journal …` reenvía el diario (idempotente); `cb reconcile --journal …` comprueba que **todo ticker válido del diario está en Cassandra**.
 6. **Validación:** cada ticker se valida (campos requeridos, decimales estrictos, tiempo con zona horaria); los inválidos se cuentan por motivo. Se miden huecos, duplicados y desorden de `trade_id` por producto, contrastados con `heartbeat.last_trade_id`.
 
-Prueba de humo con el stream real ([`evidence/collect_20261123T184440Z.json`](evidence/collect_20261123T184440Z.json), 2026-11-23 18:44:40Z, 20.1 s): 237 tickers válidos → 237 escritos a `LOCAL_QUORUM`, 0 reintentos, 0 pendientes, 0 huecos de `trade_id`; latencia de escritura p50 17.3 ms, p95 68.7 ms, p99 93.3 ms; profundidad máxima de cola 16. Después, `cb latest --products BTC-USD` leyó de vuelta BTC-USD a 61,247.57 USD (`trade_id` 1144501541).
+Prueba de humo con el stream real ([`evidence/collect_20261123T184440Z.json`](evidence/collect_20261123T184440Z.json), 2026-11-23 18:44:40Z, 20.1 s): 237 tickers válidos → 237 escritos a `LOCAL_QUORUM`, 0 reintentos, 0 pendientes, 0 huecos de `trade_id`; latencia de escritura p50 17.3 ms, p95 68.7 ms, p99 93.3 ms; profundidad máxima de cola 16. Después, `cb latest --products BTC-USD` leyó de vuelta el último tick de BTC-USD (`trade_id` 1144501541, igual al último `trade_id` de BTC-USD en esa evidencia). La salida se vio en consola y no se archivó.
 
 Resultados de la captura real ([`evidence/collect_20261123T184518Z.json`](evidence/collect_20261123T184518Z.json), corrida `collect-20261123T184518Z`, 2026-11-23 18:45:18Z–18:57:18Z, 720.1 s):
 
@@ -277,7 +277,7 @@ Resultados de la captura real ([`evidence/collect_20261123T184518Z.json`](eviden
 | Escritos en vivo a `LOCAL_QUORUM` | 15,306; 960 rechazados tras reintentos (los dos nodos caídos) y marcados pendientes |
 | Latencia de escritura en vivo | p50 7.1 ms, p95 35.5 ms, p99 55.4 ms; profundidad máxima de cola 346 |
 | `cb reconcile` antes del replay | 15,306 de 16,266 en Cassandra, **960 faltantes** ([`evidence/reconcile_capture_before_replay.json`](evidence/reconcile_capture_before_replay.json)) |
-| `cb replay` (idempotente, concurrencia 64) | 16,266 filas reenviadas en 14.0 s (≈1,162 escrituras/s), 0 fallos ([`evidence/replay_capture.json`](evidence/replay_capture.json)) |
+| `cb replay` (idempotente, concurrencia 64) | 16,266 filas reenviadas en 15.5 s (≈1,051 escrituras/s), 0 fallos. Es el segundo replay; el primero, de ≈1,162/s, no quedó archivado porque su evidencia se sobrescribió. ([`evidence/replay_capture.json`](evidence/replay_capture.json)) |
 | `cb reconcile` después del replay | **16,266 de 16,266, 0 faltantes**, coincide por producto ([`evidence/reconcile_capture.json`](evidence/reconcile_capture.json)) |
 | Idempotencia | tras dos *replays* completos, la corrida sigue con 16,266 filas = tickers únicos del diario ([`evidence/capture_row_counts.json`](evidence/capture_row_counts.json)) |
 | Un nodo detenido | `cb-cassandra-3` detenido ~70 s (18:46:17.9Z–18:47:28.3Z): los contadores del colector pasaron de 1,305 a 3,010 recibidos, todos escritos, 0 pendientes, 0 reintentos ([`evidence/cassandra_node_down.txt`](evidence/cassandra_node_down.txt)) |
@@ -304,8 +304,8 @@ Hallazgo de la prueba de dos nodos: el error final fue `Unauthorized … Cannot 
 
 - `cb setup-db` es idempotente: replica `system_auth` a NTS `dc1:3` (con `nodetool repair --full system_auth` en los 3 nodos), crea `cb_admin`, elimina el rol `cassandra`, aplica el esquema y otorga los permisos.
 - `cb_ingest` también tiene `MODIFY` sobre `crypto_load`, un keyspace con el mismo esquema reservado para pruebas de carga, para no mezclarlas con la captura real.
-- **Verificado** ([`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json)): `system_auth` en NTS `dc1:3`, roles y permisos otorgados, rol por defecto `cassandra` eliminado y su inicio de sesión **rechazado**.
-- **Pruebas negativas** (`uv run pytest -m integration`, 5 pasan; detalle en [`docs/VERIFICATION.md`](docs/VERIFICATION.md)): `cb_analytics` no puede hacer `INSERT` ni `DROP`; `cb_monitor` y `cb_ingest` no pueden leer los ticks; `cassandra/cassandra` y una contraseña incorrecta son rechazados.
+- **Verificado:** [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json) es una re-ejecución idempotente como `cb_admin` y muestra `system_auth` en NTS `dc1:3` y los permisos otorgados. Que el rol por defecto `cassandra` se eliminó, y que su inicio de sesión es **rechazado**, lo verifican las pruebas de integración (`uv run pytest -m integration`).
+- **Pruebas negativas** (`uv run pytest -m integration`: 5 pasan, 4 negativas de permisos y 1 de ida y vuelta con idempotencia; detalle en [`docs/VERIFICATION.md`](docs/VERIFICATION.md)): `cb_analytics` no puede hacer `INSERT` ni `DROP`; `cb_monitor` y `cb_ingest` no pueden leer los ticks; `cassandra/cassandra` y una contraseña incorrecta son rechazados.
 - Sin TLS de cliente (limitación documentada); mitigación: puertos solo en `127.0.0.1`.
 
 ---
@@ -371,7 +371,7 @@ Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria 
 | Clúster Cassandra | `docker compose up -d --wait` | verificado |
 | Roles y esquema | `uv run cb setup-db` | verificado |
 | Captura real (12 min) | `uv run cb collect --seconds 720` | verificado |
-| Respaldo NDJSON para Spark | `uv run cb export` | verificado: 16 505 filas de todas las corridas (`evidence/export_check.json`). Spark no lo usó: leyó vía SCC. |
+| Respaldo NDJSON para Spark | `uv run cb export` | verificado: 16 505 filas de todas las corridas (`evidence/export_check.json`): 16 266 de la captura, 237 de la prueba de humo y 2 filas `ZZTEST-USD` de dos ejecuciones de las pruebas de integración. Spark no lo usó: leyó vía SCC. |
 | Reenviar pendientes | `uv run cb replay --journal data/journal/<corrida>` | verificado |
 | Conciliar diario vs Cassandra | `uv run cb reconcile --journal data/journal/<corrida>` | verificado |
 | Último precio | `uv run cb latest --products BTC-USD` | verificado |
@@ -395,7 +395,7 @@ El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`
 | 1 | Stream real, ≥10 atributos, ≥1 ev/s | [`evidence/probe_20261123T163130Z.json`](evidence/probe_20261123T163130Z.json): 16 atributos + `type`, 42.1 ev/s | passed |
 | 2 | NoSQL distribuida con replicación y sharding | [`evidence/cassandra_distribution.txt`](evidence/cassandra_distribution.txt): 3 nodos UN, NTS `dc1:3`, réplicas en 3 nodos; [`evidence/cassandra_node_down.txt`](evidence/cassandra_node_down.txt): escrituras a QUORUM sin pendientes con un nodo DN | passed |
 | 3 | Procesamiento OLAP | [`results/etl_summary.json`](results/etl_summary.json): Spark 3.5.8 + SCC 3.5.1 leyó Cassandra y escribió Parquet bronze/silver/gold | passed |
-| 4 | Controles de acceso | [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json): roles y permisos; login de `cassandra` rechazado; `uv run pytest -m integration`: 5 pruebas negativas pasan | passed |
+| 4 | Controles de acceso | [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json): roles y permisos; login de `cassandra` rechazado; `uv run pytest -m integration`: 5 pruebas pasan (4 negativas de permisos) | passed |
 | 5 | Ingesta directa del stream | [`evidence/collect_20261123T184518Z.json`](evidence/collect_20261123T184518Z.json): 12 min del WebSocket en vivo, 16,266 tickers válidos escritos a `LOCAL_QUORUM` (tras *replay*, [`evidence/reconcile_capture.json`](evidence/reconcile_capture.json)) | passed |
 | 6 | Consultas operativas | [`evidence/cassandra_latest_latency.json`](evidence/cassandra_latest_latency.json): último precio p50 7.1 ms / p99 19.9 ms a `LOCAL_QUORUM` (n = 1,000) | passed |
 | 7 | Rendimiento medido y resiliencia | sonda 42.1 ev/s; captura de 12 min 22.6 ev/s con escritura p50 7.1 ms; carga 1,096.6 escrituras/s ([`evidence/cassandra_load_replay.json`](evidence/cassandra_load_replay.json)); un nodo caído sin pendientes; dos nodos caídos → 960 pendientes recuperados por `cb replay`; `cb reconcile` 0 faltantes | passed |

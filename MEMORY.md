@@ -11,7 +11,7 @@ Actualizado: 2026-11-23, sprint de entrega (12:30–14:00 CST). Es un registro d
 - **Colector:** **hecho y verificado.**
   - Comandos: `cb collect`, `replay`, `reconcile`, `latest [--bench]`, `export`.
   - Captura real de 12 min: ver `evidence/collect_*.json` y `evidence/reconcile_capture*.json`.
-  - Se probó con 1 nodo caído (sin pérdida a LOCAL_QUORUM) y con 2 nodos caídos (pendientes recuperados con replay).
+  - Se probó con 1 nodo caído (0 pendientes entre diario y Cassandra durante ~70 s, en un solo host) y con 2 nodos caídos (pendientes recuperados con replay).
 - **Spark:** hecho y verificado.
   - Spark 3.5.8 + SCC 3.5.1 leen de Cassandra (`compose.spark.yaml`, `spark_jobs/`).
   - Silver = 16 266 filas, igual a la captura; gold de 366 barras de 10 s.

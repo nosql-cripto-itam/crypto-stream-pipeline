@@ -79,7 +79,9 @@ erDiagram
 - Último precio: cubeta actual `LIMIT 1` y, si está vacía, la anterior (≤2 lecturas puntuales).
 - Esquema completo en [`cql/schema.cql`](../cql/schema.cql).
 
-## Escritura con tolerancia a fallas
+## Escritura con un nodo caído y recuperación por diario
+
+Nota: los 3 nodos comparten un host Docker, así que la prueba demuestra el comportamiento del quórum, no tolerancia a fallas de hardware.
 
 ```mermaid
 stateDiagram-v2

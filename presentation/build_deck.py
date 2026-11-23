@@ -600,7 +600,7 @@ s = new_slide(
     "Del WebSocket al análisis, con el diario como respaldo",
     (
         "Este es el flujo completo. El colector en Python lee el WebSocket y lo primero que hace con "
-        "cada frame es escribirlo en un diario NDJSON durable; solo después lo encola. Un escritor "
+        "cada frame es anexarlo a un diario NDJSON, que se sincroniza a disco cada segundo; solo después lo encola. Un escritor "
         "asíncrono inserta en Cassandra con sentencias preparadas e idempotentes a LOCAL_QUORUM. "
         "Si Cassandra no responde o la cola se llena, el frame queda pendiente y cb replay lo reenvía "
         "desde el diario; cb reconcile compara diario contra Cassandra. Spark 3.5, con el conector "

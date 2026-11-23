@@ -63,7 +63,7 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 - **Throughput** (`evidence/cassandra_load_replay.json`):
   - Replay del diario del probe (25 260 tickers) a `crypto_load`.
   - Resultado: 1 096.6 escrituras/s a LOCAL_QUORUM, desde un solo cliente Python con concurrencia 128. p50 91 ms, p99 273 ms, 0 fallos.
-  - Es prueba de carga con datos reales del probe, no con la captura. Subir la concurrencia aumentó la latencia sin subir el throughput, lo que apunta a un límite del cliente, no del clúster (no se midió más).
+  - Es prueba de carga con datos reales del probe, no con la captura. Comparación con datos distintos: el replay de la captura, con concurrencia 64, dio 1 051/s y p50 49 ms (`evidence/replay_capture.json`); este, con 128, dio 1 097/s y p50 91 ms. Duplicar la concurrencia casi no subió el throughput y duplicó la latencia, lo que indica saturación. No se aisló si fue del cliente o del host compartido.
 - **Consulta operativa** (`evidence/cassandra_latest_latency.json`): precio más reciente con a lo sumo 2 lecturas puntuales, n = 1000 por nivel.
   - LOCAL_ONE: p50 5.5 ms, p99 21.3 ms.
   - LOCAL_QUORUM: p50 7.1 ms, p99 19.9 ms.
@@ -90,7 +90,7 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 - **5 análisis** (`results/analytics_summary.md`, `results/q*.csv`, `docs/img/q*.png`):
   1. **Volatilidad realizada:** desviación estándar de los retornos logarítmicos de 10 s. BTC 2.31 bps, ETH 3.01, XRP 3.62, SOL 3.91 (n=72), DOGE 4.88 (n=29).
   2. **Correlación por pares** sobre barras alineadas, sin forward-fill: BTC–ETH 0.83 y el resto entre 0.68 y 0.74 (n=72). Los pares con DOGE dan 0.47–0.60 con n=29.
-  3. **Movimientos abruptos** (z contra las 30 barras previas, umbral |z|>3): **ninguno** en la ventana. El máximo fue |z|=2.58 (XRP).
+  3. **Movimientos abruptos** (z contra hasta 30 retornos previos, mínimo 20; umbral |z|>3): **ninguno** en la ventana. El máximo fue |z|=2.58 (XRP).
   4. **Spread relativo (bps), mediana:** BTC 0.0033 (la mitad de las cotizaciones con spread de un tick), ETH 0.69, XRP 1.05, SOL 1.37, DOGE 3.50. Correlación entre spread y volatilidad de 0.984 entre los 5 activos: descriptiva, con n=5.
   5. **Cruces SMA 6/18:** BTC 7, ETH 5, SOL 3, DOGE 3, XRP 2.
 - **Traza** (`docs/TRACE.md`): BTC-USD `trade_id` 1144508450.

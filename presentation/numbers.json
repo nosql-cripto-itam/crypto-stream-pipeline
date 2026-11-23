@@ -70,7 +70,7 @@
     "ventana": "2026-11-23 18:45:18Z–18:57:18Z (720 s)",
     "escritos_en_vivo": 15306,
     "rechazados_a_pendiente": 960,
-    "replay_escrituras_por_s": 1162,
+    "replay_escrituras_por_s": 1051,
     "huecos_trade_id": 0,
     "escritura_p50_ms": 7.1,
     "escritura_p95_ms": 35.5,
@@ -78,7 +78,7 @@
     "filas_tras_dos_replays": 16266
   },
   "seguridad": {
-    "pruebas_negativas": "5 de 5 pasan (uv run pytest -m integration)"
+    "pruebas_negativas": "5 de 5 pruebas de integración pasan (4 negativas de permisos + 1 de ida y vuelta)"
   },
   "spark": {
     "filas_bronze": 16266,
