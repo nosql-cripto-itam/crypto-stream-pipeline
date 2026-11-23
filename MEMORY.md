@@ -20,11 +20,11 @@ Actualizado: 2026-11-23. Es un registro de estado, no un diario: reescribir, no 
 - Pruebas del starter: 5/5 OK desde la raíz; fallan desde otro cwd (ver `docs/provenance/STARTER.md`).
 - Cassandra del curso: 5.0.9, 3 nodos, `dc1`, auth activa, datos en bind mounts de `labs-setup/cassandra/mount/` (contiene `blog_red`; `START_FROM_SCRATCH=True` los borra). Contenedores detenidos.
 - Spark del curso: 4.1.2 / Scala 2.13, sin conector Cassandra; el conector oficial no tiene versión para Spark 4.x (último 3.5.1).
+- Carga de instrucciones (Claude Code 2.1.330, `claude -p`, herramientas desactivadas): con `CLAUDE.md` que importa `@AGENTS.md` y `@MEMORY.md`, ambos se cargan; un directorio con solo `AGENTS.md` (marcador secreto) **no** se cargó, así que el import es necesario.
 - Host: Python 3.12.3, Java 21 (no sirve para Spark 3.5), 12 CPU, 15 GiB RAM.
 
 ## Supuestos / no verificados
 
-- Que Claude Code 2.1.330 solo lee `AGENTS.md` si no existe `CLAUDE.md` (dicho por la documentación según un subagente; no probado localmente). La importación `@AGENTS.md` funciona en cualquier caso.
 - Tag exacto de la imagen `apache/spark:3.5.x-scala2.12-java17-python3-ubuntu` y su versión de Python.
 - Comportamiento de SCC con `host:port` de contacto y descubrimiento de pares (`peers_v2`): probar en el paso 4.
 

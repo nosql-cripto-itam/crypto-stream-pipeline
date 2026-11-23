@@ -29,3 +29,10 @@ Más allá del fallo, es un riesgo de reproducibilidad: cualquier paquete que RO
 ## L6. El conector oficial Spark↔Cassandra no soporta el Spark 4 del curso
 El último release de `spark-cassandra-connector` es 3.5.1 (Spark 3.5); el PR para Spark 4.1 sigue abierto sin fusionar. El Spark del curso es 4.1.2 / Scala 2.13 y su red no alcanza al clúster Cassandra.
 **Aplicar:** verificar compatibilidad del conector antes de elegir la versión de Spark, no después.
+
+## L7. AGENTS.md solo no se carga en Claude Code 2.1.330; la afirmación de un resumen de la documentación era incorrecta
+Un subagente resumió la documentación como «Claude Code lee `AGENTS.md` de forma nativa si no hay `CLAUDE.md`». Se probó en el equipo (`claude -p --model haiku --tools ""`, preguntando por un marcador secreto sin permitir leer archivos):
+- Proyecto con `CLAUDE.md` → `@AGENTS.md` y `@MEMORY.md`: ambos visibles.
+- Directorio con solo `AGENTS.md`: marcador **no** visible.
+La prueba cubre el modo headless de esta versión; no descarta que otra configuración lo habilite.
+**Aplicar:** no confiar en resúmenes de documentación para comportamiento de la herramienta; verificar con una prueba de marcador. Mantener `@AGENTS.md` en `CLAUDE.md`.
