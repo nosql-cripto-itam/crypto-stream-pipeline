@@ -4,8 +4,8 @@ Actualizado: 2026-11-23. Es un registro de estado, no un diario: reescribir, no 
 
 ## Estado actual
 
-- **Hecho:** repositorio git local (rama `main`, sin remoto); starter incorporado y etiquetado `starter-baseline`; `docs/provenance/STARTER.md`; proyecto `uv` con `uv.lock` (Python 3.12, websockets 16.1.1, cassandra-driver 3.30.1, ruff 0.17.6, pytest 9.2.0); `AGENTS.md`, `CLAUDE.md`, `LESSONS.md`.
-- **En curso:** paso 2 del plan (Project OS) → paso 3 (refactor del probe en `ticker` / `feed` / `probe`).
+- **Hecho:** repositorio git local (rama `main`) integrado con el historial de `nosql-cripto-itam/crypto-stream-pipeline` (remoto `origin`, destino confirmado por el usuario el 2026-11-23; merge local `7090030`, README remoto conservado tal cual; **nada publicado**); starter incorporado y etiquetado `starter-baseline`; `docs/provenance/STARTER.md`; proyecto `uv` con `uv.lock` (Python 3.12, websockets 16.1.1, cassandra-driver 3.30.1, ruff 0.17.6, pytest 9.2.0); `AGENTS.md`, `CLAUDE.md`, `LESSONS.md`.
+- **En curso:** paso 3 (refactor del probe): módulos `ticker`, `continuity`, `feed`, `journal`, `probe`, `cli` escritos y validados con una ventana real de 20 s (1389 tickers, 16 atributos sin `type`, 0 huecos); **faltan pruebas** (unitarias, propiedades, contrato, transporte con servidor falso), retirar `scripts/`, `tests/test_probe.py` y `requirements.txt` del starter, y la captura real de 10 min.
 - **Plan aprobado:** `/home/fvillalobos/.claude/plans/pasted-content-id-e470-coinba-unified-flame-of-70136212-41c7-4799-a499-2d0b7951bdc4.md`.
 
 ## Decisiones confirmadas (del usuario, 2026-11-23)
@@ -30,8 +30,8 @@ Actualizado: 2026-11-23. Es un registro de estado, no un diario: reescribir, no 
 
 ## Bloqueos
 
-- **Sin permiso de escritura** en `nosql-cripto-itam/crypto-stream-pipeline` (acceso solo lectura). Pedir a Tamara / admin de la organización, o decidir repo alterno. No se hará push sin autorización.
-- El README de ese repositorio es solo de Binance (sin las 8 preguntas de la etapa 1).
+- **Sin permiso de escritura** en `nosql-cripto-itam/crypto-stream-pipeline` (verificado 2026-11-23: `push:false`). Publicar requiere que Tamara/admin otorguen Write, o un fork + PR (que el usuario debe autorizar). Hasta entonces, todo queda local; un push a `main` sería fast-forward.
+- El README de ese repositorio es solo de Binance y no tiene redactadas las 8 preguntas de la etapa 1 como tales; hay que reescribirlo para Coinbase (commit visible, sin perder los 8 temas).
 
 ## Siguiente acción
 

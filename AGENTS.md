@@ -8,7 +8,7 @@ El enunciado vigente está en `Proyecto Final.pdf` (5 etapas; repositorio 40 %, 
 
 - Alcance de escritura: **solo este directorio**. `../labs-setup`, `../homework` y `../hadoop-validation` son de solo lectura: no modificarlos, no reiniciar ni recrear sus contenedores, no borrar sus volúmenes ni sus carpetas `mount/`.
 - La infraestructura propia vive en `compose.yaml` (proyecto `coinbase-pipeline`, contenedores `cb-*`, puertos 19xxx en 127.0.0.1). No reutilizar nombres ni puertos del curso (`cassandra-node-*`, 9041–9043).
-- Sin `git push`, sin publicar, sin crear remotos y sin `docker compose down -v` / `docker volume rm` salvo autorización explícita.
+- `origin` = `nosql-cripto-itam/crypto-stream-pipeline` (destino confirmado por el usuario; la cuenta local tiene solo lectura). Sin `git push`, sin forks ni PRs, sin cambiar permisos del repo y sin `docker compose down -v` / `docker volume rm` salvo autorización explícita. No reescribir historial ya publicado.
 - Commits: identidad solo del usuario local; sin `Co-Authored-By` ni atribución a IA.
 - No versionar secretos (`.env`), capturas crudas (`data/`) ni JARs (`*.jar`).
 

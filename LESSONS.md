@@ -36,3 +36,7 @@ Un subagente resumió la documentación como «Claude Code lee `AGENTS.md` de fo
 - Directorio con solo `AGENTS.md`: marcador **no** visible.
 La prueba cubre el modo headless de esta versión; no descarta que otra configuración lo habilite.
 **Aplicar:** no confiar en resúmenes de documentación para comportamiento de la herramienta; verificar con una prueba de marcador. Mantener `@AGENTS.md` en `CLAUDE.md`.
+
+## L8. Integrar un historial ajeno: fusionar, no reescribir
+El repo destino (4 commits de otra integrante) y el trabajo local no compartían historia. Se hizo `git merge origin/main --allow-unrelated-histories`, con un único conflicto (`README.md`, add/add) resuelto conservando la versión remota byte a byte. Así la etiqueta `starter-baseline` sigue válida y un futuro push a `main` es fast-forward, sin `--force`.
+**Aplicar:** ante un repo con trabajo previo de otras personas, fusionar y editar sus archivos en commits visibles, nunca reemplazarlos.
