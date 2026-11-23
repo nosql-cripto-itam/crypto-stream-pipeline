@@ -1,103 +1,450 @@
 # Monitor de mercado cripto en tiempo real
 
-Proyecto final · Bases de Datos No Relacionales · ITAM, Otoño 2026
+Proyecto final · Bases de Datos No Relacionales (COM-22102-001) · ITAM, otoño 2026
 
 **Equipo:** Tamara Terroba Schnaas, Fernando Villalobos Betancourt
-
 **Profesor:** Marco Vasquez Bletran
+
+> **Flujo:** Coinbase Exchange WebSocket (`ticker` + `heartbeat`) → colector Python (diario NDJSON primero) → Cassandra 5.0 (3 nodos, RF=3) → Spark 3.5 + Spark Cassandra Connector 3.5.1 → Parquet (bronze / silver / quarantine / gold) → 5 consultas analíticas → CSV en `results/` y gráficas en `docs/img/`.
+
+Convención de este documento: una cifra aparece solo si tiene evidencia en `evidence/` o en [`docs/VERIFICATION.md`](docs/VERIFICATION.md). Lo que aún no se ha ejecutado se marca **pendiente**, y los comandos no comprobados de extremo a extremo se marcan *a confirmar*.
+
+## Contenido
+
+1. [Objetivo y problema de negocio](#objetivo-y-problema-de-negocio)
+2. [Etapa 1: el stream de datos y el diseño NoSQL](#etapa-1-el-stream-de-datos-y-el-diseño-nosql)
+3. [Arquitectura](#arquitectura)
+4. [Modelo de datos (CQL)](#modelo-de-datos-cql)
+5. [Ingesta y confiabilidad](#ingesta-y-confiabilidad)
+6. [Seguridad y control de acceso](#seguridad-y-control-de-acceso)
+7. [Procesamiento con Spark](#procesamiento-con-spark)
+8. [Análisis](#análisis)
+9. [Trazabilidad](#trazabilidad)
+10. [Reproducción](#reproducción)
+11. [Matriz requisito → evidencia](#matriz-requisito--evidencia)
+12. [Limitaciones](#limitaciones)
+13. [Estructura del repositorio](#estructura-del-repositorio)
+14. [Créditos](#créditos)
 
 ---
 
-## 1. Stream de datos
+## Objetivo y problema de negocio
 
-### Enlaces
+**Objetivo.** Construir un sistema que capture en tiempo real el mercado de cinco criptomonedas, lo almacene en una base NoSQL distribuida y tolerante a fallas, y lo transforme en información para decidir, de modo que cualquier cifra final pueda rastrearse hasta el evento crudo que la originó.
 
-- Documentación de los WebSocket Market Streams de Binance (Spot): https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams
-- Stream utilizado: `<símbolo>@ticker` (Individual Symbol Ticker Stream)
-- Endpoint: `wss://stream.binance.com:9443`
-- Conexión combinada (varios símbolos en una sola conexión):
-  `wss://stream.binance.com:9443/stream?streams=btcusdt@ticker/ethusdt@ticker/...`
+**Problema de negocio.** El mercado cripto opera 24/7 y su precio cambia varias veces por segundo. Una mesa de riesgo o un analista necesita responder, con datos propios y verificables:
 
-### Símbolos suscritos
+| Pregunta | Uso | Análisis |
+|---|---|---|
+| ¿Qué activo es más volátil? | dimensionar posiciones y límites de riesgo | volatilidad realizada |
+| ¿Los activos se mueven juntos? | diversificación | correlación de retornos alineados |
+| ¿Cuándo hay un salto anómalo? | alertas | movimientos abruptos (z-score) |
+| ¿Cuánto cuesta operar? | costo de ejecución y liquidez | spread relativo bid-ask |
+| ¿En qué régimen está el precio? | contexto de tendencia | cruce de medias SMA/EMA |
 
-| Símbolo | Moneda |
+Para responderlas hace falta ingesta continua **sin pérdida silenciosa**, una base optimizada para **escrituras de series de tiempo** y un procesamiento analítico **reproducible**.
+
+---
+
+## Etapa 1: el stream de datos y el diseño NoSQL
+
+### 1.1 Fuente, enlaces y autoría
+
+- **Proveedor:** Coinbase Exchange. Los datos salen de su motor de emparejamiento: reflejan operaciones reales dentro de Coinbase.
+- **Acceso:** WebSocket público, sin autenticación ni costo: `wss://ws-feed.exchange.coinbase.com`.
+- **Canales:** `ticker` (una actualización por operación ejecutada, con el mejor bid/ask del libro) y `heartbeat` (un latido por segundo y producto con el último `trade_id`, que usamos para detectar huecos).
+- **Documentación:** [Exchange WebSocket overview](https://docs.cdp.coinbase.com/exchange/websocket-feed/overview) y [canales `ticker` / `heartbeat`](https://docs.cdp.coinbase.com/exchange/websocket-feed/channels).
+- **Productos suscritos:** `BTC-USD`, `ETH-USD`, `XRP-USD`, `SOL-USD`, `DOGE-USD` (Bitcoin, Ethereum, XRP, Solana y Dogecoin, cotizados en dólares estadounidenses). La metadata de cada activo (categoría, consenso, fuente) está en [`reference/assets.csv`](reference/assets.csv).
+
+> Historia: la versión anterior del proyecto usaba Binance (`<símbolo>@ticker`). Se migró a Coinbase; el plan histórico está en [`docs/plan_de_migracion.md`](docs/plan_de_migracion.md).
+
+### 1.2 Atributos: diccionario de datos
+
+Cada mensaje `ticker` trae **17 claves: `type` más 16 atributos** (medido en los 25,260 tickers de la sonda: mínimo = máximo = 16 atributos sin contar `type`). Coinbase envía precios y cantidades como **texto** para no perder precisión; el colector los convierte a `Decimal` y Cassandra los guarda como `decimal`, nunca `float`. El payload original se conserva sin cambios en `raw_json`.
+
+| Campo | Tipo original | Tipo en Cassandra | Descripción | Clase de variable |
+|---|---|---|---|---|
+| `type` | string | (no se guarda aparte; está en `raw_json`) | Siempre `ticker`; valida el tipo de mensaje | cualitativa |
+| `sequence` | int64 | `bigint` | Secuencia del feed por producto; solo informativa | identificador |
+| `product_id` | string | `text` (clave de partición) | Par negociado, p. ej. `BTC-USD` | cualitativa, agrupación |
+| `price` | string → decimal | `decimal` | Precio de la última operación | cuantitativa |
+| `open_24h` | string → decimal | `decimal` | Precio de apertura de la ventana móvil de 24 h | cuantitativa |
+| `volume_24h` | string → decimal | `decimal` | Volumen en moneda base de las últimas 24 h; **métrica móvil, nunca se suma entre ticks** | cuantitativa |
+| `low_24h` | string → decimal | `decimal` | Mínimo de 24 h | cuantitativa |
+| `high_24h` | string → decimal | `decimal` | Máximo de 24 h | cuantitativa |
+| `volume_30d` | string → decimal | `decimal` | Volumen de 30 días | cuantitativa |
+| `best_bid` | string → decimal | `decimal` | Mejor precio de compra del libro | cuantitativa |
+| `best_bid_size` | string → decimal | `decimal` | Cantidad al mejor bid | cuantitativa |
+| `best_ask` | string → decimal | `decimal` | Mejor precio de venta del libro | cuantitativa |
+| `best_ask_size` | string → decimal | `decimal` | Cantidad al mejor ask | cuantitativa |
+| `side` | string | `text` | `buy` / `sell`, según Coinbase; no verificamos empíricamente si equivale al lado agresor, así que no se usa en el análisis | cualitativa |
+| `time` | string ISO-8601 UTC (µs) | `event_time timestamp` + `event_time_us bigint` | Momento de la operación; eje de la serie de tiempo | temporal |
+| `trade_id` | int64 | `bigint` (clave de agrupamiento) | Identificador de la operación; con `product_id` forma la **identidad del evento** | identificador |
+| `last_size` | string → decimal | `decimal` | Cantidad de la última operación | cuantitativa |
+
+Columnas de **procedencia** que añade el colector, separadas del payload: `received_at` (hora local de recepción), `connection` (número de conexión), `ingest_run_id` (corrida) y `bucket_start` (cubeta de 15 min derivada de `time`).
+
+- **Cuantitativas:** precios (`price`, `open_24h`, `low_24h`, `high_24h`, `best_bid`, `best_ask`), cantidades y volúmenes (`last_size`, `best_bid_size`, `best_ask_size`, `volume_24h`, `volume_30d`).
+- **Cualitativas:** `product_id` (de él se separan moneda base y de cotización), `side`, `type`.
+- **Texto no estructurado:** no hay; el feed no trae texto libre.
+- **Series temporales:** `time` es el eje; cada producto forma su propia serie irregular (una observación por operación, no por segundo).
+- **Identificadores:** `trade_id` y `sequence` son números, pero no medidas. La continuidad de `trade_id` por producto sirve para medir huecos.
+
+### 1.3 Frecuencia y volumen medidos
+
+Sonda real de 10 minutos con `uv run cb probe` ([`evidence/probe_20261123T163130Z.json`](evidence/probe_20261123T163130Z.json)):
+
+| Métrica | Valor |
 |---|---|
-| `btcusdt` | Bitcoin |
-| `ethusdt` | Ethereum |
-| `bnbusdt` | BNB |
-| `solusdt` | Solana |
-| `xrpusdt` | XRP |
-| `adausdt` | Cardano |
-| `dogeusdt` | Dogecoin |
-| `avaxusdt` | Avalanche |
-| `linkusdt` | Chainlink |
-| `usdcusdt` | USD Coin |
+| Ventana | 2026-11-23 16:31:31 – 16:41:31 UTC (600.1 s) |
+| Tickers válidos / recibidos | 25,260 / 25,260 (0 inválidos) |
+| Heartbeats | 2,995 |
+| **Tasa total** | **42.1 eventos/s** (mínimo pedido: 1 ev/s) |
+| Atributos por ticker | 16 + `type` (mínimo pedido: 10) |
+| Conexiones / reconexiones | 1 / 0 |
+| Huecos de `trade_id` (5 productos) | 0 |
+| Latencia recepción − evento | p50 104.6 ms, p95 237.3 ms (incluye el desfase del reloj local; no se comparó contra NTP) |
+| Segundos sin ningún ticker válido | 10 |
 
-Todos los pares cotizan contra USDT (una stablecoin ligada al dólar), así que los precios quedan expresados en dólares.
+| Producto | ev/s | Tickers | Huecos |
+|---|---:|---:|---:|
+| BTC-USD | 29.55 | 17,733 | 0 |
+| ETH-USD | 5.88 | 3,530 | 0 |
+| XRP-USD | 3.35 | 2,011 | 0 |
+| SOL-USD | 2.72 | 1,633 | 0 |
+| DOGE-USD | 0.59 | 353 | 0 |
 
-### Resumen
+Una medición corta previa (≈2 min, 2026-11-23 15:51–15:53 UTC) dio 50.9 ev/s y la captura de 12 min (18:45Z) dio 22.6 ev/s: la tasa varía con la actividad del mercado. **Alcance:** la sonda mide la entrega a nuestro cliente en una ventana acotada; no certifica ausencia de pérdida aguas arriba.
 
-El stream publica, para cada par de criptomonedas, las estadísticas de mercado de las últimas 24 horas (contadas desde el momento del evento, no desde la medianoche): último precio, precio de apertura, máximo, mínimo, volumen operado, número de operaciones y las mejores ofertas de compra y venta del libro de órdenes. Binance envía una actualización por moneda cada segundo; con 10 monedas el sistema recibe alrededor de 10 eventos por segundo.
+Volumen esperado: a ~42 ev/s son ~3.6 millones de filas por día. Con la tasa de BTC-USD de la sonda, una partición de 15 minutos tendría del orden de 26,600 filas (estimación; no se midió con `nodetool tablehistograms`). En la captura real, BTC-USD acumuló 10,915 tickers en 12 minutos.
 
-El equipo eligió este stream porque el mercado de criptomonedas es un tema que nos interesa y que sigue muy presente. A diferencia de los mercados tradicionales, opera 24 horas, los 7 días de la semana, y sus precios cambian cada segundo, lo que lo vuelve un caso ideal para un sistema de ingesta en tiempo real con alto volumen de escritura. Además, nos permite responder preguntas concretas con los datos que capturemos, por ejemplo qué monedas son más volátiles, en qué horas se concentra la actividad y cómo cambia la liquidez del mercado a lo largo del día.
+### 1.4 Casos de uso
 
-### Origen y autoría
+1. **Operativo (OLTP):** «¿cuál es el último precio de BTC-USD?», en milisegundos y aun con un nodo caído → `cb latest` (p50 7.1 ms a `LOCAL_QUORUM`, ver [Modelo de datos](#modelo-de-datos-cql)).
+2. **Monitoreo:** estado vivo del colector (recibidos, escritos, pendientes, reconexiones) en `crypto.collector_status`.
+3. **Analítico (OLAP):** volatilidad, correlación, saltos, spread y tendencia sobre la historia capturada, con Spark.
+4. **Auditoría:** reconstruir cualquier cifra desde el evento crudo (diario → Cassandra → Parquet).
 
-Los datos los genera y publica **Binance**, el exchange de criptomonedas con mayor volumen operado a nivel mundial. Las cifras salen directamente de su motor de emparejamiento de órdenes, es decir, reflejan las operaciones reales que ocurren dentro de Binance. El acceso a los streams de datos de mercado es público y gratuito.
+### 1.5 Por qué Cassandra
 
-### Diccionario de datos
+- La carga es **casi pura escritura** de series de tiempo con una consulta operativa conocida de antemano («los ticks más recientes de un producto»). Cassandra escribe en memtable + commit log (sin leer antes de escribir) y su modelo por consulta encaja con esa forma de acceso.
+- **Sin punto único de falla:** todos los nodos aceptan lecturas y escrituras; con RF=3 y QUORUM se tolera un nodo caído.
+- **Escalado horizontal:** agregar nodos redistribuye rangos de tokens sin rediseñar el esquema.
+- Escrituras **idempotentes** por clave primaria: reenviar un evento sobrescribe la misma fila con los mismos valores, así que el reintento y el *replay* no duplican.
+- Descartamos un documental (MongoDB) porque no necesitamos consultas *ad hoc* sobre documentos anidados, y un almacén clave-valor (Redis) porque no ofrece historia durable ni rangos ordenados por tiempo.
 
-Cada evento tiene 23 atributos. Todos los precios y cantidades llegan como **texto** (para no perder precisión decimal) y deben convertirse a número en la capa de procesamiento.
+### 1.6 Distribución, replicación y sharding
 
-| Campo | Nombre propuesto | Tipo original | Descripción |
+- **Clúster propio** en Docker Compose: `cb-cassandra-1..3`, un centro de datos lógico `dc1`, puertos CQL 19041–19043 publicados solo en `127.0.0.1`.
+- **Replicación:** keyspace `crypto` con `NetworkTopologyStrategy {'dc1': 3}`: cada fila vive en los tres nodos.
+- **Sharding:** la clave de partición `(product_id, bucket_start)` se *hashea* (Murmur3) a un token del anillo; cada cubeta de 15 minutos de cada producto cae en un rango distinto, así que la escritura se reparte y ninguna partición crece sin límite.
+- **Orden dentro de la partición:** `event_time DESC, trade_id DESC`: el tick más reciente es la primera fila.
+- **Evidencia** ([`evidence/cassandra_distribution.txt`](evidence/cassandra_distribution.txt), 2026-11-23 18:45Z): `nodetool status` muestra los 3 nodos **UN** en `dc1` con 16 tokens cada uno; `describecluster`: Cassandra 5.0.9, `Murmur3Partitioner`, una sola versión de esquema, `crypto`, `crypto_load` y `system_auth` con `NetworkTopologyStrategy {dc1=3}`; `getendpoints` de una partición de cada producto (misma cubeta) devuelve réplicas en los 3 nodos, con una réplica primaria distinta según el token de la partición.
+- **Matiz:** con RF igual al número de nodos (3 = 3), cada nodo guarda el 100 % de los datos («Owns 100.0 %»). El sharding por rangos de tokens existe y se ve en `getendpoints`, pero solo reduce el almacenamiento por nodo cuando hay más nodos que réplicas.
+- Clientes del host: cada nodo anuncia `broadcast_rpc_address 127.0.0.1` con un puerto nativo distinto (19041/19042/19043), así el driver alcanza los tres nodos desde fuera de Docker.
+
+### 1.7 Consistencia y CAP
+
+El análisis se hace **por operación**, no por sistema:
+
+| Operación | Nivel | Consecuencia |
+|---|---|---|
+| Escritura del colector | `LOCAL_QUORUM` (2 de 3) | tolera un nodo caído; ante una partición de red, el lado minoritario **rechaza** la escritura: se elige consistencia (CP) |
+| Disponibilidad de la ingesta | diario + `cb replay` | el colector sigue recibiendo aunque Cassandra rechace; los frames quedan pendientes y se reenvían después |
+| Último precio (`cb latest`) | `LOCAL_QUORUM` (o `LOCAL_ONE` para comparar) | con W + R = 2 + 2 = 4 > 3 una lectura QUORUM ve la última escritura confirmada |
+| Lectura de Spark | `LOCAL_QUORUM` | evita perder filas en silencio si un nodo no recibió *hints* |
+
+### 1.8 Seguridad
+
+`PasswordAuthenticator` + `CassandraAuthorizer`, superusuario propio `cb_admin` (se elimina el rol por defecto `cassandra`), un rol por componente con mínimo privilegio, contraseñas en `.env` (no versionado; ver `.env.example`) y puertos solo en `127.0.0.1`. Detalle en [Seguridad y control de acceso](#seguridad-y-control-de-acceso).
+
+### 1.9 Consideraciones éticas
+
+- **Privacidad:** el feed no contiene datos de usuarios ni cuentas; son agregados de mercado públicos.
+- **Sesgo de fuente:** precios y volúmenes son solo de Coinbase, no del mercado global.
+- **Calidad del volumen:** el mercado cripto tiene prácticas como el *wash trading*; el volumen reportado puede no reflejar actividad económica real.
+- **Uso:** los resultados son descriptivos y de una ventana corta; no son recomendación de inversión.
+
+---
+
+## Arquitectura
+
+Más detalle de componentes en [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+```mermaid
+flowchart LR
+    CB["Coinbase Exchange<br/>WebSocket ticker + heartbeat"] --> COL["Colector Python 3.12<br/>asyncio"]
+    COL -->|"1. append + fsync"| J[("Diario NDJSON<br/>data/journal/")]
+    COL -->|"2. cola acotada"| WR["Escritor async<br/>INSERT preparado, idempotente"]
+    WR -->|"LOCAL_QUORUM"| CASS[("Cassandra 5.0<br/>3 nodos, RF=3")]
+    J -->|"cb replay"| CASS
+    J -.->|"cb reconcile"| CASS
+    CASS -->|"cb latest (≤2 lecturas)"| OPS["Consulta operativa"]
+    CASS -->|"SCC 3.5.1"| SP["Spark 3.5<br/>spark_jobs/etl.py"]
+    SP --> LAKE[("Parquet<br/>bronze · silver · quarantine · gold")]
+    LAKE --> AN["spark_jobs/analytics.py<br/>5 consultas"]
+    AN --> OUT["results/*.csv<br/>docs/img/*.png"]
+```
+
+Flujo de un evento, de extremo a extremo:
+
+```mermaid
+sequenceDiagram
+    participant C as Coinbase
+    participant L as Colector
+    participant J as Diario NDJSON
+    participant Q as Cola acotada
+    participant K as Cassandra (RF=3)
+    participant S as Spark
+    C->>L: frame ticker (JSON)
+    L->>J: línea {received_at, connection, raw}
+    L->>Q: encolar (nunca bloquea al lector)
+    Q->>K: INSERT preparado a LOCAL_QUORUM
+    alt Cassandra no responde o la cola está llena
+        L-->>J: el frame queda pendiente en el diario
+        J->>K: cb replay (idempotente)
+    end
+    K->>S: lectura con SCC (LOCAL_QUORUM)
+    S->>S: bronze → silver → gold (barras de 10 s)
+```
+
+---
+
+## Modelo de datos (CQL)
+
+Fuente: [`cql/schema.cql`](cql/schema.cql) (lo aplica `cb setup-db`; es idempotente).
+
+```sql
+CREATE KEYSPACE IF NOT EXISTS crypto
+  WITH replication = {'class': 'NetworkTopologyStrategy', 'dc1': 3};
+
+CREATE TABLE IF NOT EXISTS crypto.ticks_by_product_bucket (
+  product_id text, bucket_start timestamp,          -- partición: producto + cubeta de 15 min
+  event_time timestamp, trade_id bigint,            -- agrupamiento: más reciente primero
+  event_time_us bigint, sequence bigint,
+  price decimal, best_bid decimal, best_ask decimal,
+  best_bid_size decimal, best_ask_size decimal, last_size decimal, side text,
+  open_24h decimal, volume_24h decimal, low_24h decimal, high_24h decimal, volume_30d decimal,
+  raw_json text,                                    -- payload exacto de Coinbase
+  received_at timestamp, connection int, ingest_run_id text,   -- procedencia
+  PRIMARY KEY ((product_id, bucket_start), event_time, trade_id)
+) WITH CLUSTERING ORDER BY (event_time DESC, trade_id DESC);
+
+CREATE TABLE IF NOT EXISTS crypto.collector_status (
+  collector_id text PRIMARY KEY, run_id text, updated_at timestamp,
+  received bigint, valid bigint, rejected bigint, written bigint, pending bigint,
+  queue_depth int, reconnects int
+);
+```
+
+Decisiones:
+
+- **Identidad del evento:** `(product_id, trade_id)`. `trade_id` en la clave hace que reinsertar sea idempotente (reintentos, *replay* y el ticker repetido que Coinbase reenvía tras cada reconexión).
+- **Cubeta de 15 min:** acota el tamaño de partición y reparte la escritura sin perder la localidad temporal.
+- **Último precio:** `SELECT … WHERE product_id = ? AND bucket_start = <actual> LIMIT 1` y, si está vacía, la cubeta anterior: **como máximo 2 lecturas puntuales**. No hay tabla desnormalizada de «último precio»: con marcas de tiempo de escritura iguales, Cassandra fusiona celda por celda y podría mezclar valores de operaciones distintas.
+- **Latencia medida del último precio** ([`evidence/cassandra_latest_latency.json`](evidence/cassandra_latest_latency.json); 200 consultas por producto, n = 1,000 por nivel; incluye `prepare()` por llamada):
+
+  | Consistencia | p50 | p95 | p99 |
+  |---|---:|---:|---:|
+  | `LOCAL_ONE` | 5.5 ms | 11.9 ms | 21.3 ms |
+  | `LOCAL_QUORUM` | 7.1 ms | 14.8 ms | 19.9 ms |
+
+- **`event_time_us`:** el `timestamp` de Cassandra solo guarda milisegundos; los microsegundos de Coinbase se conservan aparte.
+
+---
+
+## Ingesta y confiabilidad
+
+Principio **journal-first**: cada frame se escribe primero en el diario NDJSON durable y solo después se encola para Cassandra.
+
+1. **Lector WebSocket** (asyncio): nunca espera a la base, porque Coinbase desconecta a los consumidores lentos. Reconexión con *backoff* exponencial acotado y *jitter*.
+2. **Diario NDJSON:** una línea por frame con `received_at` y `connection` separados del payload crudo (`raw`). Es la fuente de verdad de «lo recibido».
+3. **Cola `asyncio` acotada:** si se llena, el frame queda pendiente (sigue en el diario); nada se descarta en silencio.
+4. **Escritor asíncrono:** `execute_async` con sentencia preparada marcada idempotente, `LOCAL_QUORUM`, reintentos con *backoff*.
+5. **Recuperación:** `cb replay --journal …` reenvía el diario (idempotente); `cb reconcile --journal …` comprueba que **todo ticker válido del diario está en Cassandra**.
+6. **Validación:** cada ticker se valida (campos requeridos, decimales estrictos, tiempo con zona horaria); los inválidos se cuentan por motivo. Se miden huecos, duplicados y desorden de `trade_id` por producto, contrastados con `heartbeat.last_trade_id`.
+
+Prueba de humo con el stream real ([`evidence/collect_20261123T184440Z.json`](evidence/collect_20261123T184440Z.json), 2026-11-23 18:44:40Z, 20.1 s): 237 tickers válidos → 237 escritos a `LOCAL_QUORUM`, 0 reintentos, 0 pendientes, 0 huecos de `trade_id`; latencia de escritura p50 17.3 ms, p95 68.7 ms, p99 93.3 ms; profundidad máxima de cola 16. Después, `cb latest --products BTC-USD` leyó de vuelta BTC-USD a 61,247.57 USD (`trade_id` 1144501541).
+
+Resultados de la captura real ([`evidence/collect_20261123T184518Z.json`](evidence/collect_20261123T184518Z.json), corrida `collect-20261123T184518Z`, 2026-11-23 18:45:18Z–18:57:18Z, 720.1 s):
+
+| Métrica | Valor |
+|---|---|
+| Duración | 12 min (720.1 s), 1 conexión, 0 reconexiones |
+| Líneas del diario / tickers válidos | 19,862 / 16,266 (0 inválidos) |
+| Rendimiento del stream | 22.6 tickers/s (BTC-USD 15.2, SOL-USD 2.7, XRP-USD 2.5, ETH-USD 2.1, DOGE-USD 0.17) |
+| Huecos / duplicados de `trade_id` | 0 / 0 en los 5 productos |
+| Escritos en vivo a `LOCAL_QUORUM` | 15,306; 960 rechazados tras reintentos (los dos nodos caídos) y marcados pendientes |
+| Latencia de escritura en vivo | p50 7.1 ms, p95 35.5 ms, p99 55.4 ms; profundidad máxima de cola 346 |
+| `cb reconcile` antes del replay | 15,306 de 16,266 en Cassandra, **960 faltantes** ([`evidence/reconcile_capture_before_replay.json`](evidence/reconcile_capture_before_replay.json)) |
+| `cb replay` (idempotente, concurrencia 64) | 16,266 filas reenviadas en 14.0 s (≈1,162 escrituras/s), 0 fallos ([`evidence/replay_capture.json`](evidence/replay_capture.json)) |
+| `cb reconcile` después del replay | **16,266 de 16,266, 0 faltantes**, coincide por producto ([`evidence/reconcile_capture.json`](evidence/reconcile_capture.json)) |
+| Idempotencia | tras dos *replays* completos, la corrida sigue con 16,266 filas = tickers únicos del diario ([`evidence/capture_row_counts.json`](evidence/capture_row_counts.json)) |
+| Un nodo detenido | `cb-cassandra-3` detenido ~70 s (18:46:17.9Z–18:47:28.3Z): los contadores del colector pasaron de 1,305 a 3,010 recibidos, todos escritos, 0 pendientes, 0 reintentos ([`evidence/cassandra_node_down.txt`](evidence/cassandra_node_down.txt)) |
+| Dos nodos detenidos | `cb-cassandra-2` y `-3` detenidos ~40 s (18:49:59.7Z–18:50:40.5Z): QUORUM inalcanzable; el colector siguió recibiendo y las 960 escrituras rechazadas quedaron en el diario; tras reiniciar, `nodetool repair --full crypto` y `cb replay` ([`evidence/cassandra_two_nodes_down.txt`](evidence/cassandra_two_nodes_down.txt)) |
+
+**Prueba de carga** ([`evidence/cassandra_load_replay.json`](evidence/cassandra_load_replay.json)): `cb replay` del diario de la sonda de 10 min (25,260 tickers) hacia el keyspace separado `crypto_load` a `LOCAL_QUORUM`, desde un solo cliente Python con concurrencia 128: **1,096.6 escrituras/s**, p50 91 ms, p99 273 ms, 0 fallos, unas 26 veces la tasa de la sonda (42.1 ev/s). Es una prueba de carga con datos de la sonda, no la captura.
+
+**CAP en la práctica:** ante la pérdida de quórum, la escritura en la base eligió consistencia (rechazo) y la ingesta conservó la disponibilidad gracias al diario durable y al *replay*: los 960 faltantes antes del replay coinciden exactamente con los pendientes.
+
+Hallazgo de la prueba de dos nodos: el error final fue `Unauthorized … Cannot achieve consistency level LOCAL_QUORUM`. Con autenticación activa, Cassandra también necesita quórum en `system_auth` para autorizar, así que sin quórum fallan incluso las comprobaciones de permisos, no solo la escritura de datos.
+
+**Alcance de la garantía:** cubre del diario a Cassandra. Una caída abrupta puede perder la cola del diario aún no sincronizada, y la pérdida aguas arriba (Coinbase o red) se mide con la continuidad de `trade_id`; no se afirma «exactamente una vez» ni «sin pérdida» fuera de ese alcance.
+
+---
+
+## Seguridad y control de acceso
+
+| Rol | `crypto` (todas las tablas) | `crypto.collector_status` | Lo usa |
 |---|---|---|---|
-| `e` | `event_type` | string | Tipo de evento; siempre `24hrTicker` |
-| `E` | `event_time` | int64 (ms epoch) | Momento en que Binance generó el evento |
-| `s` | `symbol` | string | Par de monedas, p. ej. `BTCUSDT` |
-| `p` | `price_change` | string → decimal | Cambio absoluto del precio en las últimas 24 h |
-| `P` | `price_change_pct` | string → decimal | Cambio porcentual del precio en las últimas 24 h |
-| `w` | `weighted_avg_price` | string → decimal | Precio promedio ponderado por volumen en 24 h |
-| `x` | `prev_close_price` | string → decimal | Precio de la última operación antes de que iniciara la ventana de 24 h |
-| `c` | `last_price` | string → decimal | Precio de la operación más reciente |
-| `Q` | `last_qty` | string → decimal | Cantidad operada en la operación más reciente |
-| `b` | `best_bid_price` | string → decimal | Mejor precio de compra en el libro de órdenes |
-| `B` | `best_bid_qty` | string → decimal | Cantidad disponible al mejor precio de compra |
-| `a` | `best_ask_price` | string → decimal | Mejor precio de venta en el libro de órdenes |
-| `A` | `best_ask_qty` | string → decimal | Cantidad disponible al mejor precio de venta |
-| `o` | `open_price` | string → decimal | Precio al inicio de la ventana de 24 h |
-| `h` | `high_price` | string → decimal | Precio máximo en la ventana de 24 h |
-| `l` | `low_price` | string → decimal | Precio mínimo en la ventana de 24 h |
-| `v` | `base_volume` | string → decimal | Volumen operado en la moneda base (p. ej. BTC) en 24 h |
-| `q` | `quote_volume` | string → decimal | Volumen operado en la moneda de cotización (USDT) en 24 h |
-| `O` | `stats_open_time` | int64 (ms epoch) | Inicio de la ventana de estadísticas |
-| `C` | `stats_close_time` | int64 (ms epoch) | Fin de la ventana de estadísticas |
-| `F` | `first_trade_id` | int64 | ID de la primera operación dentro de la ventana |
-| `L` | `last_trade_id` | int64 | ID de la última operación dentro de la ventana |
-| `n` | `trade_count` | int64 | Número total de operaciones en la ventana |
+| `cb_admin` | superusuario | superusuario | `cb setup-db` (esquema, roles) |
+| `cb_ingest` | `MODIFY` | `MODIFY` | colector, `cb replay` |
+| `cb_analytics` | `SELECT` | `SELECT` | Spark, `cb latest`, `cb reconcile` |
+| `cb_monitor` | — | `SELECT` (permiso a nivel de tabla) | monitoreo |
 
-### Variables cuantitativas
+- `cb setup-db` es idempotente: replica `system_auth` a NTS `dc1:3` (con `nodetool repair --full system_auth` en los 3 nodos), crea `cb_admin`, elimina el rol `cassandra`, aplica el esquema y otorga los permisos.
+- `cb_ingest` también tiene `MODIFY` sobre `crypto_load`, un keyspace con el mismo esquema reservado para pruebas de carga, para no mezclarlas con la captura real.
+- **Verificado** ([`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json)): `system_auth` en NTS `dc1:3`, roles y permisos otorgados, rol por defecto `cassandra` eliminado y su inicio de sesión **rechazado**.
+- **Pruebas negativas** (`uv run pytest -m integration`, 5 pasan; detalle en [`docs/VERIFICATION.md`](docs/VERIFICATION.md)): `cb_analytics` no puede hacer `INSERT` ni `DROP`; `cb_monitor` y `cb_ingest` no pueden leer los ticks; `cassandra/cassandra` y una contraseña incorrecta son rechazados.
+- Sin TLS de cliente (limitación documentada); mitigación: puertos solo en `127.0.0.1`.
 
-Son numéricas todas las de precio (`p`, `P`, `w`, `x`, `c`, `o`, `h`, `l`, `b`, `a`), las de cantidad y volumen (`Q`, `B`, `A`, `v`, `q`) y el conteo de operaciones (`n`). 
-`F` y `L` son números, pero son identificadores de operaciones, no medidas. Su diferencia (`L - F + 1`) sí es una medida y coincide con el número de operaciones `n`.
+---
 
-### Variables cualitativas
+## Procesamiento con Spark
 
-- `s` (símbolo): identifica la moneda y es la variable principal de agrupación. De él se pueden separar la moneda base (`BTC`) y la de cotización (`USDT`).
-- `e` (tipo de evento): constante en este stream, pero sirve para validar que el mensaje es del tipo esperado.
+Spark 3.5 (`apache/spark:3.5.8-scala2.12-java17-python3-ubuntu`, modo `local[*]` en un contenedor de un solo uso) con el **Spark Cassandra Connector 3.5.1** (JAR *assembly* descargado por `scripts/fetch_spark_jars.py` y verificado por SHA-256; sin resolución Maven en tiempo de ejecución).
 
-### Texto no estructurado
+| Capa | Ruta | Qué hace |
+|---|---|---|
+| bronze | `data/lake/bronze/` | lectura de `crypto.ticks_by_product_bucket` a `LOCAL_QUORUM`, tal cual |
+| silver | `data/lake/silver/` | tipos explícitos (`decimal(38,18)`, timestamps UTC), deduplicación por `(product_id, trade_id)`, banderas de calidad (libro cruzado, precio fuera de `[low_24h, high_24h]`, valores no positivos), enriquecimiento con `reference/assets.csv` |
+| quarantine | `data/lake/quarantine/` | filas inutilizables con su motivo; nada se «corrige» inventando valores |
+| gold | `data/lake/gold/bars_10s/` | barras de 10 s por producto sobre una rejilla completa: apertura/cierre por operación, máximo/mínimo **muestreados**, número de operaciones, spread relativo; barras sin ticks quedan nulas (sin *forward fill*) |
 
-No hay, el stream no contiene descripciones ni texto libre.
+Conteos de la corrida analizada ([`results/etl_summary.json`](results/etl_summary.json); Spark 3.5.8, SCC 3.5.1, fuente Cassandra, ETL de 2026-11-23 18:58:51Z): bronze 16,121 · silver 16,121 · quarantine 0 · duplicados eliminados 0 · banderas de calidad 0 (libro cruzado, precio fuera de 24 h, no positivos) · 362 barras gold de 10 s, 28 vacías (nulas). Silver por producto: BTC-USD 10,787, SOL-USD 1,930, XRP-USD 1,801, ETH-USD 1,486, DOGE-USD 117. Ventana de eventos: 18:45:07Z–18:57:18Z.
 
-### Series temporales
+> Nota de cobertura: la captura tiene 16,266 tickers en Cassandra, pero el ETL filtra por el `ingest_run_id` de la corrida y, en el momento del ETL, 145 filas reescritas por `cb replay` llevaban el id `replay-20261123T185742Z`; por eso silver tiene 16,121 filas (99.1 % de la captura). No cambia la identidad de los eventos, solo qué corrida se seleccionó. `volume_24h` nunca se suma. Respaldo si el conector fallara: `cb export` vuelca la tabla a NDJSON y `etl.py --source ndjson` la procesa con las mismas columnas.
 
-- `E`: marca de tiempo del evento; es el eje temporal principal de la serie.
-- `O` y `C`: inicio y fin de la ventana de 24 h a la que corresponden las estadísticas.
+---
 
-Las fechas llegan como un número (milisegundos desde el 1 de enero de 1970, UTC) y se convertirán a fecha y hora en la etapa de limpieza. Como cada moneda envía un evento por segundo, cada una forma su propia serie de tiempo.
+## Análisis
 
-### Consideraciones éticas
+`spark_jobs/analytics.py` escribe un CSV por consulta en `results/`; `scripts/plot_results.py` dibuja las gráficas en `docs/img/`. Ventana analizada: 2026-11-23 18:45–18:57 UTC (barras de 10 s; resumen completo en [`results/analytics_summary.md`](results/analytics_summary.md)). Por lo corto de la ventana, toda anualización es ilustrativa y ninguna cifra describe el comportamiento habitual de estos activos.
 
-- **Datos personales:** el stream no contiene información de usuarios ni de cuentas; los datos son agregados de mercado. El riesgo de privacidad es mínimo.
-- **Sesgo de fuente:** los precios y volúmenes son solo los de Binance, no los del mercado global. Otros exchanges pueden tener precios distintos, y Binance no opera en todos los países, así que los resultados no representan el mercado completo.
-- **Calidad del volumen:** en el mercado cripto existen prácticas como el wash trading (operaciones ficticias para inflar el volumen), por lo que el volumen reportado puede no reflejar actividad económica real.
+| # | Consulta | Técnica | Resultado | Hallazgo |
+|---|---|---|---|---|
+| 1 | Volatilidad realizada | desviación estándar de retornos logarítmicos de 10 s por producto | [`results/q1_volatility.csv`](results/q1_volatility.csv) · [gráfica](docs/img/q1_volatility.png) | BTC-USD el menos volátil (2.31 pb por barra de 10 s; 41 % anualizada ilustrativa) y DOGE-USD el más (4.63 pb; 82 %); orden: DOGE > SOL > XRP > ETH > BTC |
+| 2 | Correlación de retornos | matriz de correlación sobre barras alineadas en el tiempo, sin *forward fill* | [`results/q2_correlation.csv`](results/q2_correlation.csv) · [gráfica](docs/img/q2_correlation.png) | co-movimiento alto: BTC–ETH 0.84, ETH–XRP 0.79, BTC–XRP 0.75; el par menos ligado, SOL–DOGE 0.46; solo 27 barras alineadas (descriptivo; efecto Epps) |
+| 3 | Movimientos abruptos | z-score de cada retorno contra la ventana previa (funciones de ventana), ranking | [`results/q3_abrupt_moves.csv`](results/q3_abrupt_moves.csv) · [gráfica](docs/img/q3_abrupt_moves.png) | ningún retorno superó \|z\| > 3 (ventana de 30 retornos previos, mínimo 20); máximo \|z\| 2.58 en XRP-USD: ventana sin saltos anómalos |
+| 4 | Spread relativo bid-ask | `(best_ask − best_bid) / mid` en puntos base, contra volatilidad | [`results/q4_spread_vs_vol.csv`](results/q4_spread_vs_vol.csv) · [gráfica](docs/img/q4_spread_vs_vol.png) | BTC-USD el más barato de operar (media 0.16 pb) y DOGE-USD el más caro (3.86 pb); spread medio y volatilidad correlacionan 0.97 entre los 5 activos (n = 5, descriptivo) |
+| 5 | Tendencia SMA/EMA | cruces de media móvil simple y exponencial; regímenes alcista/bajista | [`results/q5_crossovers.csv`](results/q5_crossovers.csv) · [gráfica](docs/img/q5_sma_crossover.png) | SMA 6 vs 18 barras: XRP-USD alcista 42 de 56 barras, SOL-USD bajista 38 de 56, BTC-USD 7 cruces (sin tendencia clara) |
+
+---
+
+## Trazabilidad
+
+Un evento real se sigue de punta a punta: línea del diario NDJSON (payload exacto) → fila en Cassandra (`product_id`, `bucket_start`, `trade_id`, `raw_json` intacto) → fila silver (tipada, con banderas) → barra gold de 10 s → métrica analítica → interpretación. El recorrido con un evento concreto, elegido de forma reproducible por `spark_jobs/trace.py` (la operación que fija el cierre de la barra mediana de BTC-USD), está en [`docs/TRACE.md`](docs/TRACE.md):
+
+| Paso | Evidencia para BTC-USD, `trade_id` 1144508450 |
+|---|---|
+| Payload crudo | `price` "61285.26", `time` 2026-11-23T18:52:49.937467Z, guardado tal cual en `raw_json` |
+| Cassandra / bronze | partición `(BTC-USD, 18:45:00)`, `received_at` 18:52:49.984Z, `ingest_run_id` `collect-20261123T184518Z` |
+| Silver | `decimal(38,18)` 61285.26 sin pasar por `float`; `event_time` con µs desde `event_time_us`; 0 banderas; enriquecido como Bitcoin, *store of value* |
+| Gold | es el `close` de la barra 18:52:40 (253 ticks, cobertura 1.0); log-retorno −0.000467 |
+| Métrica | aporta el 6.18 % de la varianza muestral de los 72 retornos de BTC-USD (Q1) |
+| Interpretación | en esa barra SMA6 61318.27 < SMA18 61340.34: régimen bajista (Q5) |
+
+---
+
+## Reproducción
+
+Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria suficiente para tres nodos Cassandra. Todo se ejecuta desde la raíz del repositorio.
+
+| Paso | Comando | Estado |
+|---|---|---|
+| Entorno Python reproducible | `uv sync` | verificado |
+| Pruebas sin infraestructura | `uv run pytest -m "not integration and not spark"` | verificado (153 pasan) |
+| Pruebas de integración (clúster arriba) | `uv run pytest -m integration` | verificado (5 pasan) |
+| Medir el stream | `uv run cb probe --seconds 600` | verificado |
+| Contraseñas | `cp .env.example .env` y editar | *a confirmar* |
+| Clúster Cassandra | `docker compose up -d --wait` | verificado |
+| Roles y esquema | `uv run cb setup-db` | verificado |
+| Captura real (12 min) | `uv run cb collect --seconds 720` | verificado |
+| Respaldo NDJSON para Spark | `uv run cb export` | *a confirmar* |
+| Reenviar pendientes | `uv run cb replay --journal data/journal/<corrida>` | verificado |
+| Conciliar diario vs Cassandra | `uv run cb reconcile --journal data/journal/<corrida>` | verificado |
+| Último precio | `uv run cb latest --products BTC-USD` | verificado |
+| Latencia del último precio | `uv run cb latest --bench 200` | verificado |
+| Estado del clúster | `docker exec cb-cassandra-1 nodetool status` | verificado |
+| JAR del conector | `uv run python scripts/fetch_spark_jars.py` | verificado |
+| ETL | `CB_UID=$(id -u) CB_GID=$(id -g) docker compose -f compose.spark.yaml run --rm spark /opt/spark/bin/spark-submit --driver-memory 2g --jars jars/spark-cassandra-connector-assembly_2.12-3.5.1.jar spark_jobs/etl.py` | verificado |
+| Análisis | igual que el ETL, con `spark_jobs/analytics.py` | verificado |
+| Traza | igual que el ETL, con `spark_jobs/trace.py` | verificado |
+| Gráficas | `uv run --with matplotlib --with pandas python scripts/plot_results.py --results results --img docs/img` | verificado |
+| Presentación | `uv run --with python-pptx python presentation/build_deck.py` | verificado |
+
+---
+
+## Matriz requisito → evidencia
+
+El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`](docs/VERIFICATION.md); esta tabla resume.
+
+| # | Requisito | Evidencia | Estado |
+|---|---|---|---|
+| 1 | Stream real, ≥10 atributos, ≥1 ev/s | [`evidence/probe_20261123T163130Z.json`](evidence/probe_20261123T163130Z.json): 16 atributos + `type`, 42.1 ev/s | passed |
+| 2 | NoSQL distribuida con replicación y sharding | [`evidence/cassandra_distribution.txt`](evidence/cassandra_distribution.txt): 3 nodos UN, NTS `dc1:3`, réplicas en 3 nodos; [`evidence/cassandra_node_down.txt`](evidence/cassandra_node_down.txt): escrituras a QUORUM sin pendientes con un nodo DN | passed |
+| 3 | Procesamiento OLAP | [`results/etl_summary.json`](results/etl_summary.json): Spark 3.5.8 + SCC 3.5.1 leyó Cassandra y escribió Parquet bronze/silver/gold | passed |
+| 4 | Controles de acceso | [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json): roles y permisos; login de `cassandra` rechazado; `uv run pytest -m integration`: 5 pruebas negativas pasan | passed |
+| 5 | Ingesta directa del stream | [`evidence/collect_20261123T184518Z.json`](evidence/collect_20261123T184518Z.json): 12 min del WebSocket en vivo, 16,266 tickers válidos escritos a `LOCAL_QUORUM` (tras *replay*, [`evidence/reconcile_capture.json`](evidence/reconcile_capture.json)) | passed |
+| 6 | Consultas operativas | [`evidence/cassandra_latest_latency.json`](evidence/cassandra_latest_latency.json): último precio p50 7.1 ms / p99 19.9 ms a `LOCAL_QUORUM` (n = 1,000) | passed |
+| 7 | Rendimiento medido y resiliencia | sonda 42.1 ev/s; captura de 12 min 22.6 ev/s con escritura p50 7.1 ms; carga 1,096.6 escrituras/s ([`evidence/cassandra_load_replay.json`](evidence/cassandra_load_replay.json)); un nodo caído sin pendientes; dos nodos caídos → 960 pendientes recuperados por `cb replay`; `cb reconcile` 0 faltantes | passed |
+| 8 | Limpieza, enriquecimiento, transformación | silver tipado y deduplicado (0 duplicados, 0 en cuarentena), enriquecido con `reference/assets.csv`; 362 barras gold | passed |
+| 9 | ≥5 consultas analíticas complejas | `results/q1…q5*.csv`, `docs/img/q*.png`, [`results/analytics_summary.md`](results/analytics_summary.md) | passed |
+| 10 | Trazabilidad evento crudo → información | [`docs/TRACE.md`](docs/TRACE.md): `trade_id` 1144508450 de `raw_json` a Q1 y Q5 | passed |
+
+---
+
+## Limitaciones
+
+- **Ventana de captura corta** (12 min, 16,266 tickers): volatilidades anualizadas y correlaciones son ilustrativas, no estimaciones estables; no hay conclusiones de estacionalidad.
+- **Tickers muestreados:** el canal `ticker` puede agrupar operaciones en cascada; por eso máximo y mínimo de las barras se etiquetan como *muestreados* y no publicamos VWAP como dato exacto.
+- **Un solo host Docker:** los 3 nodos comparten máquina, disco y red; no son dominios de falla reales. La prueba de nodo caído demuestra el quórum, no tolerancia a fallas de hardware.
+- **Arranque del clúster:** en el primer arranque, un *healthcheck* basado solo en `nodetool statusbinary` dejó que los nodos se unieran a la vez y el anillo se partió; se corrigió exigiendo que cada nodo esté **UN** antes de arrancar el siguiente. El arranque en frío depende de ese orden.
+- **RF = número de nodos:** cada nodo guarda todo; el sharding no reduce almacenamiento por nodo con 3 nodos.
+- **Sin TLS de cliente** ni cifrado en reposo; mitigado solo con puertos en `127.0.0.1`.
+- **Latencia con reloj local:** incluye el desfase del reloj del host; no se sincronizó contra NTP.
+- **Una sola fuente:** precios de Coinbase, no del mercado global.
+- **`side`** no se usa en el análisis: su significado como lado agresor no se verificó.
+- **Spark en modo `local[*]`:** un contenedor, no un clúster Spark; el conector sí lee la tabla en paralelo por rangos de tokens.
+
+---
+
+## Estructura del repositorio
+
+```
+├── README.md                  este documento
+├── compose.yaml               clúster Cassandra propio (cb-cassandra-1..3)
+├── compose.spark.yaml         contenedor Spark 3.5 de un solo uso
+├── docker/cassandra/          imagen Cassandra 5.0.9 con autenticación y autorización
+├── cql/schema.cql             keyspace y tablas
+├── src/coinbase_pipeline/     colector y CLI `cb` (probe, setup-db, collect, replay, reconcile, export, latest)
+├── spark_jobs/                etl.py (bronze → silver → gold), analytics.py (Q1–Q5), common.py
+├── scripts/                   fetch_spark_jars.py, plot_results.py
+├── reference/assets.csv       metadata de los activos (con fuente por fila)
+├── tests/                     pruebas unitarias, de propiedades y de contrato
+├── evidence/                  JSON/TXT pequeños de corridas reales
+├── results/                   CSV de los análisis
+├── docs/                      ARCHITECTURE, VERIFICATION, TRACE, img/, provenance/
+├── presentation/              build_deck.py, numbers.json, coinbase_monitor.pptx, GUION.md
+└── data/                      diario y lago Parquet (no versionado)
+```
+
+---
+
+## Créditos
+
+- **Equipo:** Tamara Terroba Schnaas y Fernando Villalobos Betancourt.
+- **Curso:** Bases de Datos No Relacionales, ITAM, otoño 2026; profesor Marco Vasquez Bletran.
+- **Datos:** Coinbase Exchange, feed público de mercado.
+- **Software:** Apache Cassandra, Apache Spark, Spark Cassandra Connector (DataStax), DataStax Python Driver, `websockets`, `uv`.
+- **Punto de partida:** el código inicial proporcionado se documenta en [`docs/provenance/STARTER.md`](docs/provenance/STARTER.md).

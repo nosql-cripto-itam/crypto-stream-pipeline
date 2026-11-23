@@ -1,3 +1,5 @@
+> **Documento histórico (superado).** Este plan del 19 de noviembre de 2026 registra la migración de Binance a Coinbase y se conserva sin cambios como antecedente. El diseño vigente está en [`README.md`](../README.md) y [`docs/ARCHITECTURE.md`](ARCHITECTURE.md); el estado verificado, en [`docs/VERIFICATION.md`](VERIFICATION.md). Donde este documento contradiga a esos, prevalecen ellos.
+
 # Plan técnico · Binance → Coinbase Exchange · 19 noviembre 2026
 
 ## Alcance comprobado vs pendiente
