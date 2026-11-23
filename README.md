@@ -382,7 +382,6 @@ Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria 
 | Análisis | igual que el ETL, con `spark_jobs/analytics.py` | verificado |
 | Traza | igual que el ETL, con `spark_jobs/trace.py` | verificado |
 | Gráficas | `uv run --with matplotlib --with pandas python scripts/plot_results.py --results results --img docs/img` | verificado |
-| Presentación | `uv run --with python-pptx python presentation/build_deck.py` | verificado |
 
 ---
 
@@ -437,7 +436,6 @@ El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`
 ├── evidence/                  JSON/TXT pequeños de corridas reales
 ├── results/                   CSV de los análisis
 ├── docs/                      ARCHITECTURE, VERIFICATION, TRACE, img/, provenance/
-├── presentation/              build_deck.py, numbers.json, coinbase_monitor.pptx, GUION.md
 └── data/                      diario y lago Parquet (no versionado)
 ```
 
