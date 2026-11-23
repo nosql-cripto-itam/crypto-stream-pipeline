@@ -195,3 +195,100 @@ async def test_unreachable_server_is_retried_with_backoff_and_counted():
     assert feed.stats.connections == 0
     assert feed.stats.reconnects >= 3
     assert feed.stats.errors["ConnectionRefusedError"] >= 3
+
+
+# --- Regresiones de la revisión independiente ----------------------------------------------------
+
+HEARTBEAT = FRAMES[-1]  # un heartbeat real
+
+
+async def test_ack_timeout_counts_from_subscription_not_from_last_silence():
+    # Antes: un servidor que mandaba heartbeats sin confirmar nunca vencía el plazo.
+    connections = 0
+
+    async def handler(ws):
+        nonlocal connections
+        connections += 1
+        await read_subscribe(ws)
+        if connections > 1:
+            await ws.send(ACK)
+            await ws.wait_closed()
+            return
+        try:
+            while True:
+                await ws.send(HEARTBEAT)  # tráfico continuo, jamás un ack
+                await asyncio.sleep(0.02)
+        except ConnectionClosed:
+            return
+
+    async with fake_server(handler) as uri:
+        feed = CoinbaseFeed(PRODUCTS, uri=uri, ack_timeout=0.3, **FAST)
+        frames = []
+        async with asyncio.timeout(10), contextlib.aclosing(feed.frames()) as stream:
+            async for frame in stream:
+                frames.append(frame)
+                if frame.raw == ACK:
+                    break
+    assert feed.stats.reconnects >= 1
+    assert feed.stats.errors["TimeoutError"] >= 1
+    assert frames[-1].connection == 2
+
+
+async def test_binary_frames_are_discarded_and_counted_never_altered():
+    async def handler(ws):
+        await read_subscribe(ws)
+        await ws.send(ACK)
+        await ws.send(b"\xff\xfe binario")
+        await ws.send(TICKERS[0])
+        await ws.wait_closed()
+
+    async with fake_server(handler) as uri:
+        feed = CoinbaseFeed(PRODUCTS, uri=uri, **FAST)
+        frames = await take(feed, 2)
+    assert [f.raw for f in frames] == [ACK, TICKERS[0]]  # el binario ni se entrega ni se «repara»
+    assert feed.stats.errors["binary_frame_discarded"] == 1
+
+
+async def test_malformed_uri_is_fatal_not_retried_forever():
+    from websockets.exceptions import InvalidURI
+
+    feed = CoinbaseFeed(PRODUCTS, uri="http://not-a-websocket", **FAST)
+    with pytest.raises(InvalidURI):
+        await take(feed, 1, deadline_s=2)
+    assert feed.stats.reconnects == 0
+
+
+async def test_a_huge_json_integer_before_the_ack_does_not_kill_the_feed():
+    # Antes: load_message dejaba escapar un ValueError y frames() moría.
+    async def handler(ws):
+        await read_subscribe(ws)
+        await ws.send('{"trade_id":' + "9" * 5000 + "}")
+        await ws.send(ACK)
+        await ws.wait_closed()
+
+    async with fake_server(handler) as uri:
+        feed = CoinbaseFeed(PRODUCTS, uri=uri, **FAST)
+        frames = await take(feed, 2)
+    assert frames[1].raw == ACK
+
+
+async def test_rejections_must_be_consecutive():
+    connections = 0
+
+    async def handler(ws):
+        nonlocal connections
+        connections += 1
+        await read_subscribe(ws)
+        if connections in (1, 3):
+            await ws.send(json.dumps({"type": "error", "message": "rate limit"}))
+            await ws.wait_closed()
+        elif connections == 2:
+            await ws.close()  # caída de red entre dos rechazos
+        else:
+            await ws.send(ACK)
+            await ws.wait_closed()
+
+    async with fake_server(handler) as uri:
+        feed = CoinbaseFeed(PRODUCTS, uri=uri, max_rejections=2, **FAST)
+        frames = await take(feed, 1)  # con rechazos acumulados (1+1=2) habría lanzado
+    assert frames[0].raw == ACK

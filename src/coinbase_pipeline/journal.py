@@ -26,6 +26,18 @@ class JournalRecord:
     raw: str
 
 
+def _ends_without_newline(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                return False
+            handle.seek(-1, os.SEEK_END)
+            return handle.read(1) != b"\n"
+    except FileNotFoundError:
+        return False
+
+
 def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y%m%dT%H")
 
@@ -61,7 +73,14 @@ class Journal:
 
     def _rotate(self, stamp: str) -> None:
         self.close()
-        self._file = (self._dir / f"{stamp}.ndjson").open("a", encoding="utf-8", newline="\n")
+        path = self._dir / f"{stamp}.ndjson"
+        # Tras un `kill -9` el archivo puede terminar en una línea parcial sin salto de línea. Si
+        # se anexara directamente, el siguiente registro válido quedaría pegado a esa basura y se
+        # perdería. Se cierra la línea parcial (queda corrupta y visible para `iter_journal`).
+        dangling = _ends_without_newline(path)
+        self._file = path.open("a", encoding="utf-8", newline="\n")
+        if dangling:
+            self._file.write("\n")
         self._stamp = stamp
 
     def sync(self) -> None:
@@ -99,13 +118,26 @@ def iter_journal(
     que quien reconcilia la cuente y la reporte.
     """
     for path in paths:
-        with path.open(encoding="utf-8") as handle:
+        # errors="replace": un carácter multibyte cortado a la mitad por un crash no debe abortar la
+        # lectura; esa línea simplemente fallará el JSON y se reportará como corrupta.
+        with path.open(encoding="utf-8", errors="replace") as handle:
             for number, line in enumerate(handle, start=1):
-                try:
-                    obj = json.loads(line)
-                    yield JournalRecord(
-                        datetime.fromisoformat(obj["received_at"]), obj["connection"], obj["raw"]
-                    )
-                except (json.JSONDecodeError, KeyError, ValueError, TypeError):
+                record = _parse(line)
+                if record is None:
                     if on_corrupt is not None:
                         on_corrupt(path, number)
+                    continue
+                yield record
+
+
+def _parse(line: str) -> JournalRecord | None:
+    try:
+        obj = json.loads(line)
+        received_at = datetime.fromisoformat(obj["received_at"])
+        connection, raw = obj["connection"], obj["raw"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    # Tipos estrictos: un diario dañado no debe colar valores que rompan la reconciliación.
+    if received_at.tzinfo is None or type(connection) is not int or not isinstance(raw, str):
+        return None
+    return JournalRecord(received_at, connection, raw)

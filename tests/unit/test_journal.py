@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -96,3 +97,64 @@ def test_any_text_round_trips_including_newlines_and_unicode(tmp_path_factory, p
             journal.append(at(1), 1, payload)
     got = [r.raw for r in iter_journal(sorted(directory.glob("*.ndjson")))]
     assert got == payloads
+
+
+# --- Regresiones de la revisión independiente ----------------------------------------------------
+
+
+def test_append_after_a_crash_truncated_line_does_not_lose_the_next_record(tmp_path):
+    # Antes: la línea parcial sin salto de línea se pegaba al siguiente registro y éste se perdía.
+    with Journal(tmp_path) as journal:
+        journal.append(at(1), 1, "uno")
+    path = next(tmp_path.glob("*.ndjson"))
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"received_at":"2026-11-23T01:00:05+00:00","conn')  # kill -9, sin \n
+    with Journal(tmp_path) as journal:  # el colector reinicia en la misma hora
+        journal.append(at(1), 2, "dos")
+        journal.append(at(1), 2, "tres")
+    corrupt: list[int] = []
+    got = [r.raw for r in iter_journal([path], on_corrupt=lambda _p, n: corrupt.append(n))]
+    assert got == ["uno", "dos", "tres"]
+    assert corrupt == [2]  # solo la línea parcial, y reportada
+
+
+def test_a_file_that_ends_cleanly_does_not_get_a_spurious_blank_line(tmp_path):
+    with Journal(tmp_path) as journal:
+        journal.append(at(1), 1, "a")
+    with Journal(tmp_path) as journal:
+        journal.append(at(1), 1, "b")
+    corrupt: list[int] = []
+    path = next(tmp_path.glob("*.ndjson"))
+    list(iter_journal([path], on_corrupt=lambda _p, n: corrupt.append(n)))
+    assert corrupt == []
+    assert len(path.read_text().splitlines()) == 2
+
+
+def test_a_multibyte_character_cut_in_half_does_not_abort_the_read(tmp_path):
+    with Journal(tmp_path) as journal:
+        for raw in ("a", "b", "c"):
+            journal.append(at(1), 1, raw)
+    path = next(tmp_path.glob("*.ndjson"))
+    with path.open("ab") as handle:
+        handle.write(b'{"raw":"\xc3')  # «é» cortado tras su primer byte
+    corrupt: list[int] = []
+    got = [r.raw for r in iter_journal([path], on_corrupt=lambda _p, n: corrupt.append(n))]
+    assert got == ["a", "b", "c"]
+    assert corrupt == [4]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"received_at":"2026-11-23T01:00:05+00:00","connection":"x","raw":"r"}',  # conexión texto
+        '{"received_at":"2026-11-23T01:00:05+00:00","connection":1,"raw":5}',  # raw no es texto
+        '{"received_at":"2026-11-23T01:00:05","connection":1,"raw":"r"}',  # hora sin zona
+        '{"received_at":"2026-11-23T01:00:05+00:00","connection":true,"raw":"r"}',  # bool no es int
+    ],
+)
+def test_wrongly_typed_records_are_reported_as_corrupt(tmp_path, line):
+    path = tmp_path / "20261123T01.ndjson"
+    path.write_text(line + "\n", encoding="utf-8")
+    corrupt: list[int] = []
+    assert list(iter_journal([path], on_corrupt=lambda _p, n: corrupt.append(n))) == []
+    assert corrupt == [1]

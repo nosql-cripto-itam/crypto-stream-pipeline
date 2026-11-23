@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,8 +54,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if getattr(args, "seconds", 1) <= 0:
-        build_parser().error("--seconds debe ser positivo")
+    seconds = getattr(args, "seconds", 1.0)
+    # `nan <= 0` es False: sin isfinite, `--seconds nan` pasaría y vencería al instante.
+    if not math.isfinite(seconds) or seconds <= 0:
+        build_parser().error("--seconds debe ser un número positivo y finito")
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",

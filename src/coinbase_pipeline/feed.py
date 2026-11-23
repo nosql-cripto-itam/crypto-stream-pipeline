@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from websockets.asyncio.client import connect
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import InvalidURI, WebSocketException
 
 from coinbase_pipeline.ticker import InvalidMessage, load_message
 
@@ -85,6 +85,7 @@ class CoinbaseFeed:
         ack_timeout: float = 10.0,
         open_timeout: float = 15.0,
         max_queue: int = 4096,
+        max_size: int = 8 * 1024 * 1024,
         backoff_base: float = 1.0,
         backoff_cap: float = 30.0,
         stable_after: float = 10.0,
@@ -100,20 +101,28 @@ class CoinbaseFeed:
         # Coinbase desconecta a quien lee lento (ErrSlowConsume); un búfer de recepción grande
         # absorbe ráfagas mientras el consumidor escribe en disco.
         self._max_queue = max_queue
+        self._max_size = max_size
         self._backoff = (backoff_base, backoff_cap)
         self._stable_after = stable_after
         self._max_rejections = max_rejections
         self._rejections = 0
+        self._acked_at: float | None = None
         self._stop = asyncio.Event()
 
     def stop(self) -> None:
-        """Pide terminar: el generador cierra el WebSocket y deja de reconectar."""
+        """Pide terminar: el generador cierra el WebSocket y deja de reconectar.
+
+        Contrato: lo ya entregado con `yield` está en manos del consumidor; lo que siguiera sin leer
+        en el búfer del socket al cerrar NO se entrega. No es pérdida silenciosa de datos
+        «recibidos» (recibido = entregado) y el hueco de `trade_id` de un apagado se mide al
+        reiniciar.
+        """
         self._stop.set()
 
     async def frames(self) -> AsyncIterator[Frame]:
         delays = backoff_delays(*self._backoff)
         while not self._stop.is_set():
-            started = time.monotonic()
+            self._acked_at = None
             try:
                 # aclosing: si el consumidor abandona la iteración, el WebSocket se cierra aquí
                 # y no cuando el recolector de basura decida finalizar el generador interno.
@@ -124,12 +133,18 @@ class CoinbaseFeed:
                 self._record(exc)
                 if self._rejections >= self._max_rejections:
                     raise
+            except InvalidURI:
+                raise  # un URI mal formado nunca se arregla reintentando
             except (WebSocketException, OSError, TimeoutError) as exc:
                 self._record(exc)
+                self._rejections = 0  # los rechazos deben ser CONSECUTIVOS
             if self._stop.is_set():
                 return
-            if time.monotonic() - started >= self._stable_after:
-                delays = backoff_delays(*self._backoff)  # la conexión fue estable: reinicia
+            # «Estable» se mide desde la confirmación, no desde el intento de conexión: un connect
+            # que tarda 15 s en fallar no debe reiniciar el backoff.
+            acked_at = self._acked_at
+            if acked_at is not None and time.monotonic() - acked_at >= self._stable_after:
+                delays = backoff_delays(*self._backoff)
             self.stats.reconnects += 1
             delay = next(delays)
             log.warning("feed desconectado; reintento en %.1f s (%s)", delay, self.stats.last_error)
@@ -145,6 +160,7 @@ class CoinbaseFeed:
             self._uri,
             open_timeout=self._open_timeout,
             max_queue=self._max_queue,
+            max_size=self._max_size,
             ping_interval=20,
             ping_timeout=20,
         ) as ws:
@@ -152,14 +168,15 @@ class CoinbaseFeed:
             connection = self.stats.connections
             await ws.send(subscribe_message(self.products, self._channels))
             acked = False
-            last_rx = time.monotonic()
+            subscribed_at = last_rx = time.monotonic()
             while not self._stop.is_set():
                 try:
                     async with asyncio.timeout(_POLL_SECONDS):
                         message = await ws.recv()
                 except TimeoutError:
-                    silence = time.monotonic() - last_rx
-                    if not acked and silence > self._ack_timeout:
+                    now = time.monotonic()
+                    silence = now - last_rx
+                    if not acked and now - subscribed_at > self._ack_timeout:
                         raise TimeoutError("sin confirmación de suscripción") from None
                     if silence > self._idle_timeout:
                         # El heartbeat llega cada segundo: tanto silencio es un enlace muerto.
@@ -167,10 +184,17 @@ class CoinbaseFeed:
                     continue
                 last_rx = time.monotonic()
                 if isinstance(message, bytes):
-                    self.stats.errors["binary_frame"] += 1
-                    message = message.decode("utf-8", errors="replace")
+                    # Coinbase envía texto. Decodificar con reemplazo alteraría el payload crudo,
+                    # así que el frame se descarta y se cuenta (visible, no silencioso).
+                    self.stats.errors["binary_frame_discarded"] += 1
+                    continue
                 if not acked:
+                    if last_rx - subscribed_at > self._ack_timeout:
+                        raise TimeoutError("sin confirmación de suscripción")
                     acked = self._check_ack(message)
+                    if acked:
+                        self._acked_at = time.monotonic()
+
                 self.stats.frames += 1
                 yield Frame(message, datetime.now(UTC), connection)
 

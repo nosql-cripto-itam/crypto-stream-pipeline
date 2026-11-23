@@ -48,10 +48,22 @@ OPTIONAL_FIELDS: tuple[str, ...] = (
 )
 DOCUMENTED_FIELDS = frozenset(REQUIRED_FIELDS) | frozenset(OPTIONAL_FIELDS)
 
-# Solo dígitos y un punto decimal: descarta "nan", "inf", exponentes, signos, espacios y "1_0",
-# que `Decimal()` aceptaría. Coinbase envía los montos como cadenas decimales planas.
-_DECIMAL_RE = re.compile(r"\d{1,30}(\.\d{1,30})?")
+# Solo dígitos ASCII y un punto decimal: descarta "nan", "inf", exponentes, signos, espacios y
+# "1_0", que `Decimal()` aceptaría. Se usa [0-9] y no \d porque \d también casa dígitos Unicode
+# (p. ej. árabe-índicos) que `Decimal()` convierte sin avisar. Coinbase envía los montos como
+# cadenas decimales planas.
+_DECIMAL_RE = re.compile(r"[0-9]{1,30}(\.[0-9]{1,30})?")
 _PRODUCT_RE = re.compile(r"[A-Z0-9]{1,15}-[A-Z0-9]{1,15}")
+# Forma canónica de `time` (`2026-11-23T15:51:34.854924Z`). `fromisoformat` es demasiado permisivo
+# (fechas de semana, formatos compactos, "+0100", minúsculas) y recorta en silencio los
+# nanosegundos; si Coinbase cambiara el formato, preferimos un rechazo visible a una lectura dudosa.
+# La zona es opcional aquí solo para que un tiempo ingenuo se reporte como `naive_time`.
+_TIME_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})?"
+)
+_SIDE_RE = re.compile(r"[a-z]{1,10}")
+# Máximo de un `bigint` de Cassandra: un id mayor no podría persistirse.
+_MAX_ID = 2**63 - 1
 _ONE_MICROSECOND = timedelta(microseconds=1)
 
 
@@ -100,7 +112,9 @@ def load_message(raw: str | bytes) -> dict[str, Any]:
     """Decodifica un frame; solo acepta un objeto JSON."""
     try:
         obj = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+    # ValueError cubre JSONDecodeError, UnicodeDecodeError y el límite de dígitos de enteros
+    # enormes (que lanza un ValueError a secas, no un JSONDecodeError).
+    except (ValueError, RecursionError):
         raise InvalidMessage(["invalid_json"]) from None
     if not isinstance(obj, dict):
         raise InvalidMessage(["not_an_object"])
@@ -122,7 +136,7 @@ def _decimal(msg: Mapping[str, Any], key: str, issues: list[str], *, positive: b
 def _integer(msg: Mapping[str, Any], key: str, issues: list[str]) -> int:
     value = msg.get(key)
     # `bool` es subclase de `int`: `true` no debe pasar por un identificador.
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= _MAX_ID:
         issues.append(f"invalid_integer:{key}")
         return 0
     return value
@@ -131,6 +145,9 @@ def _integer(msg: Mapping[str, Any], key: str, issues: list[str]) -> int:
 def _timestamp(msg: Mapping[str, Any], issues: list[str]) -> datetime | None:
     value = msg.get("time")
     if not isinstance(value, str):
+        issues.append("invalid_time")
+        return None
+    if not _TIME_RE.fullmatch(value):
         issues.append("invalid_time")
         return None
     try:
@@ -169,7 +186,7 @@ def parse_ticker(msg: Mapping[str, Any], *, products: Collection[str] | None = N
     sequence = _integer(msg, "sequence", issues) if "sequence" in msg else 0
     moment = _timestamp(msg, issues) if "time" in msg else None
     side = msg.get("side")
-    if "side" in msg and (not isinstance(side, str) or not side):
+    if "side" in msg and (not isinstance(side, str) or not _SIDE_RE.fullmatch(side)):
         issues.append("invalid_side")
 
     decimals: dict[str, Decimal | None] = {}

@@ -125,3 +125,68 @@ async def test_run_probe_refuses_to_overwrite_an_existing_capture(tmp_path):
         await asyncio.wait_for(
             run_probe(products=PRODUCTS, duration_s=1, out_dir=tmp_path, uri="ws://127.0.0.1:1"), 2
         )
+
+
+# --- Regresiones de la revisión independiente ----------------------------------------------------
+
+
+def test_products_that_never_ticked_are_reported_as_zero_not_omitted():
+    report = stats_for([f for f in real_frames() if '"BTC-USD"' in f]).report(elapsed_s=10)
+    by_product = report["tickers"]["valid_events_per_second_by_product"]
+    assert by_product["BTC-USD"] == 1.0
+    assert by_product["DOGE-USD"] == 0.0
+    assert report["tickers"]["products_without_any_valid_ticker"] == [
+        "DOGE-USD", "ETH-USD", "SOL-USD", "XRP-USD",
+    ]  # fmt: skip
+
+
+def test_a_partial_subscription_is_detected_from_the_ack():
+    stats = ProbeStats(PRODUCTS, START)
+    ack = json.loads(real_frames()[0])
+    ack["channels"][1]["product_ids"] = ["BTC-USD", "ETH-USD"]  # el canal ticker, parcial
+    stats.handle(Frame(json.dumps(ack), START, 1))
+    assert stats.ticker_products_missing_from_ack() == ["DOGE-USD", "SOL-USD", "XRP-USD"]
+    assert ProbeStats(PRODUCTS, START).ticker_products_missing_from_ack() == sorted(PRODUCTS)
+
+
+async def test_an_empty_stream_cannot_pass(tmp_path):
+    async def only_ack(ws):
+        await read_subscribe(ws)
+        await ws.send(real_frames()[0])
+        await ws.wait_closed()
+
+    async with fake_server(only_ack) as uri:
+        report = await run_probe(products=PRODUCTS, duration_s=0.5, out_dir=tmp_path / "c", uri=uri)
+    assert report["subscription"]["acknowledged"] is True
+    assert report["tickers"]["received"] == 0
+    assert report["verdict"]["passed"] is False
+
+
+async def test_a_rejected_subscription_ends_the_probe_with_a_fatal_report(tmp_path):
+    async def always_reject(ws):
+        await read_subscribe(ws)
+        await ws.send(json.dumps({"type": "error", "message": "bad product"}))
+        await ws.wait_closed()
+
+    async with fake_server(always_reject) as uri:
+        report = await run_probe(
+            products=PRODUCTS,
+            duration_s=5,
+            out_dir=tmp_path / "c",
+            uri=uri,
+            max_rejections=2,
+            backoff_base=0.01,
+            backoff_cap=0.02,
+        )
+    assert report["connection"]["fatal"].startswith("SubscriptionRejected")
+    assert report["verdict"]["passed"] is False
+    assert (tmp_path / "c" / "probe_report.json").exists()  # el informe se escribe igual
+
+
+@pytest.mark.parametrize("seconds", ["nan", "inf", "0", "-3"])
+def test_cli_rejects_non_positive_or_non_finite_durations(seconds):
+    from coinbase_pipeline.cli import main
+
+    with pytest.raises(SystemExit) as info:
+        main(["probe", "--seconds", seconds])
+    assert info.value.code == 2

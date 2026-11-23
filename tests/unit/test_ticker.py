@@ -186,3 +186,61 @@ def test_event_time_us_is_exact_for_any_microsecond(naive):
 @given(st.from_regex(r"[1-9][0-9]{0,12}(\.[0-9]{1,12})?", fullmatch=True))
 def test_valid_decimal_strings_round_trip_without_loss(text):
     assert str(parse_ticker({**DOC_EXAMPLE, "price": text}).price) == str(Decimal(text))
+
+
+# --- Regresiones de la revisión independiente ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "digits",
+    [
+        "\u0661\u0662\u0663.\u0664\u0665",  # árabe-índicos
+        "\uff11\uff12\uff13",  # de ancho completo
+        "\U0001d7cf\U0001d7d0\U0001d7d1",  # matemáticos en negrita
+        "1\u06623",  # mezcla con ASCII
+    ],
+)
+def test_non_ascii_digits_are_rejected(digits):
+    # `\d` los aceptaba y `Decimal()` los convertía sin avisar (٣ → 3).
+    assert reasons({**DOC_EXAMPLE, "price": digits}) == ("invalid_decimal:price",)
+
+
+def test_enormous_json_integers_are_an_invalid_message_not_a_crash():
+    # json.loads lanza un ValueError a secas por encima de 4300 dígitos; antes escapaba.
+    with pytest.raises(InvalidMessage) as info:
+        load_message('{"trade_id":' + "9" * 5000 + "}")
+    assert info.value.reasons == ("invalid_json",)
+
+
+@pytest.mark.parametrize("bad", [2**63, 2**80, 10**30])
+def test_ids_beyond_a_cassandra_bigint_are_rejected(bad):
+    assert reasons({**DOC_EXAMPLE, "trade_id": bad}) == ("invalid_integer:trade_id",)
+    assert reasons({**DOC_EXAMPLE, "sequence": bad}) == ("invalid_integer:sequence",)
+    assert parse_ticker({**DOC_EXAMPLE, "trade_id": 2**63 - 1}).trade_id == 2**63 - 1
+
+
+@pytest.mark.parametrize(
+    "lenient",
+    [
+        "2026-11-23t15:51:34Z",  # minúscula
+        "2026-W47-1T15:51:34Z",  # fecha de semana ISO
+        "20261123T155134Z",  # formato compacto
+        "2026-11-23T15:51Z",  # sin segundos
+        "2026-11-23 15:51:34Z",  # espacio en lugar de T
+        "2026-11-23T15:51:34+0100",  # offset sin dos puntos
+        "2026-11-23T15:51:34.123456789Z",  # nanosegundos: se recortarían en silencio
+        "2026-11-23T15:51:34Z\n",
+    ],
+)
+def test_only_the_canonical_time_shape_is_accepted(lenient):
+    assert reasons({**DOC_EXAMPLE, "time": lenient}) == ("invalid_time",)
+
+
+def test_time_without_fractional_seconds_is_still_valid():
+    # Coinbase puede omitir la fracción cuando es exactamente cero.
+    assert parse_ticker({**DOC_EXAMPLE, "time": "2026-11-23T15:51:34Z"}).event_time_us % 10**6 == 0
+
+
+@pytest.mark.parametrize("bad", ["BUY", "buy ", "b" * 11, "1", "buy\n"])
+def test_side_must_be_a_short_lowercase_word(bad):
+    assert reasons({**DOC_EXAMPLE, "side": bad}) == ("invalid_side",)

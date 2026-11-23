@@ -111,6 +111,16 @@ class ProbeStats:
         if self.last_event_time is None or ticker.event_time > self.last_event_time:
             self.last_event_time = ticker.event_time
 
+    def ticker_products_missing_from_ack(self) -> list[str]:
+        """Productos pedidos que Coinbase NO confirmó en el canal ticker (suscripción parcial)."""
+        if self.subscription_ack is None:
+            return sorted(self.products)
+        acknowledged: set[str] = set()
+        for channel in self.subscription_ack.get("channels", []):
+            if isinstance(channel, dict) and channel.get("name") == "ticker":
+                acknowledged.update(p for p in channel.get("product_ids", []) if isinstance(p, str))
+        return sorted(self.products - acknowledged)
+
     def report(self, elapsed_s: float) -> dict[str, Any]:
         latencies = sorted(self._latency_ms)
         whole_seconds = int(elapsed_s)
@@ -121,7 +131,11 @@ class ProbeStats:
         rate = self.tickers_valid / elapsed_s if elapsed_s else 0.0
 
         def per_second(counter: Counter[str]) -> dict[str, float]:
-            return {p: round(n / elapsed_s, 4) for p, n in sorted(counter.items())}
+            # Todos los productos pedidos aparecen, también los que no tuvieron ningún ticker (0.0):
+            # un producto ausente del informe se confundiría con uno que ni se pidió.
+            return {
+                p: round(counter[p] / elapsed_s, 4) for p in sorted(self.products | set(counter))
+            }
 
         verdict = {
             "meets_min_events_per_second": rate >= MIN_EVENTS_PER_SECOND,
@@ -147,6 +161,9 @@ class ProbeStats:
                 "invalid_by_product": dict(self.invalid_by_product),
                 "valid_events_per_second": round(rate, 4),
                 "valid_events_per_second_by_product": per_second(self.valid_by_product),
+                "products_without_any_valid_ticker": sorted(
+                    self.products - set(self.valid_by_product)
+                ),
                 "seconds_without_any_valid_ticker": silent_seconds,
                 "undocumented_fields_seen": dict(self.extra_fields),
             },
@@ -223,6 +240,7 @@ async def run_probe(
         "subscription": {
             "acknowledged": stats.subscription_ack is not None,
             "ack_message": stats.subscription_ack,
+            "ticker_products_missing_from_ack": stats.ticker_products_missing_from_ack(),
         },
         "connection": {
             "connections": feed.stats.connections,
