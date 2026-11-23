@@ -367,11 +367,11 @@ Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria 
 | Pruebas sin infraestructura | `uv run pytest -m "not integration and not spark"` | verificado (153 pasan) |
 | Pruebas de integración (clúster arriba) | `uv run pytest -m integration` | verificado (5 pasan) |
 | Medir el stream | `uv run cb probe --seconds 600` | verificado |
-| Contraseñas | `cp .env.example .env` y editar | *a confirmar* |
+| Contraseñas | `cp .env.example .env` y editar (o generar valores aleatorios) | verificado: en esta entrega se usaron contraseñas aleatorias, en un `.env` no versionado |
 | Clúster Cassandra | `docker compose up -d --wait` | verificado |
 | Roles y esquema | `uv run cb setup-db` | verificado |
 | Captura real (12 min) | `uv run cb collect --seconds 720` | verificado |
-| Respaldo NDJSON para Spark | `uv run cb export` | *a confirmar* |
+| Respaldo NDJSON para Spark | `uv run cb export` | verificado: 16 505 filas de todas las corridas (`evidence/export_check.json`). Spark no lo usó: leyó vía SCC. |
 | Reenviar pendientes | `uv run cb replay --journal data/journal/<corrida>` | verificado |
 | Conciliar diario vs Cassandra | `uv run cb reconcile --journal data/journal/<corrida>` | verificado |
 | Último precio | `uv run cb latest --products BTC-USD` | verificado |

@@ -1,0 +1,5 @@
+{
+  "out": "data/export/ticks.ndjson",
+  "partitions": 12,
+  "rows": 16505
+}
