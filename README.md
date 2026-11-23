@@ -321,9 +321,9 @@ Spark 3.5 (`apache/spark:3.5.8-scala2.12-java17-python3-ubuntu`, modo `local[*]`
 | quarantine | `data/lake/quarantine/` | filas inutilizables con su motivo; nada se «corrige» inventando valores |
 | gold | `data/lake/gold/bars_10s/` | barras de 10 s por producto sobre una rejilla completa: apertura/cierre por operación, máximo/mínimo **muestreados**, número de operaciones, spread relativo; barras sin ticks quedan nulas (sin *forward fill*) |
 
-Conteos de la corrida analizada ([`results/etl_summary.json`](results/etl_summary.json); Spark 3.5.8, SCC 3.5.1, fuente Cassandra, ETL de 2026-11-23 18:58:51Z): bronze 16,121 · silver 16,121 · quarantine 0 · duplicados eliminados 0 · banderas de calidad 0 (libro cruzado, precio fuera de 24 h, no positivos) · 362 barras gold de 10 s, 28 vacías (nulas). Silver por producto: BTC-USD 10,787, SOL-USD 1,930, XRP-USD 1,801, ETH-USD 1,486, DOGE-USD 117. Ventana de eventos: 18:45:07Z–18:57:18Z.
+Conteos de la corrida analizada `collect-20261123T184518Z` ([`results/etl_summary.json`](results/etl_summary.json); Spark 3.5.8, SCC 3.5.1, lectura desde Cassandra, generado 2026-11-23 19:01:50Z): bronze 16,266 (= los 16,266 tickers de la captura) · silver 16,266 · quarantine 0 · duplicados eliminados 0 · banderas de calidad 0 (libro cruzado, precio fuera de 24 h, no positivos) · 366 barras gold de 10 s, 29 vacías (nulas, sin relleno). Silver por producto: BTC-USD 10,915, SOL-USD 1,930, XRP-USD 1,814, ETH-USD 1,486, DOGE-USD 121. Ventana de eventos: 18:45:07Z–18:57:18Z.
 
-> Nota de cobertura: la captura tiene 16,266 tickers en Cassandra, pero el ETL filtra por el `ingest_run_id` de la corrida y, en el momento del ETL, 145 filas reescritas por `cb replay` llevaban el id `replay-20261123T185742Z`; por eso silver tiene 16,121 filas (99.1 % de la captura). No cambia la identidad de los eventos, solo qué corrida se seleccionó. `volume_24h` nunca se suma. Respaldo si el conector fallara: `cb export` vuelca la tabla a NDJSON y `etl.py --source ndjson` la procesa con las mismas columnas.
+`volume_24h` nunca se suma. Respaldo si el conector fallara: `cb export` vuelca la tabla a NDJSON y `etl.py --source ndjson` la procesa con las mismas columnas.
 
 ---
 
@@ -333,11 +333,11 @@ Conteos de la corrida analizada ([`results/etl_summary.json`](results/etl_summar
 
 | # | Consulta | Técnica | Resultado | Hallazgo |
 |---|---|---|---|---|
-| 1 | Volatilidad realizada | desviación estándar de retornos logarítmicos de 10 s por producto | [`results/q1_volatility.csv`](results/q1_volatility.csv) · [gráfica](docs/img/q1_volatility.png) | BTC-USD el menos volátil (2.31 pb por barra de 10 s; 41 % anualizada ilustrativa) y DOGE-USD el más (4.63 pb; 82 %); orden: DOGE > SOL > XRP > ETH > BTC |
-| 2 | Correlación de retornos | matriz de correlación sobre barras alineadas en el tiempo, sin *forward fill* | [`results/q2_correlation.csv`](results/q2_correlation.csv) · [gráfica](docs/img/q2_correlation.png) | co-movimiento alto: BTC–ETH 0.84, ETH–XRP 0.79, BTC–XRP 0.75; el par menos ligado, SOL–DOGE 0.46; solo 27 barras alineadas (descriptivo; efecto Epps) |
-| 3 | Movimientos abruptos | z-score de cada retorno contra la ventana previa (funciones de ventana), ranking | [`results/q3_abrupt_moves.csv`](results/q3_abrupt_moves.csv) · [gráfica](docs/img/q3_abrupt_moves.png) | ningún retorno superó \|z\| > 3 (ventana de 30 retornos previos, mínimo 20); máximo \|z\| 2.58 en XRP-USD: ventana sin saltos anómalos |
-| 4 | Spread relativo bid-ask | `(best_ask − best_bid) / mid` en puntos base, contra volatilidad | [`results/q4_spread_vs_vol.csv`](results/q4_spread_vs_vol.csv) · [gráfica](docs/img/q4_spread_vs_vol.png) | BTC-USD el más barato de operar (media 0.16 pb) y DOGE-USD el más caro (3.86 pb); spread medio y volatilidad correlacionan 0.97 entre los 5 activos (n = 5, descriptivo) |
-| 5 | Tendencia SMA/EMA | cruces de media móvil simple y exponencial; regímenes alcista/bajista | [`results/q5_crossovers.csv`](results/q5_crossovers.csv) · [gráfica](docs/img/q5_sma_crossover.png) | SMA 6 vs 18 barras: XRP-USD alcista 42 de 56 barras, SOL-USD bajista 38 de 56, BTC-USD 7 cruces (sin tendencia clara) |
+| 1 | Volatilidad realizada | desviación estándar de retornos logarítmicos de 10 s por producto | [`results/q1_volatility.csv`](results/q1_volatility.csv) · [gráfica](docs/img/q1_volatility.png) | BTC-USD el menos volátil (2.31 pb por barra de 10 s; 41 % anualizada ilustrativa) y DOGE-USD el más (4.88 pb; 87 %, con solo 29 retornos); orden: DOGE > SOL (3.91) > XRP (3.62) > ETH (3.01) > BTC; n = 72 retornos salvo DOGE |
+| 2 | Correlación de retornos | correlación por pares: cada par usa las barras en que ambos tienen retorno (*inner join* por par, sin *forward fill*) | [`results/q2_correlation.csv`](results/q2_correlation.csv) · [gráfica](docs/img/q2_correlation.png) | co-movimiento alto: BTC–ETH 0.83, ETH–XRP 0.74, BTC–SOL 0.72, ETH–SOL 0.72, BTC–XRP 0.71, XRP–SOL 0.68 (n = 72 por par); pares con DOGE 0.47–0.60 (n = 29). Descriptivo; a 10 s el efecto Epps tiende a subestimar la correlación |
+| 3 | Movimientos abruptos | z-score de cada retorno contra la ventana previa (funciones de ventana), ranking | [`results/q3_abrupt_moves.csv`](results/q3_abrupt_moves.csv) · [gráfica](docs/img/q3_abrupt_moves.png) | **0 movimientos abruptos** con el umbral \|z\| > 3 en esta ventana (30 retornos previos, mínimo 20). Los mayores: XRP-USD \|z\| 2.58 (18:52:40Z) y BTC-USD 2.55 (18:56:00Z); el CSV lista los 10 mayores como contexto |
+| 4 | Spread relativo bid-ask | `(best_ask − best_bid) / mid` en puntos base, contra volatilidad | [`results/q4_spread_vs_vol.csv`](results/q4_spread_vs_vol.csv) · [gráfica](docs/img/q4_spread_vs_vol.png) | media / mediana / p95 en pb: BTC 0.168 / 0.003 / 0.68, ETH 0.79 / 0.69 / 1.84, XRP 1.69 / 1.05 / 3.16, SOL 1.92 / 1.37 / 4.09, DOGE 3.87 / 3.50 / 5.26. Spread medio y volatilidad correlacionan 0.984 entre los 5 activos (n = 5, descriptivo). La mediana de BTC es casi 0 porque 5,415 de 10,915 cotizaciones tenían un spread de un tick (0.01 USD) |
+| 5 | Tendencia SMA/EMA | cruces de media móvil simple y exponencial; regímenes alcista/bajista | [`results/q5_crossovers.csv`](results/q5_crossovers.csv) · [gráfica](docs/img/q5_sma_crossover.png) | cruces SMA 6 vs 18 barras: BTC 7 (3 al alza, 4 a la baja), ETH 5, SOL 3, DOGE 3, XRP 2. XRP-USD estuvo en régimen alcista 42 de 56 barras y SOL-USD bajista 38 de 56; BTC-USD, sin tendencia clara |
 
 ---
 
@@ -347,11 +347,12 @@ Un evento real se sigue de punta a punta: línea del diario NDJSON (payload exac
 
 | Paso | Evidencia para BTC-USD, `trade_id` 1144508450 |
 |---|---|
+| Diario NDJSON | línea 12354 del diario de la captura (`received_at` 18:52:49.984971Z, `connection` 1); su `raw` es idéntico, carácter por carácter, al `raw_json` de Cassandra; llegó 47.5 ms después del `time` del evento. El `heartbeat` de la línea 12359 trae `last_trade_id` = 1144508450 |
 | Payload crudo | `price` "61285.26", `time` 2026-11-23T18:52:49.937467Z, guardado tal cual en `raw_json` |
 | Cassandra / bronze | partición `(BTC-USD, 18:45:00)`, `received_at` 18:52:49.984Z, `ingest_run_id` `collect-20261123T184518Z` |
 | Silver | `decimal(38,18)` 61285.26 sin pasar por `float`; `event_time` con µs desde `event_time_us`; 0 banderas; enriquecido como Bitcoin, *store of value* |
 | Gold | es el `close` de la barra 18:52:40 (253 ticks, cobertura 1.0); log-retorno −0.000467 |
-| Métrica | aporta el 6.18 % de la varianza muestral de los 72 retornos de BTC-USD (Q1) |
+| Métrica | aporta el 6.19 % de la varianza muestral de los 72 retornos de BTC-USD (Q1) |
 | Interpretación | en esa barra SMA6 61318.27 < SMA18 61340.34: régimen bajista (Q5) |
 
 ---
@@ -398,7 +399,7 @@ El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`
 | 5 | Ingesta directa del stream | [`evidence/collect_20261123T184518Z.json`](evidence/collect_20261123T184518Z.json): 12 min del WebSocket en vivo, 16,266 tickers válidos escritos a `LOCAL_QUORUM` (tras *replay*, [`evidence/reconcile_capture.json`](evidence/reconcile_capture.json)) | passed |
 | 6 | Consultas operativas | [`evidence/cassandra_latest_latency.json`](evidence/cassandra_latest_latency.json): último precio p50 7.1 ms / p99 19.9 ms a `LOCAL_QUORUM` (n = 1,000) | passed |
 | 7 | Rendimiento medido y resiliencia | sonda 42.1 ev/s; captura de 12 min 22.6 ev/s con escritura p50 7.1 ms; carga 1,096.6 escrituras/s ([`evidence/cassandra_load_replay.json`](evidence/cassandra_load_replay.json)); un nodo caído sin pendientes; dos nodos caídos → 960 pendientes recuperados por `cb replay`; `cb reconcile` 0 faltantes | passed |
-| 8 | Limpieza, enriquecimiento, transformación | silver tipado y deduplicado (0 duplicados, 0 en cuarentena), enriquecido con `reference/assets.csv`; 362 barras gold | passed |
+| 8 | Limpieza, enriquecimiento, transformación | silver tipado y deduplicado (16,266 filas, 0 duplicados, 0 en cuarentena), enriquecido con `reference/assets.csv`; 366 barras gold | passed |
 | 9 | ≥5 consultas analíticas complejas | `results/q1…q5*.csv`, `docs/img/q*.png`, [`results/analytics_summary.md`](results/analytics_summary.md) | passed |
 | 10 | Trazabilidad evento crudo → información | [`docs/TRACE.md`](docs/TRACE.md): `trade_id` 1144508450 de `raw_json` a Q1 y Q5 | passed |
 
@@ -412,6 +413,7 @@ El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`
 - **Arranque del clúster:** en el primer arranque, un *healthcheck* basado solo en `nodetool statusbinary` dejó que los nodos se unieran a la vez y el anillo se partió; se corrigió exigiendo que cada nodo esté **UN** antes de arrancar el siguiente. El arranque en frío depende de ese orden.
 - **RF = número de nodos:** cada nodo guarda todo; el sharding no reduce almacenamiento por nodo con 3 nodos.
 - **Sin TLS de cliente** ni cifrado en reposo; mitigado solo con puertos en `127.0.0.1`.
+- **Muestra desigual:** DOGE-USD tuvo 121 tickers y solo 29 retornos de 10 s (frente a 72 de los demás); sus cifras de Q1, Q2 y Q5 son indicativas.
 - **Latencia con reloj local:** incluye el desfase del reloj del host; no se sincronizó contra NTP.
 - **Una sola fuente:** precios de Coinbase, no del mercado global.
 - **`side`** no se usa en el análisis: su significado como lado agresor no se verificó.

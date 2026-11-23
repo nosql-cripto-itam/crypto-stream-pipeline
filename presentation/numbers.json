@@ -81,21 +81,20 @@
     "pruebas_negativas": "5 de 5 pasan (uv run pytest -m integration)"
   },
   "spark": {
-    "filas_bronze": 16121,
-    "filas_silver": 16121,
+    "filas_bronze": 16266,
+    "filas_silver": 16266,
     "filas_cuarentena": 0,
-    "barras_gold": 362,
-    "barras_vacias": 28,
+    "barras_gold": 366,
+    "barras_vacias": 29,
     "duplicados_eliminados": 0,
     "banderas_calidad": 0,
     "ventana": "2026-11-23 18:45:07Z–18:57:18Z",
-    "evidencia": "results/etl_summary.json",
-    "nota": "bronze = filas de la corrida collect-20261123T184518Z en la fuente al momento del ETL (18:58:51Z)"
+    "evidencia": "results/etl_summary.json (generado 2026-11-23T19:01:50Z)"
   },
   "analisis": {
     "volatilidad": {
       "titulo": "Volatilidad realizada",
-      "hallazgo": "BTC-USD fue el menos volátil (2.3 pb por barra de 10 s) y DOGE-USD el más (4.6 pb); el orden coincide con el de liquidez (Q4).",
+      "hallazgo": "BTC-USD fue el menos volátil (2.31 pb por barra de 10 s) y DOGE-USD el más (4.88 pb, n = 29); el orden coincide con el de liquidez (Q4).",
       "imagenes": [
         "docs/img/q1_volatility.png",
         "docs/img/*volatil*.png",
@@ -103,8 +102,8 @@
       ]
     },
     "correlacion": {
-      "titulo": "Correlación de retornos alineados",
-      "hallazgo": "Co-movimiento alto: BTC–ETH 0.84 y ETH–XRP 0.79; DOGE y SOL, los menos ligados (0.46). Solo 27 barras alineadas: descriptivo.",
+      "titulo": "Correlación de retornos por pares",
+      "hallazgo": "Co-movimiento alto: BTC–ETH 0.83 y ETH–XRP 0.74 (n = 72); los pares con DOGE, 0.47–0.60 (n = 29). Correlación por pares, sin relleno.",
       "imagenes": [
         "docs/img/q2_correlation.png",
         "docs/img/*correl*.png",
@@ -114,7 +113,7 @@
     },
     "movimientos": {
       "titulo": "Movimientos abruptos (z-score)",
-      "hallazgo": "Ningún retorno superó |z| > 3; el máximo fue 2.58 (XRP-USD). Ventana tranquila, sin saltos anómalos.",
+      "hallazgo": "0 movimientos abruptos con el umbral |z| > 3 en esta ventana; el máximo fue 2.58 (XRP-USD, 18:52:40Z).",
       "imagenes": [
         "docs/img/q3_abrupt_moves.png",
         "docs/img/*abrupt*.png",
@@ -125,7 +124,7 @@
     },
     "spread": {
       "titulo": "Spread relativo bid-ask",
-      "hallazgo": "BTC-USD es el más barato de operar (0.16 pb de media) y DOGE-USD el más caro (3.9 pb); a más spread, más volatilidad (r = 0.97, n = 5).",
+      "hallazgo": "BTC-USD es el más barato de operar (0.17 pb de media) y DOGE-USD el más caro (3.87 pb); a más spread, más volatilidad (r = 0.98, n = 5).",
       "imagenes": [
         "docs/img/q4_spread_vs_vol.png",
         "docs/img/*spread*.png",
@@ -134,7 +133,7 @@
     },
     "tendencia": {
       "titulo": "Tendencia: cruce SMA/EMA",
-      "hallazgo": "Regímenes mixtos: XRP-USD alcista 42 de 56 barras y SOL-USD bajista 38 de 56; BTC-USD cruzó 7 veces, sin tendencia.",
+      "hallazgo": "SMA 6/18: XRP-USD alcista 42 de 56 barras y SOL-USD bajista 38 de 56; BTC-USD cruzó 7 veces (3 al alza, 4 a la baja), sin tendencia.",
       "imagenes": [
         "docs/img/q5_sma_crossover.png",
         "docs/img/*trend*.png",
@@ -148,11 +147,11 @@
   "traza": {
     "product_id": "BTC-USD",
     "trade_id": "1144508450",
-    "journal": "payload exacto; price 61285.26; time 18:52:49.937467Z; recibido 18:52:49.984Z",
+    "journal": "línea 12354 del diario; raw idéntico a raw_json; recibido 47.5 ms después",
     "cassandra": "bucket 18:45:00; raw_json intacto; corrida collect-…184518Z",
     "silver": "decimal(38,18) sin float; spread 0.0016 pb; 0 banderas; Bitcoin",
     "gold": "barra 18:52:40; es el close; 253 ticks; cobertura 1.0",
-    "metrica": "log-retorno −4.67 pb; 6.2 % de la varianza de BTC (Q1)",
+    "metrica": "log-retorno −4.67 pb; 6.19 % de la varianza de BTC (Q1)",
     "interpretacion": "SMA6 < SMA18: régimen bajista en esa barra (Q5)",
     "evidencia": "docs/TRACE.md"
   },

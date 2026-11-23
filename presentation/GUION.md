@@ -101,23 +101,26 @@ es una ventana móvil.»
 
 ## 9. Resultados I (1:00)
 
-«Volatilidad realizada con retornos de 10 segundos: BTC fue el menos volátil, 2.3 puntos base por
-barra, y DOGE el más, 4.6. A la derecha, la correlación de retornos alineados: BTC y ETH se mueven
-muy juntos, 0.84; DOGE y SOL son el par menos ligado, 0.46. Son solo 27 barras alineadas y 12
-minutos de mercado: las cifras anualizadas son ilustrativas, no una estimación estable.»
+«Volatilidad realizada con retornos de 10 segundos: BTC fue el menos volátil, 2.31 puntos base por
+barra, y DOGE el más, 4.88, aunque DOGE tiene solo 29 retornos contra 72 de los demás. A la derecha,
+la correlación por pares, cada par con las barras en que ambos tienen retorno y sin rellenar huecos:
+BTC y ETH se mueven muy juntos, 0.83; los pares con DOGE quedan entre 0.47 y 0.60. Son 12 minutos de
+mercado: las cifras anualizadas son ilustrativas, no una estimación estable.»
 
 ## 10. Resultados II (1:00)
 
-«Movimientos abruptos: ningún retorno superó tres desviaciones estándar; el máximo fue 2.58 en XRP,
-así que fue una ventana tranquila, y decirlo también es un resultado. Spread relativo: BTC es el más
-barato de operar, 0.16 puntos base de media, y DOGE el más caro, 3.9; entre los cinco activos, más
-spread va con más volatilidad. Tendencia con medias de 6 y 18 barras: XRP pasó 42 de 56 barras en
+«Movimientos abruptos: cero movimientos con el umbral de tres desviaciones estándar en esta
+ventana; el máximo fue 2.58 en XRP a las 18:52:40. Fue una ventana tranquila, y decirlo también es un
+resultado. Spread relativo: BTC es el más barato de operar, 0.17 puntos base de media, y DOGE el más
+caro, 3.87; entre los cinco activos, más spread va con más volatilidad (0.98, con solo cinco puntos).
+La mediana de BTC es casi cero porque la mitad de sus cotizaciones tenía un spread de un centavo. Tendencia con medias de 6 y 18 barras: XRP pasó 42 de 56 barras en
 régimen alcista, SOL 38 de 56 en bajista y BTC cruzó siete veces, sin tendencia clara.»
 
 ## 11. Trazabilidad (0:45)
 
-«Tomamos el trade 1144508450 de BTC, elegido por el script, no a mano. Su payload dice precio
-61285.26; en Cassandra está en la cubeta de las 18:45 con raw_json intacto; en silver es un decimal
+«Tomamos el trade 1144508450 de BTC, elegido por el script, no a mano. Está en la línea 12354 del
+diario, idéntico carácter por carácter al raw_json de Cassandra, y el heartbeat siguiente confirma
+que era la última operación de BTC en ese instante. Su payload dice precio 61285.26; en Cassandra está en la cubeta de las 18:45 con raw_json intacto; en silver es un decimal
 exacto, sin pasar por float; en gold es el cierre de la barra de las 18:52:40; su retorno aporta el
 6.2 % de la varianza de BTC en Q1, y en esa barra la media rápida estaba debajo de la lenta: régimen
 bajista. Todo está en docs/TRACE.md.»
