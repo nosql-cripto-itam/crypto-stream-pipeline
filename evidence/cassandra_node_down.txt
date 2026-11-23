@@ -1,0 +1,12 @@
+# Prueba de resiliencia: un nodo caído durante la captura real (LOCAL_QUORUM, RF=3)
+antes: 2026-11-23T18:46:17.894Z
+2026-11-23 12:46:14,073 INFO coinbase_pipeline.collector: recibidos=1305 válidos=1305 escritos=1305 pendientes=0 cola=0 reintentos=0
+docker stop cb-cassandra-3: 2026-11-23T18:46:17.902Z
+cb-cassandra-3
+UN  172.22.0.2  113.6 KiB   16      100.0%            95992e86-65bd-43ba-b409-2a2492621835  rack1
+UN  172.22.0.3  131.04 KiB  16      100.0%            f75d3609-9cdb-43e8-8b5e-eaf9f9f68ff3  rack1
+DN  172.22.0.4  136.13 KiB  16      100.0%            883a2813-ffb4-4725-9f1f-ee9371561fd1  rack1
+tras ~60 s con el nodo caído: 2026-11-23T18:47:28.262Z
+2026-11-23 12:47:24,239 INFO coinbase_pipeline.collector: recibidos=3010 válidos=3010 escritos=3010 pendientes=0 cola=0 reintentos=0
+docker start cb-cassandra-3: 2026-11-23T18:47:28.268Z
+cb-cassandra-3

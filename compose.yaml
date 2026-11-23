@@ -1,0 +1,71 @@
+# Clúster Cassandra propio del proyecto (aislado de ../labs-setup: otros nombres, red y puertos).
+name: coinbase-pipeline
+
+x-cassandra: &cassandra
+  build: docker/cassandra
+  image: coinbase-pipeline/cassandra:5.0.9-auth
+  networks: [cbnet]
+  environment: &cassandra-env
+    CASSANDRA_CLUSTER_NAME: cb-cluster
+    CASSANDRA_DC: dc1
+    CASSANDRA_RACK: rack1
+    CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+    CASSANDRA_SEEDS: cb-cassandra-1
+    CASSANDRA_NUM_TOKENS: "16"
+    CASSANDRA_RPC_ADDRESS: 0.0.0.0
+    # Los clientes (host y Spark con network_mode: host) llegan por 127.0.0.1:<puerto del nodo>.
+    CASSANDRA_BROADCAST_RPC_ADDRESS: 127.0.0.1
+    MAX_HEAP_SIZE: 1G
+    HEAP_NEWSIZE: 256M
+  healthcheck:
+    # «Sano» = CQL activo Y este nodo en estado UN dentro del anillo. Con solo `statusbinary`
+    # el siguiente nodo arrancaba mientras el anterior aún hacía bootstrap y el anillo se partía.
+    test: ["CMD-SHELL", "env JVM_OPTS= nodetool statusbinary | grep -qx running && env JVM_OPTS= nodetool status | grep -q \"^UN *$$(hostname -i | cut -d' ' -f1) \""]
+    interval: 10s
+    timeout: 10s
+    retries: 30
+    start_period: 40s
+  restart: unless-stopped
+
+services:
+  cassandra-1:
+    <<: *cassandra
+    container_name: cb-cassandra-1
+    hostname: cb-cassandra-1
+    environment:
+      <<: *cassandra-env
+      CB_NATIVE_PORT: "19041"
+    ports: ["127.0.0.1:19041:19041"]
+    volumes: [cb-data-1:/var/lib/cassandra]
+
+  cassandra-2:
+    <<: *cassandra
+    container_name: cb-cassandra-2
+    hostname: cb-cassandra-2
+    environment:
+      <<: *cassandra-env
+      CB_NATIVE_PORT: "19042"
+    ports: ["127.0.0.1:19042:19042"]
+    volumes: [cb-data-2:/var/lib/cassandra]
+    depends_on:
+      cassandra-1: {condition: service_healthy}
+
+  cassandra-3:
+    <<: *cassandra
+    container_name: cb-cassandra-3
+    hostname: cb-cassandra-3
+    environment:
+      <<: *cassandra-env
+      CB_NATIVE_PORT: "19043"
+    ports: ["127.0.0.1:19043:19043"]
+    volumes: [cb-data-3:/var/lib/cassandra]
+    depends_on:
+      cassandra-2: {condition: service_healthy}
+
+networks:
+  cbnet: {}
+
+volumes:
+  cb-data-1: {}
+  cb-data-2: {}
+  cb-data-3: {}
