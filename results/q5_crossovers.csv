@@ -1,0 +1,6 @@
+product_id,n_bars,n_regime_bars,sma_crossovers,sma_up,sma_down,ema_crossovers,bull_bars,bear_bars
+BTC-USD,73,56,7,3,4,4,26,30
+ETH-USD,73,56,5,2,3,3,32,24
+XRP-USD,73,56,2,1,1,2,42,14
+SOL-USD,73,56,3,1,2,5,18,38
+DOGE-USD,45,28,3,1,2,3,19,9
