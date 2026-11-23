@@ -127,7 +127,13 @@ Y un detalle: el volumen de 24 horas nunca lo sumamos, porque cada tick ya trae 
 
 ## 11. Trazabilidad: Un trade real, del JSON crudo a la conclusión (A, 0:55)
 
-«[A] Esta es la propiedad que más nos importa. Arriba está la línea 12354 del diario: el JSON exacto que mandó Coinbase para el trade 1144508450 de BTC, elegido por el script, no a mano. En Cassandra se guardó idéntico, carácter por carácter, en la cubeta de las 18:45. En silver, su precio, 61285.26, es un decimal exacto, sin pasar por float. En gold es el cierre de su barra de 10 segundos. Su retorno aporta parte de la varianza de BTC en Q1, y en esa barra la media rápida estaba debajo de la lenta: régimen bajista en Q5. [pausa] Así se ve, en un solo evento, el paso de dato crudo a información. Todo está en docs/TRACE.md.»
+«[A] Esta es la propiedad que más nos importa: poder seguir cualquier dato desde que llega hasta la conclusión. Arriba está el mensaje exacto que mandó Coinbase para una operación de Bitcoin; la eligió un script, no nosotros. [pausa]
+
+En Cassandra se guardó idéntico, carácter por carácter. 
+En Silver, su precio se convirtió a un decimal exacto y se le agregó el nombre del activo. En Gold, fue la última operación de su barra de 10 segundos, así que su precio es el cierre. 
+
+Ese cierre marcó una caída que por sí sola explica el 6 % de la volatilidad de Bitcoin en Q1, y en ese momento la media rápida estaba por debajo de la lenta: régimen bajista en Q5. [pausa] 
+Así se ve, en un solo evento, cómo un dato crudo se convierte en información. El recorrido completo está en docs/TRACE.md.»
 
 ---
 
