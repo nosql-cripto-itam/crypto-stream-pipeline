@@ -41,7 +41,8 @@ Marcas en las notas:
 
 ## 1. Portada (A, 0:30)
 
-«[A] Buenas tardes. Presentamos un monitor de mercado cripto en tiempo real: tomamos el feed público de Coinbase, lo guardamos en un clúster Cassandra de tres nodos y lo convertimos con Spark en información útil. [pausa] La idea que queremos que se lleven: cada cifra del análisis se puede rastrear hasta el evento crudo que la originó, como este ticker real de BTC que ven en pantalla. Al final lo vamos a seguir paso a paso.»
+«[A] Presentamos un monitor de mercado cripto en tiempo real: tomamos el feed público de Coinbase, lo guardamos en un clúster Cassandra de tres nodos y lo convertimos con Spark en información útil. [pausa]
+La idea que queremos que se lleven: cada cifra del análisis se puede rastrear hasta el evento crudo que la originó, como este ticker real de BTC que ven en pantalla. Al final lo vamos a seguir paso a paso.»
 
 ---
 
