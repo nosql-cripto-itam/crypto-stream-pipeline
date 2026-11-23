@@ -8,14 +8,14 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 |---|---|---|---|---|
 | 1 | Stream real, ≥10 atributos y ≥1 evento/s | **passed** | `uv run cb probe --seconds 600` | `evidence/probe_20261123T163130Z.json` |
 | 2 | BD NoSQL distribuida, con replicación y particionamiento | **passed** | `docker compose up -d --wait`; `nodetool status / describecluster / getendpoints` | `evidence/cassandra_distribution.txt` |
-| 3 | Procesamiento OLAP | ver §Spark | `docker compose -f compose.spark.yaml run --rm spark …` | `results/etl_summary.json` |
+| 3 | Procesamiento OLAP | **passed** | `docker compose -f compose.spark.yaml run --rm spark …` | `results/etl_summary.json` |
 | 4 | Controles de acceso | **passed** | `uv run cb setup-db`; `uv run pytest -m integration` | `evidence/cassandra_setup_db.json`, `tests/integration/test_cassandra.py` |
 | 5 | Ingesta directa del stream | **passed** | `uv run cb collect --seconds 720` | `evidence/collect_<ts>.json` (captura real) |
 | 6 | Consultas operativas | **passed** | `uv run cb latest --bench 200` | `evidence/cassandra_latest_latency.json` |
 | 7 | Throughput y resiliencia medidos | **passed** (alcance acotado) | node-down durante la captura; `cb replay` a `crypto_load`; `cb reconcile` | `evidence/cassandra_node_down.txt`, `evidence/cassandra_load_replay.json`, `evidence/reconcile_capture.json` |
-| 8 | Limpieza, enriquecimiento y transformación | ver §Spark | `spark_jobs/etl.py` | `results/etl_summary.json` |
-| 9 | ≥5 consultas analíticas complejas | ver §Spark | `spark_jobs/analytics.py` | `results/`, `docs/img/` |
-| 10 | Trazabilidad de evento crudo a información estratégica | ver §Spark | `spark_jobs/trace.py` | `docs/TRACE.md` |
+| 8 | Limpieza, enriquecimiento y transformación | **passed** | `spark_jobs/etl.py` | `results/etl_summary.json` |
+| 9 | ≥5 consultas analíticas complejas | **passed** (ventana de 12 min) | `spark_jobs/analytics.py` | `results/`, `docs/img/` |
+| 10 | Trazabilidad de evento crudo a información estratégica | **passed** | `spark_jobs/trace.py` | `docs/TRACE.md` |
 
 ## Detalle
 
@@ -77,4 +77,26 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 - `uv run pytest -m integration`: 5 passed, con el clúster arriba.
 
 ### Spark (3, 8, 9, 10)
-SPARK_PLACEHOLDER
+- **Fuente:** Cassandra, vía Spark Cassandra Connector 3.5.1 (assembly verificado por SHA-1 de Maven y SHA-256 fijado), en `apache/spark:3.5.8-scala2.12-java17-python3-ubuntu`. Lectura a LOCAL_QUORUM como `cb_analytics`.
+  - Se filtra a `ingest_run_id = collect-20261123T184518Z`; quedan fuera la fila de prueba `ZZTEST-USD` y la corrida de humo de 237 filas.
+  - El respaldo NDJSON (`cb export`) existe pero **no se usó** ni se probó contra Spark.
+- **ETL** (`results/etl_summary.json`):
+  - Bronze 16 266 y silver 16 266, igual que los tickers únicos del diario.
+  - Cuarentena 0 y duplicados removidos 0, porque la clave primaria ya es idempotente.
+  - Banderas de calidad: 0 cotizaciones cruzadas, 0 precios fuera del rango de 24 h, 0 valores no positivos.
+  - Enriquecimiento: precio medio, spread relativo en bps y `reference/assets.csv` (categoría, consenso y fuente).
+  - Gold: 366 barras de 10 s; 29 vacías quedan en null, sin relleno.
+  - La deduplicación y las banderas también se prueban con datos sintéticos inyectados: `tests/spark/test_etl.py` se ejecuta dentro del contenedor e imprime `OK test_silver_dedup_and_flags`.
+- **5 análisis** (`results/analytics_summary.md`, `results/q*.csv`, `docs/img/q*.png`):
+  1. **Volatilidad realizada:** desviación estándar de los retornos logarítmicos de 10 s. BTC 2.31 bps, ETH 3.01, XRP 3.62, SOL 3.91 (n=72), DOGE 4.88 (n=29).
+  2. **Correlación por pares** sobre barras alineadas, sin forward-fill: BTC–ETH 0.83 y el resto entre 0.68 y 0.74 (n=72). Los pares con DOGE dan 0.47–0.60 con n=29.
+  3. **Movimientos abruptos** (z contra las 30 barras previas, umbral |z|>3): **ninguno** en la ventana. El máximo fue |z|=2.58 (XRP).
+  4. **Spread relativo (bps), mediana:** BTC 0.0033 (la mitad de las cotizaciones con spread de un tick), ETH 0.69, XRP 1.05, SOL 1.37, DOGE 3.50. Correlación entre spread y volatilidad de 0.984 entre los 5 activos: descriptiva, con n=5.
+  5. **Cruces SMA 6/18:** BTC 7, ETH 5, SOL 3, DOGE 3, XRP 2.
+- **Traza** (`docs/TRACE.md`): BTC-USD `trade_id` 1144508450.
+  - Recorrido: línea del diario → fila de Cassandra (el `raw` del diario y el `raw_json` almacenado son idénticos carácter por carácter) → silver → barra de 10 s → aporte a Q1 y Q5.
+  - El heartbeat confirma el `last_trade_id`.
+- **Límites:**
+  - 12 minutos de un solo día. Las cifras anualizadas son ilustrativas.
+  - El canal `ticker` puede agrupar operaciones, así que el máximo y el mínimo de cada barra son muestreados.
+  - Las correlaciones con n=72 tienen error amplio, y hay efecto Epps a 10 s.

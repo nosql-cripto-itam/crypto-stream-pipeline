@@ -4,6 +4,16 @@ Generado por `spark_jobs/trace.py` sobre el lago `data/lake` (fuente: **cassandr
 Spark 3.5.8). La operación elegida es la que fija el **cierre** de la barra
 mediana (en el tiempo) de BTC-USD que tiene retorno y SMA lenta definidos, para no escoger un caso a mano.
 
+## 0. Línea del diario durable del colector (lo «recibido»)
+
+Archivo `data/journal/capture-*/20261123T18.ndjson`, línea 12354 (no versionado, porque `data/` está en `.gitignore`). La procedencia (`received_at`, `connection`) va aparte del payload. `raw` es el texto exacto de Coinbase, y al compararlo carácter por carácter con el `raw_json` leído de Cassandra (sección 1) resultó **idéntico**. Llegó 47.5 ms después del `time` del evento.
+
+```json
+{"received_at":"2026-11-23T18:52:49.984971+00:00","connection":1,"raw":"{\"type\":\"ticker\",\"sequence\":140116589279,\"product_id\":\"BTC-USD\",\"price\":\"61285.26\",\"open_24h\":\"60667.55\",\"volume_24h\":\"16014.77465566\",\"low_24h\":\"60286.92\",\"high_24h\":\"64533.96\",\"volume_30d\":\"307430.45785062\",\"best_bid\":\"61285.25\",\"best_bid_size\":\"0.00032678\",\"best_ask\":\"61285.26\",\"best_ask_size\":\"0.19221200\",\"side\":\"buy\",\"time\":\"2026-11-23T18:52:49.937467Z\",\"trade_id\":1144508450,\"last_size\":\"0.00001899\"}"}
+```
+
+En la línea 12359 del mismo diario, el `heartbeat` de BTC-USD a las 18:52:50Z trae `last_trade_id` = 1144508450. Coinbase confirma así que esta era su última operación en ese instante, de modo que no falta ninguna operación intermedia.
+
 ## 1. Payload crudo de Coinbase (`raw_json`, guardado tal cual en Cassandra)
 
 ```json
