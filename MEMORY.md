@@ -12,10 +12,15 @@ Actualizado: 2026-11-23, sprint de entrega (12:30–14:00 CST). Es un registro d
   - Comandos: `cb collect`, `replay`, `reconcile`, `latest [--bench]`, `export`.
   - Captura real de 12 min: ver `evidence/collect_*.json` y `evidence/reconcile_capture*.json`.
   - Se probó con 1 nodo caído (sin pérdida a LOCAL_QUORUM) y con 2 nodos caídos (pendientes recuperados con replay).
-- **Spark, analítica y documentación:**
-  - Spark 3.5.8 + SCC 3.5.1 viven en `compose.spark.yaml`, `spark_jobs/` y `results/`.
-  - README, deck y guion: `README.md`, `presentation/coinbase_monitor.pptx`, `presentation/GUION.md`.
-  - El estado de cada pieza está en `docs/VERIFICATION.md`.
+- **Spark:** hecho y verificado.
+  - Spark 3.5.8 + SCC 3.5.1 leen de Cassandra (`compose.spark.yaml`, `spark_jobs/`).
+  - Silver = 16 266 filas, igual a la captura; gold de 366 barras de 10 s.
+  - 5 análisis en `results/` y `docs/img/`; traza en `docs/TRACE.md`.
+- **Documentación y presentación:**
+  - Archivos: `README.md`, `docs/ARCHITECTURE.md`, `docs/VERIFICATION.md` (10/10 passed con alcance acotado), `presentation/coinbase_monitor.pptx` (12 diapositivas con notas) y `presentation/GUION.md`.
+  - Para reconstruir el deck: `uv run --with python-pptx python presentation/build_deck.py`. Los números salen de `presentation/numbers.json`.
+  - La presentación no se renderizó con PowerPoint ni LibreOffice; solo con un render aproximado en Pillow.
+- **Pruebas:** `uv run pytest` → 158 passed: 153 unitarias, de propiedades y de contrato, más 5 de integración. `tests/spark/test_etl.py` corre solo en el contenedor y pasa ahí.
 
 ## Decisiones (2026-11-23)
 1. Se usa un compose propio. `labs-setup` no se toca.
