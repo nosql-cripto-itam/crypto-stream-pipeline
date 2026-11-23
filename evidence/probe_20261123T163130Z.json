@@ -1,0 +1,165 @@
+{
+  "source": "Coinbase Exchange, WebSocket público, canales ticker + heartbeat",
+  "endpoint": "wss://ws-feed.exchange.coinbase.com",
+  "started_at_utc": "2026-11-23T16:31:30.992648+00:00",
+  "finished_at_utc": "2026-11-23T16:41:31.118766+00:00",
+  "requested_duration_s": 600.0,
+  "observed_duration_s": 600.126,
+  "requested_products": [
+    "BTC-USD",
+    "ETH-USD",
+    "SOL-USD",
+    "XRP-USD",
+    "DOGE-USD"
+  ],
+  "subscription": {
+    "acknowledged": true,
+    "ack_message": {
+      "type": "subscriptions",
+      "channels": [
+        {
+          "name": "ticker",
+          "product_ids": [
+            "BTC-USD",
+            "ETH-USD",
+            "XRP-USD",
+            "SOL-USD",
+            "DOGE-USD"
+          ],
+          "account_ids": null
+        },
+        {
+          "name": "heartbeat",
+          "product_ids": [
+            "BTC-USD",
+            "SOL-USD",
+            "DOGE-USD",
+            "ETH-USD",
+            "XRP-USD"
+          ],
+          "account_ids": null
+        }
+      ]
+    }
+  },
+  "connection": {
+    "connections": 1,
+    "reconnects": 0,
+    "errors": {},
+    "last_error": null,
+    "fatal": null
+  },
+  "messages": {
+    "by_type": {
+      "subscriptions": 1,
+      "ticker": 25260,
+      "heartbeat": 2995
+    },
+    "unexpected_types": [],
+    "invalid_frames": {},
+    "server_errors": [],
+    "invalid_heartbeats": {}
+  },
+  "tickers": {
+    "received": 25260,
+    "valid": 25260,
+    "invalid_reasons": {},
+    "invalid_by_product": {},
+    "valid_events_per_second": 42.0912,
+    "valid_events_per_second_by_product": {
+      "BTC-USD": 29.5488,
+      "DOGE-USD": 0.5882,
+      "ETH-USD": 5.8821,
+      "SOL-USD": 2.7211,
+      "XRP-USD": 3.351
+    },
+    "seconds_without_any_valid_ticker": 10,
+    "undocumented_fields_seen": {}
+  },
+  "attributes_per_ticker_excluding_type": {
+    "minimum": 16,
+    "maximum": 16,
+    "histogram": {
+      "16": 25260
+    }
+  },
+  "timestamps_utc": {
+    "first_event_time": "2026-11-23T16:31:23.972029+00:00",
+    "last_event_time": "2026-11-23T16:41:30.858861+00:00",
+    "first_received_at": "2026-11-23T16:31:31.569538+00:00",
+    "last_received_at": "2026-11-23T16:41:30.951498+00:00"
+  },
+  "latency_receive_minus_event_ms": {
+    "samples": 25260,
+    "p50": 104.59,
+    "p95": 237.3,
+    "max": 7614.16,
+    "note": "Incluye el desfase del reloj local; no se comparó contra NTP."
+  },
+  "continuity_by_product": {
+    "BTC-USD": {
+      "tickers_received": 17733,
+      "first_trade_id": 1144290075,
+      "last_trade_id": 1144307807,
+      "gaps": 0,
+      "missing_ids_gross": 0,
+      "out_of_order": 0,
+      "missing_ids_net": 0,
+      "duplicates": 0,
+      "heartbeat_ahead_events": 0
+    },
+    "DOGE-USD": {
+      "tickers_received": 353,
+      "first_trade_id": 176228538,
+      "last_trade_id": 176228890,
+      "gaps": 0,
+      "missing_ids_gross": 0,
+      "out_of_order": 0,
+      "missing_ids_net": 0,
+      "duplicates": 0,
+      "heartbeat_ahead_events": 0
+    },
+    "ETH-USD": {
+      "tickers_received": 3530,
+      "first_trade_id": 857728606,
+      "last_trade_id": 857732135,
+      "gaps": 0,
+      "missing_ids_gross": 0,
+      "out_of_order": 0,
+      "missing_ids_net": 0,
+      "duplicates": 0,
+      "heartbeat_ahead_events": 0
+    },
+    "SOL-USD": {
+      "tickers_received": 1633,
+      "first_trade_id": 362510408,
+      "last_trade_id": 362512040,
+      "gaps": 0,
+      "missing_ids_gross": 0,
+      "out_of_order": 0,
+      "missing_ids_net": 0,
+      "duplicates": 0,
+      "heartbeat_ahead_events": 0
+    },
+    "XRP-USD": {
+      "tickers_received": 2011,
+      "first_trade_id": 259077317,
+      "last_trade_id": 259079327,
+      "gaps": 0,
+      "missing_ids_gross": 0,
+      "out_of_order": 0,
+      "missing_ids_net": 0,
+      "duplicates": 0,
+      "heartbeat_ahead_events": 0
+    }
+  },
+  "verdict": {
+    "meets_min_events_per_second": true,
+    "meets_min_attributes_per_event": true,
+    "no_invalid_tickers": true,
+    "passed": true
+  },
+  "journal_dir": "data/probe/20261123T163130Z",
+  "journal_lines": 28256,
+  "limits": "Mide la entrega a ESTE cliente en una ventana acotada. El ticker puede agrupar operaciones en cascada y el feed puede perder mensajes aguas arriba, así que esto no certifica ausencia de pérdida de extremo a extremo."
+}

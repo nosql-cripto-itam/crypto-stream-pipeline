@@ -61,6 +61,11 @@ class ProbeStats:
         self.tickers_valid = 0
         self.extra_fields: Counter[str] = Counter()
         self._latency_ms: list[float] = []
+        # (conexión, producto) cuyo primer ticker ya llegó. Ese primero es la ÚLTIMA operación
+        # reenviada al suscribirse (en un producto poco activo puede tener segundos de antigüedad),
+        # no latencia de red: medido en vivo, DOGE-USD marcó 7.6 s en su primer ticker.
+        self._initial_seen: set[tuple[int, str]] = set()
+        self.initial_tickers_excluded = 0
         self._seconds_with_ticker: set[int] = set()
         self.first_event_time: datetime | None = None
         self.last_event_time: datetime | None = None
@@ -103,8 +108,13 @@ class ProbeStats:
         self.valid_by_product[ticker.product_id] += 1
         self.extra_fields.update(ticker.extra_fields)
         self.tracker.observe_ticker(ticker)
-        # Incluye el desfase del reloj local respecto de Coinbase (no se corrige aquí).
-        self._latency_ms.append((frame.received_at - ticker.event_time).total_seconds() * 1000)
+        key = (frame.connection, ticker.product_id)
+        if key in self._initial_seen:
+            # Incluye el desfase del reloj local respecto de Coinbase (no se corrige aquí).
+            self._latency_ms.append((frame.received_at - ticker.event_time).total_seconds() * 1000)
+        else:
+            self._initial_seen.add(key)
+            self.initial_tickers_excluded += 1
         self._seconds_with_ticker.add(int((frame.received_at - self.started_at).total_seconds()))
         if self.first_event_time is None or ticker.event_time < self.first_event_time:
             self.first_event_time = ticker.event_time
@@ -180,10 +190,15 @@ class ProbeStats:
             },
             "latency_receive_minus_event_ms": {
                 "samples": len(latencies),
+                "initial_tickers_excluded": self.initial_tickers_excluded,
                 "p50": _round(_percentile(latencies, 50)),
                 "p95": _round(_percentile(latencies, 95)),
                 "max": _round(latencies[-1] if latencies else None),
-                "note": "Incluye el desfase del reloj local; no se comparó contra NTP.",
+                "note": (
+                    "Excluye el primer ticker de cada producto por conexión (reenvío de la última "
+                    "operación al suscribirse, no latencia). Incluye el desfase del reloj local; "
+                    "no se comparó contra NTP. Una pausa de toda la conexión infla p95/max."
+                ),
             },
             "continuity_by_product": self.tracker.summary(),
             "verdict": verdict,

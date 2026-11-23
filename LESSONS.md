@@ -40,3 +40,13 @@ La prueba cubre el modo headless de esta versión; no descarta que otra configur
 ## L8. Integrar un historial ajeno: fusionar, no reescribir
 El repo destino (4 commits de otra integrante) y el trabajo local no compartían historia. Se hizo `git merge origin/main --allow-unrelated-histories`, con un único conflicto (`README.md`, add/add) resuelto conservando la versión remota byte a byte. Así la etiqueta `starter-baseline` sigue válida y un futuro push a `main` es fast-forward, sin `--force`.
 **Aplicar:** ante un repo con trabajo previo de otras personas, fusionar y editar sus archivos en commits visibles, nunca reemplazarlos.
+
+## L9. Un código «verde» con 102 pruebas tenía un defecto alto y varios medios: la revisión independiente sí los encontró
+Una revisión adversarial de solo lectura, hecha por un subagente con la orden de reproducir lo que afirmara, halló 14 hallazgos que mis pruebas no cubrían. El más grave: tras un `kill -9` con línea parcial, el siguiente `append` pegaba un registro válido a la basura y lo perdía, justo en el diario que es la referencia de la reconciliación. También: `\d` aceptaba dígitos árabe-índicos, `fromisoformat` aceptaba fechas de semana y recortaba nanosegundos, `missing_ids_net` estaba mal calculado y `load_message` dejaba escapar un `ValueError`.
+Las pruebas originales «de round-trip» nunca anexaban DESPUÉS de truncar, ni usaban ids fuera de la ventana de 10 000.
+**Aplicar:** para cada invariante, probar la secuencia crash → reapertura → escritura, y los bordes de las ventanas; pedir revisión independiente antes de dar por buena una pieza sobre la que se apoyará la reconciliación.
+
+## L10. Verificar que las pruebas de regresión fallan contra el código viejo, y hacerlo sin efectos secundarios
+Se extrajo `HEAD` anterior con `git archive` y se corrieron las pruebas nuevas contra él: 40 fallaron (y las 148 pasan con el código corregido), así que cada hallazgo tiene una prueba que de verdad lo detecta.
+Costo inesperado: dos pruebas del CLI, contra el código viejo, aceptaron `--seconds nan` y lanzaron una sonda real contra Coinbase que escribió `data/probe/…` y `evidence/probe_….json` (corrida de 0.002 s, 0 tickers). Se verificó el contenido y se borraron solo esos dos artefactos.
+**Aplicar:** al correr pruebas contra código antiguo, hacerlo en un directorio de trabajo desechable; las pruebas de CLI que podrían ejecutar la acción real deben evitar la red (p. ej. `--uri` local).

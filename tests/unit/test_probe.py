@@ -42,7 +42,9 @@ def test_real_capture_meets_the_stage_1_requirements():
         "passed": True,
     }
     assert all(c["gaps"] == 0 for c in report["continuity_by_product"].values())
-    assert report["latency_receive_minus_event_ms"]["samples"] == 50
+    latency = report["latency_receive_minus_event_ms"]
+    # 50 tickers, de los cuales 5 son el primero de cada producto (reenvío inicial) y se excluyen.
+    assert (latency["samples"], latency["initial_tickers_excluded"]) == (45, 5)
 
 
 def test_too_slow_a_stream_fails_the_rate_criterion():
@@ -190,3 +192,30 @@ def test_cli_rejects_non_positive_or_non_finite_durations(seconds):
     with pytest.raises(SystemExit) as info:
         main(["probe", "--seconds", seconds])
     assert info.value.code == 2
+
+
+def test_the_first_ticker_per_product_and_connection_is_not_counted_as_latency():
+    # Medido en vivo: el primer ticker tras suscribirse reenvía la última operación (DOGE: 7.6 s).
+    template = json.loads(real_frames()[1])
+    stats = ProbeStats(PRODUCTS, START)
+
+    def feed(trade_id: int, connection: int, delay_ms: int) -> None:
+        event = START + timedelta(seconds=1)
+        message = {
+            **template,
+            "trade_id": trade_id,
+            "time": event.isoformat().replace("+00:00", "Z"),
+        }
+        received = event + timedelta(milliseconds=delay_ms)
+        stats.handle(Frame(json.dumps(message), received, connection))
+
+    feed(1, 1, 7600)  # inicial de la conexión 1: se excluye
+    feed(2, 1, 100)
+    feed(3, 1, 120)
+    feed(4, 2, 5000)  # inicial de la conexión 2 (tras reconectar): también se excluye
+    feed(5, 2, 110)
+    latency = stats.report(elapsed_s=10)["latency_receive_minus_event_ms"]
+    assert latency["initial_tickers_excluded"] == 2
+    assert latency["samples"] == 3
+    assert latency["max"] == 120.0
+    assert stats.report(elapsed_s=10)["tickers"]["valid"] == 5  # siguen contando como eventos
