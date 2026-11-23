@@ -146,7 +146,7 @@ En Cassandra se guardó idéntico, carácter por carácter.
 En Silver, su precio se convirtió a un decimal exacto y se le agregó el nombre del activo. En Gold, fue la última operación de su barra de 10 segundos, así que su precio es el cierre. 
 
 Ese cierre marcó una caída que por sí sola explica el 6 % de la volatilidad de Bitcoin en Q1, y en ese momento la media rápida estaba por debajo de la lenta: régimen bajista en Q5. [pausa] 
-Así se ve, en un solo evento, cómo un dato crudo se convierte en información. El recorrido completo está en docs/TRACE.md.»
+Así se ve, en un solo evento, cómo un dato crudo se convierte en información.»
 
 ---
 
