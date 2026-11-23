@@ -104,8 +104,11 @@ Esto demuestra que no perdimos nada de lo que Coinbase nos mandó; lo que pasa d
 ## 7. Seguridad: Cada componente solo puede hacer lo que necesita (A, 0:40)
 
 «[A]
-En seguridad aplicamos el principio de mínimo privilegio: cada componente solo puede hacer lo que necesita. Activamos usuario y contraseña en Cassandra, creamos nuestro propio administrador y eliminamos el que viene de fábrica. [pausa] 
-Luego creamos un rol para cada componente: el colector solo puede escribir, Spark solo puede leer, y el monitoreo solo ve una tabla de estado, no los precios. Y lo comprobamos al revés: intentamos acciones prohibidas, como escribir con el rol de lectura o entrar con la contraseña de fábrica, y Cassandra las bloqueó; pasaron las 5 pruebas. 
+En seguridad aplicamos el principio de mínimo privilegio: cada componente solo puede hacer lo que necesita. Activamos usuario y contraseña en Cassandra, creamos nuestro propio administrador y eliminamos el que viene de fábrica. 
+[pausa] 
+Luego creamos un rol para cada componente: el colector solo puede escribir, Spark solo puede leer, y el monitoreo solo ve una tabla de estado, no los precios. 
+
+Para probarlo intentamos acciones prohibidas, como escribir con el rol de lectura o entrar con la contraseña de fábrica, y Cassandra las bloqueó; pasaron las 5 pruebas. 
 La limitación es que no ciframos las conexiones; por eso la base solo acepta conexiones desde la misma computadora.»
 
 ---
