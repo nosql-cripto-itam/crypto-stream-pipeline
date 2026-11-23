@@ -15,3 +15,6 @@ data/
 
 # JARs descargados con scripts/fetch_spark_jars.py (se verifican por SHA-256)
 *.jar
+
+# Presentación (deck, guion y su generador): se comparte fuera del repositorio, no se versiona.
+presentation/

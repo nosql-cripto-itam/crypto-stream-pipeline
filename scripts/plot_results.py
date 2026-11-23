@@ -6,7 +6,10 @@ Se ejecuta en el host porque la imagen Spark no incluye matplotlib:
     uv run --with matplotlib --with pandas python scripts/plot_results.py \
         --results results --img docs/img
 
-Estilo pensado para diapositivas: fondo oscuro, 16:9 (12 x 6.75 in, 150 dpi).
+Estilo pensado para diapositivas: fondo oscuro y figuras del tamaño exacto de su hueco en la
+presentación (5.9 x 3.2 in, 200 dpi), para que el texto mida en la diapositiva lo mismo que aquí
+(11-12 pt) en lugar de encogerse al insertarla. Sin título dentro de la imagen: el encabezado
+(Q1-Q5) y la ventana van en la diapositiva y en el README.
 """
 
 from __future__ import annotations
@@ -20,6 +23,10 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
+from matplotlib import font_manager
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.patches import Patch
+from matplotlib.ticker import FuncFormatter
 
 BG = "#0B1220"
 PANEL = "#111A2E"
@@ -28,6 +35,8 @@ MUTED = "#94A3B8"
 GRID = "#24314D"
 GOLD = "#D4A72C"
 BLUE = "#3B82F6"
+GREEN = "#34C785"
+RED = "#E5484D"
 COLORS = {
     "BTC-USD": GOLD,
     "ETH-USD": BLUE,
@@ -36,7 +45,18 @@ COLORS = {
     "DOGE-USD": "#F87171",
 }
 PRODUCTS = list(COLORS)
-SIZE = (12, 6.75)
+SIZE = (5.9, 3.2)  # mismo ancho y alto que el hueco de la gráfica en build_deck.py
+DPI = 200
+# Escala secuencial en azules: el amarillo de cividis competía con el oro de la presentación.
+CMAP = LinearSegmentedColormap.from_list("cb_blues", ["#16233F", "#1E4FA8", "#60A5FA", "#DBEAFE"])
+
+# La caché de fuentes de matplotlib puede no ver Liberation Sans aunque esté instalada: se registra
+# a mano si existe, para que el texto de las gráficas use la métrica de Arial como la presentación.
+for _ttf in sorted(Path("/usr/share/fonts/truetype/liberation").glob("LiberationSans-*.ttf")):
+    font_manager.fontManager.addfont(str(_ttf))
+# Solo familias presentes: con una lista, matplotlib avisa por cada familia faltante en cada texto.
+_HAVE = {f.name for f in font_manager.fontManager.ttflist}
+FAMILIES = [f for f in ("Liberation Sans", "Arial") if f in _HAVE] + ["DejaVu Sans"]
 
 plt.rcParams.update(
     {
@@ -44,14 +64,17 @@ plt.rcParams.update(
         "axes.facecolor": PANEL,
         "axes.edgecolor": GRID,
         "axes.labelcolor": FG,
-        "axes.titlecolor": FG,
         "text.color": FG,
         "xtick.color": MUTED,
         "ytick.color": MUTED,
         "grid.color": GRID,
-        "font.size": 13,
-        "axes.titlesize": 17,
-        "axes.labelsize": 14,
+        # Liberation Sans (métrica de Arial) en Linux; Arial en Windows; DejaVu como último recurso.
+        "font.family": FAMILIES,
+        "font.size": 12,
+        "axes.labelsize": 11,
+        "xtick.labelsize": 11,
+        "ytick.labelsize": 11,
+        "legend.fontsize": 10,
         "legend.facecolor": PANEL,
         "legend.edgecolor": GRID,
         "savefig.facecolor": BG,
@@ -60,14 +83,9 @@ plt.rcParams.update(
 )
 
 
-def _window(meta: dict) -> str:
-    w = meta["gold_window"]
-    return f"{w['min'][:16].replace('T', ' ')}–{w['max'][11:16]} UTC"
-
-
 def _save(fig, path: Path) -> None:
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
+    fig.tight_layout(pad=0.4)
+    fig.savefig(path, dpi=DPI)
     plt.close(fig)
     print(f"escrito {path}")
 
@@ -75,153 +93,151 @@ def _save(fig, path: Path) -> None:
 def q1(res: Path, img: Path, meta: dict) -> None:
     d = pd.read_csv(res / "q1_volatility.csv").sort_values("std_10s")
     fig, ax = plt.subplots(figsize=SIZE)
-    bps = d["std_10s"] * 1e4
-    ax.barh(d["product_id"], bps, color=[COLORS.get(p, BLUE) for p in d["product_id"]])
-    for y, (v, ann, n) in enumerate(
-        zip(bps, d["annualized_illustrative"], d["n_returns"], strict=True)
-    ):
-        ax.text(
-            v,
-            y,
-            f"  {v:.2f} bps  (anualizada ilustrativa {ann:.0%}, n={n})",
-            va="center",
-            color=FG,
-            fontsize=12,
-        )
-    ax.set_xlim(0, bps.max() * 1.9)
-    ax.set_xlabel("Desviación estándar del retorno log de 10 s (bps)")
-    ax.set_title(
-        f"Q1 · Volatilidad realizada por activo\n{_window(meta)} · n={int(d['n_returns'].sum())} retornos"
-    )
+    pb = d["std_10s"] * 1e4
+    ax.barh(d["product_id"], pb, color=[COLORS.get(p, BLUE) for p in d["product_id"]], height=0.62)
+    for y, (v, n) in enumerate(zip(pb, d["n_returns"], strict=True)):
+        ax.text(v, y, f"  {v:.2f} pb  (n = {n})", va="center", color=FG, fontsize=11)
+    ax.set_xlim(0, pb.max() * 1.55)
+    ax.set_xlabel("Desv. estándar del retorno log de 10 s (pb)")
     ax.grid(axis="x", alpha=0.5)
+    ax.tick_params(axis="y", length=0)
     _save(fig, img / "q1_volatility.png")
 
 
 def q2(res: Path, img: Path, meta: dict) -> None:
     d = pd.read_csv(res / "q2_correlation.csv", index_col=0).loc[PRODUCTS, PRODUCTS]
-    n = pd.read_csv(res / "q2_pair_n.csv", index_col=0).loc[PRODUCTS, PRODUCTS]
+    shown = d.copy()
+    for p in PRODUCTS:  # la diagonal (1.00) no informa y era la celda más llamativa
+        shown.loc[p, p] = float("nan")
     fig, ax = plt.subplots(figsize=SIZE)
-    im = ax.imshow(d.values, cmap="cividis", vmin=0, vmax=1, aspect="auto")
-    ax.set_xticks(range(len(PRODUCTS)), PRODUCTS)
-    ax.set_yticks(range(len(PRODUCTS)), PRODUCTS)
+    im = ax.imshow(shown.values, cmap=CMAP, vmin=0.4, vmax=0.9, aspect="auto")
+    labels = [p.replace("-USD", "") for p in PRODUCTS]
+    ax.set_xticks(range(len(PRODUCTS)), labels)
+    ax.set_yticks(range(len(PRODUCTS)), labels)
+    ax.tick_params(length=0)
     for i in range(len(PRODUCTS)):
         for j in range(len(PRODUCTS)):
-            v = d.values[i, j]
-            txt = "n/d" if pd.isna(v) else f"{v:.2f}"
-            col = BG if (not pd.isna(v) and v > 0.6) else FG
-            ax.text(j, i - 0.1, txt, ha="center", va="center", color=col, fontsize=15)
-            if i != j:
-                ax.text(
-                    j,
-                    i + 0.25,
-                    f"n={int(n.values[i, j])}",
-                    ha="center",
-                    va="center",
-                    color=col,
-                    fontsize=10,
-                )
-    cb = fig.colorbar(im, ax=ax, fraction=0.04)
-    cb.ax.yaxis.set_tick_params(color=MUTED)
-    off_diag = [int(n.values[i, j]) for i in range(len(n)) for j in range(len(n)) if i != j]
-    lo = min(off_diag)
-    ax.set_title(
-        "Q2 · Correlación por pares de retornos de 10 s (sin relleno)\n"
-        f"{_window(meta)} · n por par en cada celda (mín. {lo})"
-    )
+            v = shown.values[i, j]
+            if pd.isna(v):
+                ax.text(j, i, "—", ha="center", va="center", color=MUTED, fontsize=12)
+                continue
+            col = BG if v > 0.72 else FG
+            ax.text(j, i, f"{v:.2f}", ha="center", va="center", color=col, fontsize=12)
+    cb = fig.colorbar(im, ax=ax, fraction=0.05, pad=0.03)
+    cb.ax.tick_params(color=MUTED, labelsize=11)
+    cb.outline.set_edgecolor(GRID)
     _save(fig, img / "q2_correlation.png")
 
 
 def q3(res: Path, img: Path, meta: dict) -> None:
-    s = pd.read_csv(res / "q3_zscore_series.csv", parse_dates=["bar_start"]).dropna(subset=["z"])
+    s = pd.read_csv(res / "q3_zscore_series.csv", parse_dates=["bar_start"])
     top = pd.read_csv(res / "q3_abrupt_moves.csv", parse_dates=["bar_start"])
-    n_abrupt = int(top["exceeds_threshold"].astype(str).str.lower().eq("true").sum())
+    w = meta["gold_window"]
+    grid = pd.date_range(w["min"], w["max"], freq=f"{meta['bar_seconds']}s")
     fig, ax = plt.subplots(figsize=SIZE)
     for p in PRODUCTS:
-        g = s[s["product_id"] == p]
-        ax.plot(g["bar_start"], g["z"], color=COLORS[p], lw=1.4, alpha=0.85, label=p)
-    for t in (3, -3):
+        # Reindexar a la rejilla completa: una barra sin retorno queda como hueco en la línea,
+        # en vez de un segmento recto que sugiere valores que no existen.
+        g = s[s["product_id"] == p].set_index("bar_start")["z"].reindex(grid)
+        # marker: un punto con vecinos nulos no tiene segmento y, sin marcador, no se vería.
+        ax.plot(
+            g.index,
+            g.values,
+            color=COLORS[p],
+            lw=1.2,
+            alpha=0.9,
+            marker="o",
+            ms=1.8,
+            label=p.replace("-USD", ""),
+        )
+    thr = meta["q3"]["threshold"]
+    for t in (thr, -thr):
         ax.axhline(t, color=MUTED, ls="--", lw=1)
+    ax.text(grid[0], thr + 0.15, f"|z| = {thr:g}", color=MUTED, fontsize=10, va="bottom")
     if len(top):
+        n_over = int(top["exceeds_threshold"].astype(str).str.lower().eq("true").sum())
         ax.scatter(
             top["bar_start"],
             top["z"],
-            s=110,
+            s=40,
             facecolors="none",
             edgecolors=FG,
-            lw=2,
+            lw=1.2,
             zorder=5,
-            label="top 10 |z|",
+            label=f"10 mayores |z| ({n_over} > {thr:g})",
         )
-    ax.set_ylabel("z-score vs. 30 retornos previos")
+    ax.set_ylabel("z vs. 30 retornos previos")
     lim = max(4.0, float(s["z"].abs().max()) * 1.1)
-    ax.set_ylim(-lim, lim * 1.35)  # espacio arriba para la leyenda
-    ax.legend(ncol=6, loc="upper center", fontsize=11)
+    ax.set_ylim(-lim, lim * 1.75)  # espacio arriba para la leyenda (dos filas)
+    ax.legend(ncol=3, loc="upper center", fontsize=10, handlelength=1.2, columnspacing=0.9)
+    ax.xaxis.set_major_formatter(plt.matplotlib.dates.DateFormatter("%H:%M"))
     ax.grid(alpha=0.5)
-    ax.set_title(
-        f"Q3 · Movimientos abruptos: {n_abrupt} con |z| > 3 (círculos: top 10 |z|)\n{_window(meta)} · n={len(s)} barras puntuadas"
-    )
     _save(fig, img / "q3_abrupt_moves.png")
 
 
 def q4(res: Path, img: Path, meta: dict) -> None:
-    d = pd.read_csv(res / "q4_spread_vs_vol.csv")
+    d = pd.read_csv(res / "q4_spread_vs_vol.csv").sort_values("std_10s").reset_index(drop=True)
     fig, ax = plt.subplots(figsize=SIZE)
-    d = d.sort_values("std_10s").reset_index(drop=True)
-    for i, r in d.iterrows():
+    for _, r in d.iterrows():
         c = COLORS.get(r["product_id"], BLUE)
-        x, y = r["median_bps"], r["std_10s"] * 1e4
-        ax.errorbar(
-            x, y, xerr=[[0], [r["p95_bps"] - x]], fmt="o", color=c, ms=13, capsize=5, lw=1.5
-        )
+        x, y = r["mean_bps"], r["std_10s"] * 1e4
+        ax.plot(x, y, "o", color=c, ms=10)
         ax.annotate(
-            f"{r['product_id']}\nmedia {r['mean_bps']:.2f} · p95 {r['p95_bps']:.2f}",
+            f"{r['product_id'].replace('-USD', '')}  {x:.2f}",
             (x, y),
-            # Etiquetas alternadas arriba/abajo para que activos con volatilidad
-            # parecida no se encimen.
-            xytext=(12, 10 if i % 2 == 1 else -34),
+            xytext=(9, -4),
             textcoords="offset points",
             color=FG,
             fontsize=11,
         )
-    ax.set_xlabel("Spread relativo bid-ask, mediana (bps); barra hasta p95")
-    ax.set_ylabel("Volatilidad de 10 s (bps)")
-    ax.margins(x=0.08, y=0.18)
+    ax.set_xlabel("Spread relativo medio (pb)")
+    ax.set_ylabel("Volatilidad de 10 s (pb)")
+    ax.set_xlim(-0.2, d["mean_bps"].max() * 1.35)
+    ax.margins(y=0.15)
     ax.grid(alpha=0.5)
-    ax.set_title(
-        f"Q4 · Spread relativo vs. volatilidad\n{_window(meta)} · n={int(d['n_quotes'].sum())} cotizaciones"
-    )
     _save(fig, img / "q4_spread_vs_vol.png")
 
 
 def q5(res: Path, img: Path, meta: dict, product: str = "BTC-USD") -> None:
     s = pd.read_csv(res / "q5_ma_series.csv", parse_dates=["bar_start"])
-    c = pd.read_csv(res / "q5_crossovers.csv").set_index("product_id")
     g = s[s["product_id"] == product].copy()
+    fast, slow = meta["q5"]["fast"], meta["q5"]["slow"]
     fig, ax = plt.subplots(figsize=SIZE)
-    ax.plot(g["bar_start"], g["close"], color=FG, lw=1.2, alpha=0.7, label="cierre (barra 10 s)")
-    ax.plot(g["bar_start"], g["sma_fast"], color=GOLD, lw=2.2, label=f"SMA {meta['q5']['fast']}")
-    ax.plot(g["bar_start"], g["sma_slow"], color=BLUE, lw=2.2, label=f"SMA {meta['q5']['slow']}")
     reg = g["regime_sma"]
-    cross = g[(reg != reg.shift()) & reg.notna() & reg.shift().notna()]
-    ax.scatter(
-        cross["bar_start"],
-        cross["sma_fast"],
-        s=140,
-        color=GOLD,
-        edgecolors=FG,
-        zorder=5,
-        label="cruce",
-    )
     lo, hi = g["close"].min(), g["close"].max()
-    ax.fill_between(g["bar_start"], lo, hi, where=reg == 1, color=GOLD, alpha=0.08, step="post")
-    ax.fill_between(g["bar_start"], lo, hi, where=reg == -1, color=BLUE, alpha=0.08, step="post")
-    ax.set_ylabel(f"{product} (USD)")
-    ax.legend(loc="best", fontsize=11)
-    ax.grid(alpha=0.5)
-    n_x = int(c.loc[product, "sma_crossovers"])
-    ax.set_title(
-        f"Q5 · {product}: cruces SMA {meta['q5']['fast']}/{meta['q5']['slow']} ({n_x})\n{_window(meta)} · n={len(g)} barras"
+    # Una franja por barra de 10 s: fill_between(step="post") dejaba sin sombrear la última barra
+    # de cada régimen y los regímenes de una sola barra.
+    step = pd.Timedelta(seconds=meta["bar_seconds"])
+    for t, r in zip(g["bar_start"], reg, strict=True):
+        if r in (1, -1):
+            ax.axvspan(t, t + step, color=GREEN if r == 1 else RED, alpha=0.12, lw=0)
+    ax.plot(g["bar_start"], g["close"], color=MUTED, lw=1.0, alpha=0.8)
+    ax.plot(g["bar_start"], g["sma_fast"], color=GOLD, lw=2.0)
+    ax.plot(g["bar_start"], g["sma_slow"], color=BLUE, lw=2.0)
+    cross = g[(reg != reg.shift()) & reg.notna() & reg.shift().notna()]
+    ax.scatter(cross["bar_start"], cross["sma_fast"], s=45, color=FG, edgecolors=BG, zorder=5)
+    handles = [
+        plt.Line2D([], [], color=GOLD, lw=2, label=f"SMA {fast}"),
+        plt.Line2D([], [], color=BLUE, lw=2, label=f"SMA {slow}"),
+        plt.Line2D([], [], color=MUTED, lw=1, label="cierre"),
+        Patch(color=GREEN, alpha=0.35, label="alcista"),
+        Patch(color=RED, alpha=0.35, label="bajista"),
+    ]
+    ax.legend(
+        handles=handles,
+        ncol=3,
+        loc="upper center",
+        fontsize=11,
+        handlelength=1.1,
+        columnspacing=0.8,
     )
+    ax.set_ylim(
+        lo - (hi - lo) * 0.05, hi + (hi - lo) * 0.6
+    )  # espacio arriba para la leyenda (dos filas)
+    ax.set_ylabel(f"{product} (USD)")
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.xaxis.set_major_formatter(plt.matplotlib.dates.DateFormatter("%H:%M"))
+    ax.grid(alpha=0.5)
     _save(fig, img / "q5_sma_crossover.png")
 
 
