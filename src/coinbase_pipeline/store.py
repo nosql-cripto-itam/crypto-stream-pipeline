@@ -175,16 +175,28 @@ def latest_price(
     session: Session, product_id: str, *, now: datetime | None = None, consistency: Any = None
 ) -> dict[str, Any] | None:
     """Último tick de un producto con a lo sumo dos lecturas puntuales (bucket actual, anterior)."""
-    statement = session.prepare(
-        f"SELECT product_id, event_time, trade_id, price, best_bid, best_ask, received_at "
-        f"FROM {KEYSPACE}.ticks_by_product_bucket "
-        "WHERE product_id = ? AND bucket_start = ? LIMIT 1"
-    )
-    if consistency is not None:
-        statement.consistency_level = consistency
+    statement = _latest_statement(session, consistency)
     current = bucket_start(now or datetime.now(UTC))
     for bucket in (current, current - BUCKET):
         row = session.execute(statement, (product_id, bucket)).one()
         if row is not None:
             return dict(row._asdict(), bucket_start=bucket)
     return None
+
+
+_PREPARED: dict[tuple[int, Any], Any] = {}
+
+
+def _latest_statement(session: Session, consistency: Any) -> Any:
+    """Prepara una sola vez por sesión y nivel: medir latencia no debe incluir el `prepare`."""
+    key = (id(session), consistency)
+    if key not in _PREPARED:
+        statement = session.prepare(
+            f"SELECT product_id, event_time, trade_id, price, best_bid, best_ask, received_at "
+            f"FROM {KEYSPACE}.ticks_by_product_bucket "
+            "WHERE product_id = ? AND bucket_start = ? LIMIT 1"
+        )
+        if consistency is not None:
+            statement.consistency_level = consistency
+        _PREPARED[key] = statement
+    return _PREPARED[key]

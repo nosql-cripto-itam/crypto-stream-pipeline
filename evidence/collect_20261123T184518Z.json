@@ -1,0 +1,131 @@
+{
+  "run_id": "collect-20261123T184518Z",
+  "observed_duration_s": 720.111,
+  "connection": {
+    "connections": 1,
+    "reconnects": 0,
+    "errors": {}
+  },
+  "journal_lines": 19862,
+  "ingestion": {
+    "valid_tickers": 16266,
+    "enqueued": 16266,
+    "written_ok": 15306,
+    "write_retries": 2948,
+    "write_failed_after_retries": 960,
+    "queue_overflow_pending": 0,
+    "undrained_at_shutdown": 0,
+    "pending_total_for_replay": 960,
+    "max_queue_depth": 346,
+    "write_latency_ms": {
+      "p50": 7.121,
+      "p95": 35.462,
+      "p99": 55.448
+    },
+    "valid_written_per_second": 21.255,
+    "last_write_error": "Unauthorized: Error from server: code=2100 [Unauthorized] message=\"Unable to perform authorization of super-user permission: Cannot achieve consistency level LOCAL_QUORUM\"",
+    "consistency": "LOCAL_QUORUM"
+  },
+  "stream": {
+    "tickers": {
+      "received": 16266,
+      "valid": 16266,
+      "invalid_reasons": {},
+      "invalid_by_product": {},
+      "valid_events_per_second": 22.5882,
+      "valid_events_per_second_by_product": {
+        "BTC-USD": 15.1574,
+        "DOGE-USD": 0.168,
+        "ETH-USD": 2.0636,
+        "SOL-USD": 2.6801,
+        "XRP-USD": 2.5191
+      },
+      "products_without_any_valid_ticker": [],
+      "seconds_without_any_valid_ticker": 0,
+      "undocumented_fields_seen": {}
+    },
+    "continuity_by_product": {
+      "BTC-USD": {
+        "tickers_received": 10915,
+        "first_trade_id": 1144501745,
+        "last_trade_id": 1144512659,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      },
+      "DOGE-USD": {
+        "tickers_received": 121,
+        "first_trade_id": 176231837,
+        "last_trade_id": 176231957,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      },
+      "ETH-USD": {
+        "tickers_received": 1486,
+        "first_trade_id": 857764476,
+        "last_trade_id": 857765961,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      },
+      "SOL-USD": {
+        "tickers_received": 1930,
+        "first_trade_id": 362533389,
+        "last_trade_id": 362535318,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      },
+      "XRP-USD": {
+        "tickers_received": 1814,
+        "first_trade_id": 259105650,
+        "last_trade_id": 259107463,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      }
+    },
+    "attributes_per_ticker_excluding_type": {
+      "minimum": 16,
+      "maximum": 16,
+      "histogram": {
+        "16": 16266
+      }
+    },
+    "timestamps_utc": {
+      "first_event_time": "2026-11-23T18:45:07.220176+00:00",
+      "last_event_time": "2026-11-23T18:57:18.768758+00:00",
+      "first_received_at": "2026-11-23T18:45:19.791366+00:00",
+      "last_received_at": "2026-11-23T18:57:18.815486+00:00"
+    }
+  },
+  "journal_dir": "data/journal/capture-20261123T184518Z",
+  "products": [
+    "BTC-USD",
+    "ETH-USD",
+    "SOL-USD",
+    "XRP-USD",
+    "DOGE-USD"
+  ]
+}

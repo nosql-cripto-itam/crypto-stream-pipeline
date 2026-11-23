@@ -1,0 +1,19 @@
+{
+  "journal_dir": "data/journal/capture-20261123T184518Z",
+  "keyspace": "crypto",
+  "rows_from_journal": 16266,
+  "written": 16266,
+  "retried": 0,
+  "failed": 0,
+  "elapsed_s": 15.47,
+  "writes_per_second": 1051.4,
+  "latency_ms": {
+    "p50": 49.241,
+    "p95": 88.353,
+    "p99": 130.375
+  },
+  "concurrency": 64,
+  "consistency": "LOCAL_QUORUM",
+  "last_error": null,
+  "ingest_run_id": "collect-20261123T184518Z"
+}

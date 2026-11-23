@@ -1,0 +1,80 @@
+# Matriz de verificación
+
+Cada requisito tiene un estado: **passed**, **failed**, **blocked** o **unverified**. Junto al estado van el comando y la evidencia. Se registra solo lo ejecutado.
+
+Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso los tres nodos comparten hardware y **no** son dominios de falla reales.
+
+| # | Requisito del enunciado | Estado | Comando | Evidencia |
+|---|---|---|---|---|
+| 1 | Stream real, ≥10 atributos y ≥1 evento/s | **passed** | `uv run cb probe --seconds 600` | `evidence/probe_20261123T163130Z.json` |
+| 2 | BD NoSQL distribuida, con replicación y particionamiento | **passed** | `docker compose up -d --wait`; `nodetool status / describecluster / getendpoints` | `evidence/cassandra_distribution.txt` |
+| 3 | Procesamiento OLAP | ver §Spark | `docker compose -f compose.spark.yaml run --rm spark …` | `results/etl_summary.json` |
+| 4 | Controles de acceso | **passed** | `uv run cb setup-db`; `uv run pytest -m integration` | `evidence/cassandra_setup_db.json`, `tests/integration/test_cassandra.py` |
+| 5 | Ingesta directa del stream | **passed** | `uv run cb collect --seconds 720` | `evidence/collect_<ts>.json` (captura real) |
+| 6 | Consultas operativas | **passed** | `uv run cb latest --bench 200` | `evidence/cassandra_latest_latency.json` |
+| 7 | Throughput y resiliencia medidos | **passed** (alcance acotado) | node-down durante la captura; `cb replay` a `crypto_load`; `cb reconcile` | `evidence/cassandra_node_down.txt`, `evidence/cassandra_load_replay.json`, `evidence/reconcile_capture.json` |
+| 8 | Limpieza, enriquecimiento y transformación | ver §Spark | `spark_jobs/etl.py` | `results/etl_summary.json` |
+| 9 | ≥5 consultas analíticas complejas | ver §Spark | `spark_jobs/analytics.py` | `results/`, `docs/img/` |
+| 10 | Trazabilidad de evento crudo a información estratégica | ver §Spark | `spark_jobs/trace.py` | `docs/TRACE.md` |
+
+## Detalle
+
+### 1. Stream (probe de 10 min, 2026-11-23 16:31–16:41 UTC)
+- Resultado: 25 260 tickers válidos, 42.1 ev/s y 16 atributos por ticker sin contar `type`.
+- Continuidad: 0 huecos de `trade_id`, 1 conexión.
+- Alcance: el probe mide la entrega a este cliente, no la ausencia de pérdida aguas arriba.
+
+### 2. Distribución
+- Nodos: 3, todos UN en `dc1`. Cassandra 5.0.9, Murmur3Partitioner, 16 vnodes por nodo.
+- Replicación: `crypto`, `crypto_load` y `system_auth` usan NTS `dc1:3`.
+- `getendpoints`: cada partición `(product_id, bucket_start)` tiene 3 réplicas. El orden de réplicas, y con él la primaria, cambia por producto; eso muestra el reparto por token.
+- Con RF=3 sobre 3 nodos, cada nodo guarda todo, así que "Owns 100 %" es lo esperado. El sharding se ve en la propiedad primaria de los rangos de token, no en el volumen almacenado.
+- **Problema encontrado y corregido:** en el primer arranque, el healthcheck basado solo en `statusbinary` dio "sano" antes de que terminara el bootstrap. El nodo 3 arrancó en paralelo con el 2 y el anillo se partió.
+  - Corrección: el healthcheck ahora exige que el nodo esté en estado `UN` en el anillo.
+  - Se recreó el clúster sobre volúmenes nuevos (`cb-data-*`). No se borró ningún volumen.
+
+### 4. Seguridad
+- Autenticación y autorización: `PasswordAuthenticator` y `CassandraAuthorizer`.
+- Rol por defecto: `cassandra` se eliminó. El login con `cassandra/cassandra` es rechazado (prueba de integración).
+- Pruebas negativas, todas pasan:
+  - `cb_analytics` no puede hacer INSERT ni DROP.
+  - `cb_monitor` no puede leer los ticks.
+  - `cb_ingest` no puede leer los ticks.
+  - Un usuario con contraseña incorrecta es rechazado.
+- Resultado: `uv run pytest -m integration` → 5 passed.
+- Limitación: no hay TLS de cliente. Los puertos solo escuchan en 127.0.0.1.
+
+### 5–7. Ingesta, resiliencia y throughput
+- **Captura real** (`evidence/collect_20261123T184518Z.json`):
+  - Ventana: 2026-11-23 18:45:18Z–18:57:18Z (720 s), 1 conexión, 0 reconexiones.
+  - Diario: 19 862 líneas; 16 266 tickers válidos (22.6 ev/s).
+  - Continuidad: 0 huecos y 0 duplicados de `trade_id` en los 5 productos.
+  - Latencia de escritura en vivo a LOCAL_QUORUM: p50 7.1 ms, p99 55.4 ms. Profundidad máxima de la cola: 346 (límite 10 000).
+- **Un nodo caído** (`evidence/cassandra_node_down.txt`):
+  - `docker stop cb-cassandra-3` durante ~70 s.
+  - La ingesta siguió a LOCAL_QUORUM: de 1 305 a 3 010 escritos, con 0 reintentos y 0 pendientes.
+  - Después: `nodetool repair --full crypto` OK.
+- **Dos nodos caídos** (`evidence/cassandra_two_nodes_down.txt`), ~40 s:
+  - Sin quórum, las escrituras fallaron tras reintentos; incluso la autorización del rol falló por quórum.
+  - El lector no se bloqueó: siguió recibiendo y escribiendo al diario. Quedaron 960 tickers pendientes.
+  - Reconcile antes del replay: 16 266 en el diario contra 15 306 en Cassandra; faltaban 960, justo los pendientes (`evidence/reconcile_capture_before_replay.json`).
+  - Tras `cb replay`: 16 266 = 16 266, con 0 faltantes, también por producto (`evidence/reconcile_capture.json`).
+- **Idempotencia:** dos replays completos dejan 16 266 filas bajo el `ingest_run_id` de la captura (`evidence/capture_row_counts.json`).
+- **Throughput** (`evidence/cassandra_load_replay.json`):
+  - Replay del diario del probe (25 260 tickers) a `crypto_load`.
+  - Resultado: 1 096.6 escrituras/s a LOCAL_QUORUM, desde un solo cliente Python con concurrencia 128. p50 91 ms, p99 273 ms, 0 fallos.
+  - Es prueba de carga con datos reales del probe, no con la captura. Subir la concurrencia aumentó la latencia sin subir el throughput, lo que apunta a un límite del cliente, no del clúster (no se midió más).
+- **Consulta operativa** (`evidence/cassandra_latest_latency.json`): precio más reciente con a lo sumo 2 lecturas puntuales, n = 1000 por nivel.
+  - LOCAL_ONE: p50 5.5 ms, p99 21.3 ms.
+  - LOCAL_QUORUM: p50 7.1 ms, p99 19.9 ms.
+- **Alcance de "sin pérdida":** solo entre el diario y Cassandra, para esta captura, verificado con reconcile. No cubre:
+  - lo que Coinbase no entregó (se midieron 0 huecos de `trade_id`, pero el canal `ticker` puede agrupar operaciones);
+  - la cola no sincronizada del diario ante `kill -9` (~1 s, no probado aquí).
+
+### Pruebas automatizadas
+- `uv run ruff check . && uv run ruff format --check .`: limpio.
+- `uv run pytest -m "not integration and not spark"`: 153 passed.
+- `uv run pytest -m integration`: 5 passed, con el clúster arriba.
+
+### Spark (3, 8, 9, 10)
+SPARK_PLACEHOLDER

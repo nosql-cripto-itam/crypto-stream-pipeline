@@ -1,0 +1,9 @@
+{
+  "partitions": 11,
+  "rows_by_(kind,ingest_run_id)": {
+    "ZZTEST-USD|test": 1,
+    "real|collect-20261123T184440Z": 237,
+    "real|collect-20261123T184518Z": 16266
+  },
+  "note": "Tras dos replays completos de la captura, el conteo de su run_id sigue igual a los tickers \u00fanicos del diario (idempotencia)."
+}

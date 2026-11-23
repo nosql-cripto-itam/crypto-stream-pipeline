@@ -61,9 +61,17 @@ def _replay(args: argparse.Namespace) -> int:
     from coinbase_pipeline.ops import replay
 
     stamp = datetime.now(UTC).strftime(_STAMP)
-    report = replay(
-        args.journal, keyspace=args.keyspace, run_id=f"replay-{stamp}", concurrency=args.concurrency
+    # La procedencia de la fila es la corrida que RECIBIÓ el evento, no la que lo reenvía.
+    collect_report = args.journal / "collect_report.json"
+    run_id = (
+        json.loads(collect_report.read_text(encoding="utf-8"))["run_id"]
+        if collect_report.exists()
+        else f"replay-{stamp}"
     )
+    report = replay(
+        args.journal, keyspace=args.keyspace, run_id=run_id, concurrency=args.concurrency
+    )
+    report["ingest_run_id"] = run_id
     _dump(report, Path(args.evidence) if args.evidence else None)
     return 0 if report["failed"] == 0 else 2
 
@@ -91,6 +99,12 @@ def _latest(args: argparse.Namespace) -> int:
     cluster, session = connect(*config.credentials("analytics"))
     level = getattr(ConsistencyLevel, args.consistency)
     try:
+        if args.bench:
+            _dump(
+                _bench_latest(session, args.products, args.bench),
+                Path(args.evidence) if args.evidence else None,
+            )
+            return 0
         for product in args.products:
             _dump(
                 {"product_id": product, **(latest_price(session, product, consistency=level) or {})}
@@ -98,6 +112,35 @@ def _latest(args: argparse.Namespace) -> int:
     finally:
         cluster.shutdown()
     return 0
+
+
+def _bench_latest(session, products: Sequence[str], repeat: int) -> dict:
+    """Latencia de la consulta operativa (cliente→clúster, incluye red local y driver)."""
+    import time
+
+    from cassandra import ConsistencyLevel
+
+    from coinbase_pipeline.store import latest_price, percentile
+
+    out: dict = {"repeat_per_product": repeat, "products": list(products)}
+    for name in ("LOCAL_ONE", "LOCAL_QUORUM"):
+        level = getattr(ConsistencyLevel, name)
+        samples = []
+        for _ in range(repeat):
+            for product in products:
+                t0 = time.perf_counter()
+                latest_price(session, product, consistency=level)
+                samples.append((time.perf_counter() - t0) * 1000)
+        out[name] = {
+            "n": len(samples),
+            "p50_ms": percentile(samples, 50),
+            "p95_ms": percentile(samples, 95),
+            "p99_ms": percentile(samples, 99),
+        }
+    out["note"] = (
+        "Incluye prepare() por llamada y hasta 2 lecturas puntuales (bucket actual/previo)."
+    )
+    return out
 
 
 def _probe(args: argparse.Namespace) -> int:
@@ -167,6 +210,8 @@ def build_parser() -> argparse.ArgumentParser:
     latest.add_argument(
         "--consistency", default="LOCAL_QUORUM", choices=["LOCAL_ONE", "LOCAL_QUORUM"]
     )
+    latest.add_argument("--bench", type=int, default=0, help="repeticiones para medir latencia")
+    latest.add_argument("--evidence", default=None)
     latest.set_defaults(func=_latest)
     return parser
 
