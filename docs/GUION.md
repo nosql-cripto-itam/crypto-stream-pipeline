@@ -61,9 +61,15 @@ ESTO fue el sistema que construimos.»
 ## 3. Fuente de datos: Medimos el stream real antes de diseñar la base (A, 0:55)
 
 «[A] La fuente es el WebSocket público de Coinbase Exchange, canales ticker y heartbeat, sin credenciales.
+ticker: un mensaje cada vez que hay una operación. Trae el precio, la cantidad, la mejor oferta de compra y de venta, entre otros datos.
+heartbeat: un mensaje de “sigo vivo” cada segundo. Sirve para saber si la conexión se cayó aunque no haya operaciones.
 Antes de diseñar la base medimos el stream real durante 10 minutos: 25,260 tickers válidos, 42.1 eventos por segundo. Cada ticker trae 16 atributos, con una sola conexión, 0 reconexiones y 0 huecos en la secuencia de trade_id. 
-A la derecha, BTC concentra la mayor parte del flujo. La latencia mediana fue de 104.6 milisegundos, pero incluye el desfase de nuestro reloj. 
-Precisión honesta: esto certifica lo que nos llegó a nosotros, no que Coinbase no pierda nada. [→ B] Ahora, cómo guardamos ese flujo.»
+A la derecha, BTC concentra la mayor parte del flujo. 
+La latencia mediana fue de 104.6 milisegundos, pero incluye el desfase de nuestro reloj. 
+Esto demuestra que no perdimos nada de lo que Coinbase nos mandó; lo que pasa dentro de Coinbase ya no lo podemos verificar. 
+
+
+[→ B] Ahora, cómo guardamos ese flujo.»
 
 ---
 
