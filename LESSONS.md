@@ -1,0 +1,31 @@
+# LESSONS.md — lecciones con evidencia
+
+Solo hallazgos reales de este proyecto. Cada entrada: qué pasó → qué se hizo → cómo aplicarlo.
+
+## L1. Un hash escrito a mano en un commit salió mal (2026-11-23)
+El primer mensaje del commit baseline incluyó un SHA-256 truncado y erróneo (`3422cf6a427 6d7...`) en lugar del real (`3422cf6a7d4b…b9dc`).
+Se detectó al releer el log, y se corrigió con `git commit --amend` (commit local, sin push) y `git tag -f` sobre el mismo árbol.
+**Aplicar:** los valores de procedencia (hashes, conteos, fechas) se obtienen por sustitución de comandos (`$(sha256sum …)`), nunca se teclean.
+
+## L2. `python -I` rompe el descubrimiento de pruebas del starter, y no es el único fallo de import
+`python3 -I -m unittest discover -s tests` falla con `ModuleNotFoundError: No module named 'scripts'` porque `-I` quita el cwd de `sys.path`.
+Eso es un artefacto del aislamiento, pero la causa de fondo es real: `tests/test_probe.py` importa `scripts.probe_coinbase` como paquete de espacio de nombres, así que **también falla ejecutándolo desde otro directorio**.
+**Aplicar:** el código vive en un paquete instalable (`src/coinbase_pipeline`) y se prueba con `uv run pytest`, independiente del cwd.
+
+## L3. La `sequence` del heartbeat no es contigua; no sirve para detectar pérdida de heartbeats
+En la medición real de 120 s, los 119 pares consecutivos de heartbeat por producto tuvieron saltos (p. ej. BTC-USD 140103038474 → 140103039959). `sequence` es el contador del feed del producto, no un contador de heartbeats.
+Los huecos se detectan con continuidad de `trade_id` del ticker, contrastada con `last_trade_id` del heartbeat.
+**Aplicar:** no inferir pérdida de mensajes a partir de saltos de `sequence`.
+
+## L4. Los datos del Cassandra del curso viven en carpetas del host, no en volúmenes Docker
+Los contenedores `cassandra-node-1..3` usan bind mounts (`labs-setup/cassandra/mount/`); `down -v` no los borra, pero `START_FROM_SCRATCH=True` sí (`shutil.rmtree`). Hay datos de laboratorio (`blog_red`).
+**Aplicar:** nunca ejecutar el notebook de infraestructura del curso con `START_FROM_SCRATCH=True`; el proyecto usa su propio clúster para no compartir riesgo.
+
+## L5. El shell de este equipo tiene ROS Jazzy cargado y contamina el entorno de Python
+`PYTHONPATH` apunta a `/opt/ros/jazzy/...` y se antepone al venv de uv. Resultado medido: `uv run pytest` descubre los plugins `launch_testing`, `ament_*` y falla con `ModuleNotFoundError: No module named 'yaml'`. Con `env -u PYTHONPATH` solo cargan `asyncio` y `hypothesispytest`.
+Más allá del fallo, es un riesgo de reproducibilidad: cualquier paquete que ROS incluya taparía la versión fijada en `uv.lock`.
+**Aplicar:** `.claude/settings.json` fija `PYTHONPATH=""` para las sesiones de Claude. En una terminal propia con ROS cargado, anteponer `env -u PYTHONPATH` (p. ej. `env -u PYTHONPATH uv run pytest`) o usar una terminal sin ROS.
+
+## L6. El conector oficial Spark↔Cassandra no soporta el Spark 4 del curso
+El último release de `spark-cassandra-connector` es 3.5.1 (Spark 3.5); el PR para Spark 4.1 sigue abierto sin fusionar. El Spark del curso es 4.1.2 / Scala 2.13 y su red no alcanza al clúster Cassandra.
+**Aplicar:** verificar compatibilidad del conector antes de elegir la versión de Spark, no después.

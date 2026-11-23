@@ -1,0 +1,43 @@
+[project]
+name = "coinbase-pipeline"
+version = "0.1.0"
+description = "Pipeline NoSQL sobre el ticker de Coinbase Exchange: WebSocket → Cassandra → Spark."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "websockets>=15,<17",
+    # 3.30.1 trae la extensión C de libev en sus wheels cp312; 3.29.3 no la incluía.
+    "cassandra-driver==3.30.1",
+]
+
+[project.scripts]
+cb = "coinbase_pipeline.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "hypothesis>=6.100",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests", "spark_jobs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+    "integration: requiere el clúster Cassandra del proyecto levantado (docker compose)",
+    "spark: se ejecuta dentro del contenedor Spark 3.5, no en el host",
+]
+addopts = "-ra"
