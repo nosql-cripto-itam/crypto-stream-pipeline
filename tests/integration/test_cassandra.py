@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -55,17 +56,19 @@ def test_roundtrip_preserva_decimales_y_es_idempotente() -> None:
     a_cluster, analytics = _session("analytics")
     try:
         insert = prepare_insert(ingest)
-        ticker, raw = _ticker(1, "12345.678901234567")
+        # trade_id único por ejecución: corridas previas en el mismo bucket son OTROS eventos.
+        trade_id = time.time_ns() // 1000
+        ticker, raw = _ticker(trade_id, "12345.678901234567")
         values = row_values(ticker, raw, datetime.now(UTC), 1, "test")
         for _ in range(3):  # el mismo evento tres veces = una sola fila
             ingest.execute(insert, values)
-        rows = [r for r in _rows(analytics, values[1]) if r.trade_id == 1]
+        rows = [r for r in _rows(analytics, values[1]) if r.trade_id == trade_id]
         assert len(rows) == 1
         assert rows[0].price == Decimal("12345.678901234567")
         assert rows[0].volume_24h == Decimal("123.456789012345678")
         assert rows[0].raw_json == raw
         latest = latest_price(analytics, TEST_PRODUCT)
-        assert latest is not None and latest["trade_id"] == 1
+        assert latest is not None and latest["trade_id"] == trade_id
     finally:
         cluster.shutdown()
         a_cluster.shutdown()
