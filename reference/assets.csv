@@ -1,0 +1,6 @@
+product_id,asset_symbol,asset_name,category,consensus,source_url
+BTC-USD,BTC,Bitcoin,store of value,Proof of Work (SHA-256),https://bitcoin.org/en/how-it-works
+ETH-USD,ETH,Ethereum,smart contracts,Proof of Stake,https://ethereum.org/en/developers/docs/consensus-mechanisms/pos/
+XRP-USD,XRP,XRP,payments,XRP Ledger Consensus Protocol,https://xrpl.org/docs/concepts/consensus-protocol
+SOL-USD,SOL,Solana,smart contracts,Proof of Stake + Proof of History,https://solana.com/docs/core
+DOGE-USD,DOGE,Dogecoin,meme,Proof of Work (Scrypt),https://dogecoin.com/

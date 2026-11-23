@@ -1,0 +1,15 @@
+2026-11-23 12:44:29,006 WARNING cassandra.cluster: Downgrading core protocol version from 66 to 65 for 127.0.0.1:19042. To avoid this, it is best practice to explicitly set Cluster(protocol_version) to the version supported by your cluster. https://docs.datastax.com/en/developer/python-driver/latest/api/cassandra/cluster.html#cassandra.cluster.Cluster.protocol_version
+2026-11-23 12:44:29,013 WARNING cassandra.cluster: Downgrading core protocol version from 65 to 5 for 127.0.0.1:19042. To avoid this, it is best practice to explicitly set Cluster(protocol_version) to the version supported by your cluster. https://docs.datastax.com/en/developer/python-driver/latest/api/cassandra/cluster.html#cassandra.cluster.Cluster.protocol_version
+2026-11-23 12:44:29,584 WARNING cassandra.protocol: Server warning: Role 'cb_ingest' was already granted MODIFY on <keyspace crypto>
+2026-11-23 12:44:29,603 WARNING cassandra.protocol: Server warning: Role 'cb_ingest' was already granted MODIFY on <keyspace crypto_load>
+2026-11-23 12:44:29,627 WARNING cassandra.protocol: Server warning: Role 'cb_analytics' was already granted SELECT on <keyspace crypto>
+2026-11-23 12:44:29,644 WARNING cassandra.protocol: Server warning: Role 'cb_monitor' was already granted SELECT on <table crypto.collector_status>
+{
+  "steps": [
+    "system_auth -> NTS dc1:3 (conectado como cb_admin)",
+    "esquema aplicado en crypto y crypto_load",
+    "cb_ingest: GRANT MODIFY ON KEYSPACE crypto TO cb_ingest; GRANT MODIFY ON KEYSPACE crypto_load TO cb_ingest",
+    "cb_analytics: GRANT SELECT ON KEYSPACE crypto TO cb_analytics",
+    "cb_monitor: GRANT SELECT ON TABLE crypto.collector_status TO cb_monitor"
+  ]
+}

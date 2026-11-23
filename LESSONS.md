@@ -1,0 +1,60 @@
+# LESSONS.md — lecciones con evidencia
+
+Solo hallazgos reales de este proyecto. Cada entrada: qué pasó → qué se hizo → cómo aplicarlo.
+
+## L1. Un hash escrito a mano en un commit salió mal (2026-11-23)
+El primer mensaje del commit baseline incluyó un SHA-256 truncado y erróneo (`3422cf6a427 6d7...`) en lugar del real (`3422cf6a7d4b…b9dc`).
+Se detectó al releer el log, y se corrigió con `git commit --amend` (commit local, sin push) y `git tag -f` sobre el mismo árbol.
+**Aplicar:** los valores de procedencia (hashes, conteos, fechas) se obtienen por sustitución de comandos (`$(sha256sum …)`), nunca se teclean.
+
+## L2. `python -I` rompe el descubrimiento de pruebas del starter, y no es el único fallo de import
+`python3 -I -m unittest discover -s tests` falla con `ModuleNotFoundError: No module named 'scripts'` porque `-I` quita el cwd de `sys.path`.
+Eso es un artefacto del aislamiento, pero la causa de fondo es real: `tests/test_probe.py` importa `scripts.probe_coinbase` como paquete de espacio de nombres, así que **también falla ejecutándolo desde otro directorio**.
+**Aplicar:** el código vive en un paquete instalable (`src/coinbase_pipeline`) y se prueba con `uv run pytest`, independiente del cwd.
+
+## L3. La `sequence` del heartbeat no es contigua; no sirve para detectar pérdida de heartbeats
+En la medición real de 120 s, los 119 pares consecutivos de heartbeat por producto tuvieron saltos (p. ej. BTC-USD 140103038474 → 140103039959). `sequence` es el contador del feed del producto, no un contador de heartbeats.
+Los huecos se detectan con continuidad de `trade_id` del ticker, contrastada con `last_trade_id` del heartbeat.
+**Aplicar:** no inferir pérdida de mensajes a partir de saltos de `sequence`.
+
+## L4. Los datos del Cassandra del curso viven en carpetas del host, no en volúmenes Docker
+Los contenedores `cassandra-node-1..3` usan bind mounts (`labs-setup/cassandra/mount/`); `down -v` no los borra, pero `START_FROM_SCRATCH=True` sí (`shutil.rmtree`). Hay datos de laboratorio (`blog_red`).
+**Aplicar:** nunca ejecutar el notebook de infraestructura del curso con `START_FROM_SCRATCH=True`; el proyecto usa su propio clúster para no compartir riesgo.
+
+## L5. El shell de este equipo tiene ROS Jazzy cargado y contamina el entorno de Python
+`PYTHONPATH` apunta a `/opt/ros/jazzy/...` y se antepone al venv de uv. Resultado medido: `uv run pytest` descubre los plugins `launch_testing`, `ament_*` y falla con `ModuleNotFoundError: No module named 'yaml'`. Con `env -u PYTHONPATH` solo cargan `asyncio` y `hypothesispytest`.
+Más allá del fallo, es un riesgo de reproducibilidad: cualquier paquete que ROS incluya taparía la versión fijada en `uv.lock`.
+**Aplicar:** `.claude/settings.json` fija `PYTHONPATH=""` para las sesiones de Claude. En una terminal propia con ROS cargado, anteponer `env -u PYTHONPATH` (p. ej. `env -u PYTHONPATH uv run pytest`) o usar una terminal sin ROS.
+
+## L6. El conector oficial Spark↔Cassandra no soporta el Spark 4 del curso
+El último release de `spark-cassandra-connector` es 3.5.1 (Spark 3.5); el PR para Spark 4.1 sigue abierto sin fusionar. El Spark del curso es 4.1.2 / Scala 2.13 y su red no alcanza al clúster Cassandra.
+**Aplicar:** verificar compatibilidad del conector antes de elegir la versión de Spark, no después.
+
+## L7. AGENTS.md solo no se carga en Claude Code 2.1.330; la afirmación de un resumen de la documentación era incorrecta
+Un subagente resumió la documentación como «Claude Code lee `AGENTS.md` de forma nativa si no hay `CLAUDE.md`». Se probó en el equipo (`claude -p --model haiku --tools ""`, preguntando por un marcador secreto sin permitir leer archivos):
+- Proyecto con `CLAUDE.md` → `@AGENTS.md` y `@MEMORY.md`: ambos visibles.
+- Directorio con solo `AGENTS.md`: marcador **no** visible.
+La prueba cubre el modo headless de esta versión; no descarta que otra configuración lo habilite.
+**Aplicar:** no confiar en resúmenes de documentación para comportamiento de la herramienta; verificar con una prueba de marcador. Mantener `@AGENTS.md` en `CLAUDE.md`.
+
+## L8. Integrar un historial ajeno: fusionar, no reescribir
+El repo destino (4 commits de otra integrante) y el trabajo local no compartían historia. Se hizo `git merge origin/main --allow-unrelated-histories`, con un único conflicto (`README.md`, add/add) resuelto conservando la versión remota byte a byte. Así la etiqueta `starter-baseline` sigue válida y un futuro push a `main` es fast-forward, sin `--force`.
+**Aplicar:** ante un repo con trabajo previo de otras personas, fusionar y editar sus archivos en commits visibles, nunca reemplazarlos.
+
+## L9. Un código «verde» con 102 pruebas tenía un defecto alto y varios medios: la revisión independiente sí los encontró
+Una revisión adversarial de solo lectura, hecha por un subagente con la orden de reproducir lo que afirmara, halló 14 hallazgos que mis pruebas no cubrían. El más grave: tras un `kill -9` con línea parcial, el siguiente `append` pegaba un registro válido a la basura y lo perdía, justo en el diario que es la referencia de la reconciliación. También: `\d` aceptaba dígitos árabe-índicos, `fromisoformat` aceptaba fechas de semana y recortaba nanosegundos, `missing_ids_net` estaba mal calculado y `load_message` dejaba escapar un `ValueError`.
+Las pruebas originales «de round-trip» nunca anexaban DESPUÉS de truncar, ni usaban ids fuera de la ventana de 10 000.
+**Aplicar:** para cada invariante, probar la secuencia crash → reapertura → escritura, y los bordes de las ventanas; pedir revisión independiente antes de dar por buena una pieza sobre la que se apoyará la reconciliación.
+
+## L10. Verificar que las pruebas de regresión fallan contra el código viejo, y hacerlo sin efectos secundarios
+Se extrajo `HEAD` anterior con `git archive` y se corrieron las pruebas nuevas contra él: 40 fallaron (y las 148 pasan con el código corregido), así que cada hallazgo tiene una prueba que de verdad lo detecta.
+Costo inesperado: dos pruebas del CLI, contra el código viejo, aceptaron `--seconds nan` y lanzaron una sonda real contra Coinbase que escribió `data/probe/…` y `evidence/probe_….json` (corrida de 0.002 s, 0 tickers). Se verificó el contenido y se borraron solo esos dos artefactos.
+**Aplicar:** al correr pruebas contra código antiguo, hacerlo en un directorio de trabajo desechable; las pruebas de CLI que podrían ejecutar la acción real deben evitar la red (p. ej. `--uri` local).
+
+## L11. `pgrep -f` se encuentra a sí mismo: un vigilante `until ! pgrep -f "..."` nunca termina
+Un vigilante en segundo plano (`until ! pgrep -f "cb probe --seconds 600"; do sleep 3; done`) corrió 1 h 41 min sin terminar, aunque la sonda real había acabado a los 10 min (la evidencia ya existía). `pgrep -f` compara contra la línea de comandos completa, y la del propio `bash -c` del vigilante contiene el patrón, así que siempre había una coincidencia: él mismo. Mis comprobaciones manuales lo ocultaban porque filtraban `bash -c` con `grep -v`.
+**Aplicar:** esperar por PID (`while kill -0 $PID`), por la existencia del archivo de evidencia (`until [ -f ... ]`) o con el aviso nativo de finalización de la tarea; nunca `pgrep -f` con un patrón que aparezca en el propio comando. Y ante una espera anormalmente larga, comprobar la evidencia primero.
+
+## L12. Un healthcheck de Cassandra con solo `statusbinary` deja que dos nodos hagan bootstrap a la vez
+En el primer `docker compose up --wait`, `depends_on: service_healthy` arrancó el nodo 3 mientras el nodo 2 seguía en `UJ`, porque `statusbinary` ya decía `running`. Además, `grep -q running` coincide con `not running`. El nodo 3 falló con «A node with address … already exists, cancelling join». Tras un `nodetool assassinate`, el anillo quedó partido: dos vistas con tokens repetidos.
+**Aplicar:** el healthcheck exige `statusbinary` exactamente `running` (`grep -qx`) y que el propio nodo aparezca como `UN` en `nodetool status`. Si el anillo se parte, no remendarlo: recrearlo sobre volúmenes nuevos y vacíos. Se usaron nombres nuevos (`cb-data-*`) en lugar de borrar los viejos, que requeriría autorización.

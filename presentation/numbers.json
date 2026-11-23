@@ -1,0 +1,223 @@
+{
+  "_nota": "Fuente única de cifras de la presentación. Un valor \"pendiente\" (o null) se muestra como «pendiente». Solo poner cifras con evidencia en evidence/ o docs/VERIFICATION.md. Reconstruir: uv run --with python-pptx python presentation/build_deck.py",
+  "equipo": "Tamara Terroba Schnaas · Fernando Villalobos Betancourt",
+  "curso": "Bases de Datos No Relacionales · ITAM · COM-22102-001 · Otoño 2026",
+  "profesor": "Marco Vasquez Bletran",
+  "fecha": "Noviembre 2026",
+  "sonda": {
+    "fuente": "evidence/probe_20261123T163130Z.json",
+    "ventana": "2026-11-23 16:31–16:41 UTC",
+    "duracion_min": 10,
+    "productos": [
+      "BTC-USD",
+      "ETH-USD",
+      "XRP-USD",
+      "SOL-USD",
+      "DOGE-USD"
+    ],
+    "tickers_validos": 25260,
+    "eventos_por_s": 42.1,
+    "atributos_por_ticker": 16,
+    "claves_totales": 17,
+    "huecos_trade_id": 0,
+    "conexiones": 1,
+    "reconexiones": 0,
+    "latencia_p50_ms": 104.6,
+    "latencia_p95_ms": 237.3,
+    "eventos_por_s_por_producto": {
+      "BTC-USD": 29.55,
+      "ETH-USD": 5.88,
+      "XRP-USD": 3.35,
+      "SOL-USD": 2.72,
+      "DOGE-USD": 0.59
+    },
+    "medicion_corta_eventos_por_s": 50.9
+  },
+  "pruebas": {
+    "automatizadas_pasadas": 153,
+    "contexto": "unitarias, de propiedades y de contrato (sin clúster); 5 de integración con el clúster",
+    "integracion_pasadas": 5
+  },
+  "cassandra": {
+    "nodos_up_normal": 3,
+    "nodos_total": 3,
+    "rf": 3,
+    "latest_lecturas_max": 2,
+    "latest_p50_ms": 7.1,
+    "prueba_nodo_caido": "cb-cassandra-3 detenido ~70 s: +1,705 tickers, todos escritos a QUORUM, 0 pendientes",
+    "evidencia": "evidence/cassandra_distribution.txt",
+    "version": "5.0.9",
+    "num_tokens": 16,
+    "evidencia_nodo_caido": "evidence/cassandra_node_down.txt",
+    "prueba_dos_nodos": "2 de 3 detenidos ~40 s: 960 escrituras rechazadas quedaron en el diario; cb replay las recuperó y reconcile da 0 faltantes",
+    "evidencia_dos_nodos": "evidence/cassandra_two_nodes_down.txt",
+    "latest_p95_ms": 14.8,
+    "latest_p99_ms": 19.9,
+    "latest_one_p50_ms": 5.5,
+    "latest_one_p95_ms": 11.9,
+    "latest_n": 1000,
+    "evidencia_latest": "evidence/cassandra_latest_latency.json"
+  },
+  "captura": {
+    "duracion_min": 12,
+    "tickers_validos": 16266,
+    "eventos_por_s": 22.6,
+    "filas_cassandra": 16266,
+    "replay_reenviados": 16266,
+    "reconcile_faltantes": 0,
+    "reconexiones": 0,
+    "evidencia": "evidence/collect_20261123T184518Z.json, evidence/replay_capture.json, evidence/reconcile_capture.json",
+    "ventana": "2026-11-23 18:45:18Z–18:57:18Z (720 s)",
+    "escritos_en_vivo": 15306,
+    "rechazados_a_pendiente": 960,
+    "replay_escrituras_por_s": 1051,
+    "huecos_trade_id": 0,
+    "escritura_p50_ms": 7.1,
+    "escritura_p95_ms": 35.5,
+    "escritura_p99_ms": 55.4,
+    "filas_tras_dos_replays": 16266
+  },
+  "seguridad": {
+    "pruebas_negativas": "5 de 5 pruebas de integración pasan (4 negativas de permisos + 1 de ida y vuelta)"
+  },
+  "spark": {
+    "filas_bronze": 16266,
+    "filas_silver": 16266,
+    "filas_cuarentena": 0,
+    "barras_gold": 366,
+    "barras_vacias": 29,
+    "duplicados_eliminados": 0,
+    "banderas_calidad": 0,
+    "ventana": "2026-11-23 18:45:07Z–18:57:18Z",
+    "evidencia": "results/etl_summary.json (generado 2026-11-23T19:01:50Z)"
+  },
+  "analisis": {
+    "volatilidad": {
+      "titulo": "Volatilidad realizada",
+      "hallazgo": "BTC-USD fue el menos volátil (2.31 pb por barra de 10 s) y DOGE-USD el más (4.88 pb, n = 29); el orden coincide con el de liquidez (Q4).",
+      "imagenes": [
+        "docs/img/q1_volatility.png",
+        "docs/img/*volatil*.png",
+        "docs/img/q1*.png"
+      ]
+    },
+    "correlacion": {
+      "titulo": "Correlación de retornos por pares",
+      "hallazgo": "Co-movimiento alto: BTC–ETH 0.83 y ETH–XRP 0.74 (n = 72); los pares con DOGE, 0.47–0.60 (n = 29). Correlación por pares, sin relleno.",
+      "imagenes": [
+        "docs/img/q2_correlation.png",
+        "docs/img/*correl*.png",
+        "docs/img/*corr*.png",
+        "docs/img/q2*.png"
+      ]
+    },
+    "movimientos": {
+      "titulo": "Movimientos abruptos (z-score)",
+      "hallazgo": "0 movimientos abruptos con el umbral |z| > 3 en esta ventana; el máximo fue 2.58 (XRP-USD, 18:52:40Z).",
+      "imagenes": [
+        "docs/img/q3_abrupt_moves.png",
+        "docs/img/*abrupt*.png",
+        "docs/img/*movim*.png",
+        "docs/img/*zscore*.png",
+        "docs/img/q3*.png"
+      ]
+    },
+    "spread": {
+      "titulo": "Spread relativo bid-ask",
+      "hallazgo": "BTC-USD es el más barato de operar (0.17 pb de media) y DOGE-USD el más caro (3.87 pb); a más spread, más volatilidad (r = 0.98, n = 5).",
+      "imagenes": [
+        "docs/img/q4_spread_vs_vol.png",
+        "docs/img/*spread*.png",
+        "docs/img/q4*.png"
+      ]
+    },
+    "tendencia": {
+      "titulo": "Tendencia: cruce SMA/EMA",
+      "hallazgo": "SMA 6/18: XRP-USD alcista 42 de 56 barras y SOL-USD bajista 38 de 56; BTC-USD cruzó 7 veces (3 al alza, 4 a la baja), sin tendencia.",
+      "imagenes": [
+        "docs/img/q5_sma_crossover.png",
+        "docs/img/*trend*.png",
+        "docs/img/*tendencia*.png",
+        "docs/img/*sma*.png",
+        "docs/img/*ema*.png",
+        "docs/img/q5*.png"
+      ]
+    }
+  },
+  "traza": {
+    "product_id": "BTC-USD",
+    "trade_id": "1144508450",
+    "journal": "línea 12354 del diario; raw idéntico a raw_json; recibido 47.5 ms después",
+    "cassandra": "bucket 18:45:00; raw_json intacto; corrida collect-…184518Z",
+    "silver": "decimal(38,18) sin float; spread 0.0016 pb; 0 banderas; Bitcoin",
+    "gold": "barra 18:52:40; es el close; 253 ticks; cobertura 1.0",
+    "metrica": "log-retorno −4.67 pb; 6.19 % de la varianza de BTC (Q1)",
+    "interpretacion": "SMA6 < SMA18: régimen bajista en esa barra (Q5)",
+    "evidencia": "docs/TRACE.md"
+  },
+  "requisitos": [
+    [
+      "Stream real ≥10 atributos y ≥1 ev/s",
+      "verificado"
+    ],
+    [
+      "NoSQL distribuida: replicación y sharding",
+      "verificado"
+    ],
+    [
+      "Procesamiento OLAP (Spark)",
+      "verificado"
+    ],
+    [
+      "Controles de acceso (roles)",
+      "verificado"
+    ],
+    [
+      "Ingesta directa del stream",
+      "verificado"
+    ],
+    [
+      "Consultas operativas (último precio)",
+      "verificado"
+    ],
+    [
+      "Rendimiento medido y resiliencia",
+      "verificado"
+    ],
+    [
+      "Limpieza, enriquecimiento, transformación",
+      "verificado"
+    ],
+    [
+      "≥5 consultas analíticas complejas",
+      "verificado"
+    ],
+    [
+      "Trazabilidad evento → información",
+      "verificado"
+    ]
+  ],
+  "humo": {
+    "momento": "2026-11-23 18:45Z",
+    "duracion_s": 20.1,
+    "tickers_validos": 237,
+    "escritos": 237,
+    "pendientes": 0,
+    "escritura_p50_ms": 17.3,
+    "escritura_p95_ms": 68.7,
+    "latest_btc_usd": "61247.57",
+    "latest_trade_id": 1144501541,
+    "evidencia": "evidence/collect_20261123T184440Z.json"
+  },
+  "carga": {
+    "filas": 25260,
+    "escrituras_por_s": 1096.6,
+    "concurrencia": 128,
+    "p50_ms": 91.0,
+    "p99_ms": 272.7,
+    "fallos": 0,
+    "veces_pico_sonda": 26,
+    "evidencia": "evidence/cassandra_load_replay.json",
+    "nota": "replay del diario de la sonda a crypto_load, no la captura"
+  }
+}

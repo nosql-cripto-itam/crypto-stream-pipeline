@@ -1,0 +1,19 @@
+{
+  "journal_dir": "data/probe/20261123T163130Z",
+  "keyspace": "crypto_load",
+  "rows_from_journal": 25260,
+  "written": 25260,
+  "retried": 0,
+  "failed": 0,
+  "elapsed_s": 23.035,
+  "writes_per_second": 1096.6,
+  "latency_ms": {
+    "p50": 90.96,
+    "p95": 159.782,
+    "p99": 272.682
+  },
+  "concurrency": 128,
+  "consistency": "LOCAL_QUORUM",
+  "last_error": null,
+  "ingest_run_id": "replay-20261123T185851Z"
+}

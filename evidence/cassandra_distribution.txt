@@ -1,0 +1,47 @@
+# Evidencia de distribución — 2026-11-23T18:45:26Z
+## nodetool status crypto
+Datacenter: dc1
+===============
+Status=Up/Down
+|/ State=Normal/Leaving/Joining/Moving
+--  Address     Load        Tokens  Owns (effective)  Host ID                               Rack 
+UN  172.22.0.2  113.6 KiB   16      100.0%            95992e86-65bd-43ba-b409-2a2492621835  rack1
+UN  172.22.0.3  131.04 KiB  16      100.0%            f75d3609-9cdb-43e8-8b5e-eaf9f9f68ff3  rack1
+UN  172.22.0.4  136.13 KiB  16      100.0%            883a2813-ffb4-4725-9f1f-ee9371561fd1  rack1
+
+## nodetool describecluster
+Cluster Information:
+	Name: cb-cluster
+	Snitch: org.apache.cassandra.locator.GossipingPropertyFileSnitch
+	DynamicEndPointSnitch: enabled
+	Partitioner: org.apache.cassandra.dht.Murmur3Partitioner
+	Schema versions:
+		c578c36c-9a73-38d9-b815-c441a276ba68: [172.22.0.4, 172.22.0.2, 172.22.0.3]
+
+Stats for all nodes:
+	Live: 3
+	Joining: 0
+	Moving: 0
+	Leaving: 0
+	Unreachable: 0
+
+Data Centers: 
+	dc1 #Nodes: 3 #Down: 0
+
+Database versions:
+	5.0.9: [172.22.0.4:7000, 172.22.0.2:7000, 172.22.0.3:7000]
+
+Keyspaces:
+	system_traces -> Replication class: SimpleStrategy {replication_factor=2}
+	system_distributed -> Replication class: SimpleStrategy {replication_factor=3}
+	system_auth -> Replication class: NetworkTopologyStrategy {dc1=3}
+	crypto -> Replication class: NetworkTopologyStrategy {dc1=3}
+	crypto_load -> Replication class: NetworkTopologyStrategy {dc1=3}
+	system_schema -> Replication class: LocalStrategy {}
+	system -> Replication class: LocalStrategy {}
+## getendpoints (réplicas por partición product_id:bucket_start_ms)
+BTC-USD:1795459500000 -> 172.22.0.2 172.22.0.4 172.22.0.3 
+ETH-USD:1795459500000 -> 172.22.0.4 172.22.0.2 172.22.0.3 
+SOL-USD:1795459500000 -> 172.22.0.4 172.22.0.3 172.22.0.2 
+XRP-USD:1795459500000 -> 172.22.0.3 172.22.0.4 172.22.0.2 
+DOGE-USD:1795459500000 -> 172.22.0.4 172.22.0.3 172.22.0.2 

@@ -1,0 +1,21 @@
+# Prueba: 2 de 3 nodos caídos durante la captura real. LOCAL_QUORUM no es alcanzable: se espera que las escrituras fallen, queden pendientes en el diario y replay las recupere.
+antes: 2026-11-23T18:49:59.662Z
+2026-11-23 12:49:59,657 INFO coinbase_pipeline.collector: recibidos=6092 válidos=6092 escritos=6092 pendientes=0 cola=0 reintentos=0
+docker stop cb-cassandra-2 cb-cassandra-3: 2026-11-23T18:49:59.668Z
+cb-cassandra-2
+cb-cassandra-3
+tras ~30 s: 2026-11-23T18:50:40.540Z
+2026-11-23 12:50:39,692 INFO coinbase_pipeline.collector: recibidos=7036 válidos=7036 escritos=6094 pendientes=675 cola=235 reintentos=2113
+docker start: 2026-11-23T18:50:40.544Z
+cb-cassandra-2
+cb-cassandra-3
+nodos 2 y 3 sanos: 2026-11-23T18:51:14.880Z
+2026-11-23 12:51:14,749 INFO coinbase_pipeline.collector: recibidos=7889 válidos=7889 escritos=6929 pendientes=960 cola=0 reintentos=2948
+UN  172.22.0.2  891.44 KiB  16      100.0%            95992e86-65bd-43ba-b409-2a2492621835  rack1
+UN  172.22.0.3  1.21 MiB    16      100.0%            f75d3609-9cdb-43e8-8b5e-eaf9f9f68ff3  rack1
+UN  172.22.0.4  1.4 MiB     16      100.0%            883a2813-ffb4-4725-9f1f-ee9371561fd1  rack1
+repair --full crypto en cb-cassandra-2
+[2026-11-23 18:51:21,575] Repair completed successfully
+repair --full crypto en cb-cassandra-3
+[2026-11-23 18:51:25,833] Repair completed successfully
+2026-11-23 12:51:24,808 INFO coinbase_pipeline.collector: recibidos=8044 válidos=8044 escritos=7084 pendientes=960 cola=0 reintentos=2948

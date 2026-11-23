@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+
+# Secretos y configuración local
+.env
+.claude/settings.local.json
+
+# Capturas crudas, diarios del colector y lago Parquet: grandes y regenerables.
+# La evidencia pequeña y reproducible vive en evidence/ y sí se versiona.
+data/
+
+# JARs descargados con scripts/fetch_spark_jars.py (se verifican por SHA-256)
+*.jar

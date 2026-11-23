@@ -1,0 +1,23 @@
+{
+  "repeat_per_product": 200,
+  "products": [
+    "BTC-USD",
+    "ETH-USD",
+    "SOL-USD",
+    "XRP-USD",
+    "DOGE-USD"
+  ],
+  "LOCAL_ONE": {
+    "n": 1000,
+    "p50_ms": 5.541,
+    "p95_ms": 11.865,
+    "p99_ms": 21.307
+  },
+  "LOCAL_QUORUM": {
+    "n": 1000,
+    "p50_ms": 7.112,
+    "p95_ms": 14.806,
+    "p99_ms": 19.87
+  },
+  "note": "Incluye prepare() por llamada y hasta 2 lecturas puntuales (bucket actual/previo)."
+}

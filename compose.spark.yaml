@@ -1,0 +1,35 @@
+# Contenedor Spark de un solo uso (modo local[*]) para los trabajos de spark_jobs/.
+# Va en un archivo aparte de compose.yaml para no acoplar el ciclo de vida del
+# clúster Cassandra al de los trabajos por lotes.
+#
+# Uso (desde la raíz del repositorio):
+#   uv run python scripts/fetch_spark_jars.py
+#   CB_UID=$(id -u) CB_GID=$(id -g) docker compose -f compose.spark.yaml run --rm spark \
+#     /opt/spark/bin/spark-submit --driver-memory 2g \
+#     --jars jars/spark-cassandra-connector-assembly_2.12-3.5.1.jar spark_jobs/etl.py
+name: coinbase-spark
+
+services:
+  spark:
+    image: apache/spark:3.5.8-scala2.12-java17-python3-ubuntu
+    # Red del host: los nodos Cassandra anuncian 127.0.0.1:<puerto> (19041-19043),
+    # que solo es alcanzable desde la pila de red del host.
+    network_mode: host
+    # Con el UID del usuario los Parquet/CSV quedan editables en el host.
+    user: "${CB_UID:-1000}:${CB_GID:-1000}"
+    working_dir: /work
+    volumes:
+      - .:/work
+      # Hadoop (UGI) exige un nombre de usuario para el UID; el de la imagen no lo tiene.
+      - /etc/passwd:/etc/passwd:ro
+      - /etc/group:/etc/group:ro
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOME: /tmp
+      # El UID del host no existe en /etc/passwd de la imagen: sin esto Ivy calcula
+      # "?/.ivy2" como directorio y spark-submit aborta.
+      SPARK_SUBMIT_OPTS: -Duser.home=/tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+      SPARK_LOCAL_DIRS: /tmp/spark-local

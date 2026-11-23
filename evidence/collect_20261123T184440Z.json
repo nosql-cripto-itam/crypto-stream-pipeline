@@ -1,0 +1,131 @@
+{
+  "run_id": "collect-20261123T184440Z",
+  "observed_duration_s": 20.107,
+  "connection": {
+    "connections": 1,
+    "reconnects": 0,
+    "errors": {}
+  },
+  "journal_lines": 333,
+  "ingestion": {
+    "valid_tickers": 237,
+    "enqueued": 237,
+    "written_ok": 237,
+    "write_retries": 0,
+    "write_failed_after_retries": 0,
+    "queue_overflow_pending": 0,
+    "undrained_at_shutdown": 0,
+    "pending_total_for_replay": 0,
+    "max_queue_depth": 16,
+    "write_latency_ms": {
+      "p50": 17.267,
+      "p95": 68.66,
+      "p99": 93.296
+    },
+    "valid_written_per_second": 11.787,
+    "last_write_error": null,
+    "consistency": "LOCAL_QUORUM"
+  },
+  "stream": {
+    "tickers": {
+      "received": 237,
+      "valid": 237,
+      "invalid_reasons": {},
+      "invalid_by_product": {},
+      "valid_events_per_second": 11.7869,
+      "valid_events_per_second_by_product": {
+        "BTC-USD": 8.6537,
+        "DOGE-USD": 0.1492,
+        "ETH-USD": 1.0444,
+        "SOL-USD": 1.0444,
+        "XRP-USD": 0.8952
+      },
+      "products_without_any_valid_ticker": [],
+      "seconds_without_any_valid_ticker": 0,
+      "undocumented_fields_seen": {}
+    },
+    "continuity_by_product": {
+      "BTC-USD": {
+        "tickers_received": 174,
+        "first_trade_id": 1144501368,
+        "last_trade_id": 1144501541,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      },
+      "DOGE-USD": {
+        "tickers_received": 3,
+        "first_trade_id": 176231833,
+        "last_trade_id": 176231835,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      },
+      "ETH-USD": {
+        "tickers_received": 21,
+        "first_trade_id": 857764424,
+        "last_trade_id": 857764444,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      },
+      "SOL-USD": {
+        "tickers_received": 21,
+        "first_trade_id": 362533317,
+        "last_trade_id": 362533337,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      },
+      "XRP-USD": {
+        "tickers_received": 18,
+        "first_trade_id": 259105581,
+        "last_trade_id": 259105598,
+        "gaps": 0,
+        "missing_ids_gross": 0,
+        "late_arrivals": 0,
+        "missing_ids_net": 0,
+        "duplicates": 0,
+        "out_of_order_unmatched": 0,
+        "heartbeat_ahead_events": 0
+      }
+    },
+    "attributes_per_ticker_excluding_type": {
+      "minimum": 16,
+      "maximum": 16,
+      "histogram": {
+        "16": 237
+      }
+    },
+    "timestamps_utc": {
+      "first_event_time": "2026-11-23T18:44:38.883910+00:00",
+      "last_event_time": "2026-11-23T18:45:00.024392+00:00",
+      "first_received_at": "2026-11-23T18:44:41.516139+00:00",
+      "last_received_at": "2026-11-23T18:45:00.070851+00:00"
+    }
+  },
+  "journal_dir": "data/journal/smoke-184439",
+  "products": [
+    "BTC-USD",
+    "ETH-USD",
+    "SOL-USD",
+    "XRP-USD",
+    "DOGE-USD"
+  ]
+}

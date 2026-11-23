@@ -1,0 +1,22 @@
+# Prueba de resiliencia: un nodo caído durante la captura real (LOCAL_QUORUM, RF=3)
+antes: 2026-11-23T18:46:17.894Z
+2026-11-23 12:46:14,073 INFO coinbase_pipeline.collector: recibidos=1305 válidos=1305 escritos=1305 pendientes=0 cola=0 reintentos=0
+docker stop cb-cassandra-3: 2026-11-23T18:46:17.902Z
+cb-cassandra-3
+UN  172.22.0.2  113.6 KiB   16      100.0%            95992e86-65bd-43ba-b409-2a2492621835  rack1
+UN  172.22.0.3  131.04 KiB  16      100.0%            f75d3609-9cdb-43e8-8b5e-eaf9f9f68ff3  rack1
+DN  172.22.0.4  136.13 KiB  16      100.0%            883a2813-ffb4-4725-9f1f-ee9371561fd1  rack1
+tras ~60 s con el nodo caído: 2026-11-23T18:47:28.262Z
+2026-11-23 12:47:24,239 INFO coinbase_pipeline.collector: recibidos=3010 válidos=3010 escritos=3010 pendientes=0 cola=0 reintentos=0
+docker start cb-cassandra-3: 2026-11-23T18:47:28.268Z
+cb-cassandra-3
+nodo 3 sano de nuevo: 2026-11-23T18:48:48.785Z
+UN  172.22.0.2  113.6 KiB   16      100.0%            95992e86-65bd-43ba-b409-2a2492621835  rack1
+UN  172.22.0.3  131.04 KiB  16      100.0%            f75d3609-9cdb-43e8-8b5e-eaf9f9f68ff3  rack1
+UN  172.22.0.4  468.02 KiB  16      100.0%            883a2813-ffb4-4725-9f1f-ee9371561fd1  rack1
+nodetool repair --full crypto (en cb-cassandra-3): inicio 2026-11-23T18:48:51.720Z
+[2026-11-23 18:48:55,828] Repair command #1 finished in 2 seconds
+[2026-11-23 18:48:55,864] condition satisfied queried for parent session status and discovered repair completed.
+[2026-11-23 18:48:55,865] Repair completed successfully
+fin repair 2026-11-23T18:48:56.269Z
+2026-11-23 12:48:54,534 INFO coinbase_pipeline.collector: recibidos=4729 válidos=4729 escritos=4729 pendientes=0 cola=0 reintentos=0
