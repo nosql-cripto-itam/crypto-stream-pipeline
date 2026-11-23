@@ -435,7 +435,8 @@ El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`
 ├── tests/                     pruebas unitarias, de propiedades y de contrato
 ├── evidence/                  JSON/TXT pequeños de corridas reales
 ├── results/                   CSV de los análisis
-├── docs/                      ARCHITECTURE, VERIFICATION, TRACE, img/, provenance/
+├── docs/                      ARCHITECTURE, VERIFICATION, TRACE, img/, provenance/,
+│                              coinbase_monitor.pptx (presentación) y GUION.md (guion)
 └── data/                      diario y lago Parquet (no versionado)
 ```
 

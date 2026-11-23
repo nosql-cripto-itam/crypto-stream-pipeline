@@ -3,7 +3,7 @@
 Actualizado: 2026-11-23, tras la reforma de la presentación. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
-- **Rama:** `presentacion-pulida`, derivada de `main@b04aef3` (`entrega-final` ya se fusionó en el PR #1). Sin push; el push lo hace el usuario: `git push -u origin presentacion-pulida`.
+- **Rama:** `main`. El PR #2 (`presentacion-pulida`) ya se fusionó. El deck y el guion van a `main` por petición del usuario (2026-11-23); el push lo hace el usuario.
 - **Cassandra:** **hecho y verificado.**
   - `compose.yaml` levanta 3 nodos (`cb-cassandra-1..3`, 5.0.9, dc1, CQL en 127.0.0.1:19041–19043), con auth activa.
   - `cb setup-db` es idempotente: deja `system_auth` en dc1:3, crea `cb_admin`, elimina `cassandra` y crea los roles ingest, analytics y monitor.
@@ -17,9 +17,10 @@ Actualizado: 2026-11-23, tras la reforma de la presentación. Es un registro de 
   - Silver = 16 266 filas, igual a la captura; gold de 366 barras de 10 s.
   - 5 análisis en `results/` y `docs/img/`; traza en `docs/TRACE.md`.
 - **Documentación y presentación:**
-  - Archivos versionados: `README.md`, `docs/ARCHITECTURE.md`, `docs/VERIFICATION.md` (10/10 passed con alcance acotado).
-  - `presentation/` **ya no se versiona** (`.gitignore`; decisión del usuario, 2026-11-23): el deck y el guion se comparten por fuera del repo. Sigue completo en el disco local: `coinbase_monitor.pptx` (12 diapositivas con notas), `GUION.md`, `CHECKLIST.md`, `build_deck.py`, `numbers.json` y `render_powerpoint.sh`. Los commits anteriores de GitHub todavía lo contienen; el historial no se reescribió.
-  - Para reconstruir el deck: `uv run --with python-pptx python presentation/build_deck.py`. Los números salen de `presentation/numbers.json`; el mismo comando regenera la sección de notas de `GUION.md`.
+  - Archivos versionados: `README.md`, `docs/ARCHITECTURE.md`, `docs/VERIFICATION.md` (10/10 passed con alcance acotado), `docs/coinbase_monitor.pptx` (12 diapositivas con notas) y `docs/GUION.md`. Tamara quiso el deck y el guion en git.
+  - `presentation/` **no se versiona** (`.gitignore`) y vive solo en el disco local: `build_deck.py`, `numbers.json`, `CHECKLIST.md` y `render_powerpoint.sh`.
+  - Para reconstruir el deck: `uv run --with python-pptx python presentation/build_deck.py`. Escribe `docs/coinbase_monitor.pptx` y regenera la sección de notas de `docs/GUION.md`; las cifras salen de `presentation/numbers.json`. Cada reconstrucción cambia el binario del .pptx (marca de tiempo del xlsx incrustado).
+  - **Cuidado:** no hacer checkout de commits anteriores a `122f7cd` con `presentation/` local, porque git sobrescribe los archivos ignorados (pasó el 2026-11-23; se recuperaron de `b15499a`, que no está en GitHub).
   - El build imprime revisiones automáticas: títulos en una línea, ajuste de texto, procedencia de cifras, cifras de títulos contra los CSV, escala de gráficas, usos del oro y tiempo por diapositiva. Quedan 2 avisos aceptados: las diapositivas 6 y 12 tienen 122 y 127 palabras (objetivo 120).
   - Render real con PowerPoint de Windows desde WSL: `bash presentation/render_powerpoint.sh` → `data/render/` (PNG por diapositiva + PDF). Las 12 diapositivas se revisaron ahí (L13).
   - Las gráficas (`docs/img/`) se regeneraron a escala 1:1 desde los mismos CSV; `results/` quedó byte a byte igual.
@@ -38,6 +39,5 @@ Actualizado: 2026-11-23, tras la reforma de la presentación. Es un registro de 
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Usuario: revisar el deck en `data/render/` o abriendo el .pptx, y luego `git push -u origin presentacion-pulida` y el PR.
-2. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) y decidir la demo (propuesta en `GUION.md`). Llevar el PDF de `data/render/deck.pdf` como respaldo.
-3. Opcional: una captura más larga para tener estacionalidad intradía real.
+1. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) y decidir la demo (propuesta en `GUION.md`). Llevar el PDF de `data/render/deck.pdf` como respaldo.
+2. Opcional: una captura más larga para tener estacionalidad intradía real.
