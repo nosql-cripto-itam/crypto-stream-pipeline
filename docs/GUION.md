@@ -47,13 +47,23 @@ Marcas en las notas:
 
 ## 2. Problema: El mercado cripto no cierra y cambia cada segundo (A, 0:50)
 
-«[A] El mercado cripto no cierra nunca y el precio cambia varias veces por segundo. Una mesa de riesgo necesita contestar cuatro preguntas, y cada una tiene su análisis: qué activo es más volátil, Q1; si los activos se mueven juntos, Q2; cuándo hay un salto anómalo, Q3; y cuánto cuesta operar, es decir, el spread, Q4. Agregamos Q5, la tendencia, como complemento. [pausa] Para contestarlas hace falta lo de la derecha: capturar el flujo sin perder eventos en silencio, una base distribuida que aguante muchas escrituras, un procesamiento que se pueda repetir y poder rastrear cada cifra. Ese es el sistema que construimos.»
+«[A] El mercado cripto no cierra nunca y el precio cambia varias veces por segundo. Una mesa de riesgo necesita contestar cuatro preguntas, y cada una tiene su análisis: 
+Q1: qué activo es más volátil, 
+Q2: si los activos se mueven juntos, 
+Q3: cuándo hay un salto anómalo,
+y Q4: cuánto cuesta operar, es decir, el spread.
+Agregamos Q5, la tendencia, como complemento. [pausa] 
+Para contestarlas hace falta lo de la derecha: capturar el flujo sin perder eventos en silencio, una base distribuida que aguante muchas escrituras, un procesamiento que se pueda repetir y poder rastrear cada cifra. 
+ESTO fue el sistema que construimos.»
 
 ---
 
 ## 3. Fuente de datos: Medimos el stream real antes de diseñar la base (A, 0:55)
 
-«[A] La fuente es el WebSocket público de Coinbase Exchange, canales ticker y heartbeat, sin credenciales. Antes de diseñar la base medimos el stream real durante 10 minutos: 25,260 tickers válidos, 42.1 eventos por segundo; es la cifra grande. Cada ticker trae 16 atributos, con una sola conexión, 0 reconexiones y 0 huecos en la secuencia de trade_id. A la derecha, BTC concentra la mayor parte del flujo. La latencia mediana fue de 104.6 milisegundos, pero incluye el desfase de nuestro reloj. Cumplimos de sobra los mínimos de 10 atributos y un evento por segundo. Precisión honesta: esto certifica lo que nos llegó a nosotros, no que Coinbase no pierda nada. [→ B] Ahora, cómo guardamos ese flujo.»
+«[A] La fuente es el WebSocket público de Coinbase Exchange, canales ticker y heartbeat, sin credenciales.
+Antes de diseñar la base medimos el stream real durante 10 minutos: 25,260 tickers válidos, 42.1 eventos por segundo. Cada ticker trae 16 atributos, con una sola conexión, 0 reconexiones y 0 huecos en la secuencia de trade_id. 
+A la derecha, BTC concentra la mayor parte del flujo. La latencia mediana fue de 104.6 milisegundos, pero incluye el desfase de nuestro reloj. 
+Precisión honesta: esto certifica lo que nos llegó a nosotros, no que Coinbase no pierda nada. [→ B] Ahora, cómo guardamos ese flujo.»
 
 ---
 
