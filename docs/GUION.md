@@ -49,11 +49,17 @@ La idea que queremos que se lleven: cada cifra del análisis se puede rastrear h
 ## 2. Problema: El mercado cripto no cierra y cambia cada segundo (A, 0:50)
 
 «[A] El mercado cripto no cierra nunca y el precio cambia varias veces por segundo. Una mesa de riesgo necesita contestar cuatro preguntas, y cada una tiene su análisis: 
+
 Q1: qué activo es más volátil, 
+
 Q2: si los activos se mueven juntos, 
+
 Q3: cuándo hay un salto anómalo,
+
 y Q4: cuánto cuesta operar, es decir, el spread.
-Agregamos Q5, la tendencia, como complemento. [pausa] 
+
+Agregamos Q5, la tendencia, como complemento. 
+[pausa] 
 Para contestarlas hace falta lo de la derecha: capturar el flujo sin perder eventos en silencio, una base distribuida que aguante muchas escrituras, un procesamiento que se pueda repetir y poder rastrear cada cifra. 
 ESTO fue el sistema que construimos.»
 
