@@ -41,42 +41,47 @@ Marcas en las notas:
 
 ## 1. Portada (A, 0:30)
 
-«[A] Presentamos un monitor de mercado cripto en tiempo real: tomamos el feed público de Coinbase, lo guardamos en un clúster Cassandra de tres nodos y lo convertimos con Spark en información útil. [pausa]
-La idea que queremos que se lleven: cada cifra del análisis se puede rastrear hasta el evento crudo que la originó, como este ticker real de BTC que ven en pantalla. Al final lo vamos a seguir paso a paso.»
+«[A] Nuestro proyecto consiste en construir un sistema que monitorea el mercado de criptomonedas en tiempo real.
+
+Para hacerlo, recibimos información directamente de Coinbase, la almacenamos en una base de datos llamada Cassandra y después utilizamos Spark para analizarla.
+
+Pero nuestro objetivo no era solamente obtener gráficas. Queríamos que cualquier resultado pudiera comprobarse regresando hasta la operación original que recibimos de Coinbase.
+
+De hecho, ese mensaje de Bitcoin que aparece en pantalla lo vamos a seguir hasta el final de la presentación.»
 
 ---
 
 ## 2. Problema: El mercado cripto no cierra y cambia cada segundo (A, 0:50)
 
-«[A] El mercado cripto no cierra nunca y el precio cambia varias veces por segundo. Una mesa de riesgo necesita contestar cuatro preguntas, y cada una tiene su análisis: 
+«[A]
+A diferencia de los mercados financieros tradicionales, el mercado de criptomonedas funciona las 24 horas del día.
 
-Q1: qué activo es más volátil, 
+Esto significa que los precios cambian constantemente y necesitamos sistemas capaces de procesar mucha información.
 
-Q2: si los activos se mueven juntos, 
+Nos planteamos cinco preguntas: ¿qué criptomonedas son más volátiles?, ¿cuáles se mueven juntas?, ¿cuándo ocurren movimientos anormales?, ¿cuánto cuesta operar con ellas? y ¿qué tendencias presentan sus precios?
 
-Q3: cuándo hay un salto anómalo,
+Para contestarlas necesitamos tres cosas: recibir los datos continuamente, almacenarlos de manera confiable y analizarlos.
 
-y Q4: cuánto cuesta operar, es decir, el spread.
-
-Agregamos Q5, la tendencia, como complemento. 
-[pausa] 
-Para contestarlas hace falta lo de la derecha: capturar el flujo sin perder eventos en silencio, una base distribuida que aguante muchas escrituras, un procesamiento que se pueda repetir y poder rastrear cada cifra. 
-ESTO fue el sistema que construimos.»
+Y eso es justamente lo que construimos.»
 
 ---
 
 ## 3. Fuente de datos: Medimos el stream real antes de diseñar la base (A, 0:55)
 
-«[A] La fuente es el WebSocket público de Coinbase Exchange, canales ticker y heartbeat, sin credenciales.
+«[A] 
+Elegimos Coinbase Exchange, que permite recibir información del mercado mediante una conexión WebSocket.
 
-ticker: un mensaje cada vez que hay una operación. Trae el precio, la cantidad, la mejor oferta de compra y de venta, entre otros datos.
-heartbeat: un mensaje de “sigo vivo” cada segundo. Sirve para saber si la conexión se cayó aunque no haya operaciones.
+La ventaja es que no tenemos que estar preguntando constantemente por nuevos datos: Coinbase nos envía actualizaciones conforme ocurren operaciones.
 
-Antes de diseñar la base medimos el stream real durante 10 minutos: 25,260 tickers válidos, 42.1 eventos por segundo. Cada ticker trae 16 atributos, con una sola conexión, 0 reconexiones y 0 huecos en la secuencia de trade_id. 
+Antes de desarrollar el sistema, hicimos una prueba de diez minutos. Recibimos más de 25 mil eventos, aproximadamente 42 por segundo.
 
-A la derecha, BTC concentra la mayor parte del flujo. 
-La latencia mediana fue de 104.6 milisegundos, pero incluye el desfase de nuestro reloj. 
-Esto demuestra que no perdimos nada de lo que Coinbase nos mandó; lo que pasa dentro de Coinbase ya no lo podemos verificar. 
+Cada evento tenía 16 atributos, y tampoco observamos saltos en los identificadores de operaciones durante esa prueba.
+
+Por lo tanto, comprobamos que la fuente cumplía los requisitos.
+
+Es importante aclarar que esto demuestra lo que nosotros recibimos, no que Coinbase garantice la entrega de todas las operaciones.
+
+
 
 
 [→ B] Ahora, cómo guardamos ese flujo.»
@@ -115,14 +120,21 @@ La limitación es que no ciframos las conexiones; por eso la base solo acepta co
 
 ## 8. Spark: Spark limpia y agrega sin inventar valores (A, 1:05)
 
-«[A] Para procesar usamos Spark, que lee de Cassandra con su conector oficial y organiza los datos en tres capas. Bronze es el dato tal cual: de las 16,504 filas de la tabla nos quedamos con las 16,266 de la captura real y descartamos las de prueba. [pausa] 
+«[A] Una vez almacenadas las operaciones, necesitamos convertirlas en información que podamos analizar.
 
-En Silver limpiamos: convertimos los precios a decimales exactos, ponemos todo en hora UTC, quitamos duplicados y agregamos el nombre y la categoría de cada moneda desde un catálogo. Lo que no sirve va a cuarentena; solo que aquí no hubo nada.
+Para hacerlo utilizamos Spark y organizamos el procesamiento en tres etapas.
 
-Gold resume todo en barras de 10 segundos con apertura, cierre, máximo, mínimo y spread. Cuando una moneda no tuvo operaciones en esos 10 segundos, la barra queda vacía en lugar de rellenarla. 
-Y un detalle: el volumen de 24 horas nunca lo sumamos, porque cada tick ya trae el acumulado del día. 
+La primera se llama Bronze. Aquí leemos las operaciones originales de Cassandra, conservando la información cruda.
 
-[→ B] Con esas barras contestamos las preguntas del principio.»
+La segunda es Silver. Aquí verificamos que los datos tengan formatos correctos, revisamos duplicados, detectamos posibles inconsistencias y añadimos información sobre cada criptomoneda, como su nombre y categoría.
+
+En nuestra captura analizamos 16,266 operaciones, sin registros rechazados por las reglas de calidad aplicadas.
+
+Finalmente tenemos Gold. Aquí agrupamos las operaciones en intervalos de diez segundos para obtener precios de apertura, cierre y otras medidas que necesitamos para calcular nuestros indicadores.
+
+El resultado fueron 366 grupos temporales, incluyendo intervalos sin operaciones que conservamos como valores faltantes.
+
+.»
 
 ---
 
@@ -140,10 +152,13 @@ Y un detalle: el volumen de 24 horas nunca lo sumamos, porque cada tick ya trae 
 
 ## 11. Trazabilidad: Un trade real, del JSON crudo a la conclusión (A, 0:55)
 
-«[A] Esta es la propiedad que más nos importa: poder seguir cualquier dato desde que llega hasta la conclusión. Arriba está el mensaje exacto que mandó Coinbase para una operación de Bitcoin; la eligió un script, no nosotros. [pausa]
+«[A] 
+Esta es la propiedad que más nos importa para poder seguir cualquier dato desde que llega hasta la conclusión. 
+Arriba aparece el mensaje original que recibimos de Coinbase. Corresponde a una operación de Bitcoin con un precio de 61,285.26 dólares.
 
-En Cassandra se guardó idéntico, carácter por carácter. 
-En Silver, su precio se convirtió a un decimal exacto y se le agregó el nombre del activo. En Gold, fue la última operación de su barra de 10 segundos, así que su precio es el cierre. 
+Primero quedó registrado en nuestro diario de respaldo. Después se almacenó en Cassandra, conservando el mensaje original exactamente igual.
+
+En Spark, ese precio se transformó a un valor decimal preciso y se integró a una barra de diez segundos. 
 
 Ese cierre marcó una caída que por sí sola explica el 6 % de la volatilidad de Bitcoin en Q1, y en ese momento la media rápida estaba por debajo de la lenta: régimen bajista en Q5. [pausa] 
 Así se ve, en un solo evento, cómo un dato crudo se convierte en información.»
