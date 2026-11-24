@@ -1,9 +1,14 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-11-24 00:15 UTC, tras agregar el tablero de demostración. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-11-24 01:13 UTC, tras revisar el guion nuevo y abrir el PR del deck. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
-- **Rama:** `feat/demo-dashboard`, creada desde `main` (que ya contiene `entrega-final`). Sin push: lo hace el usuario. `main` sigue en `bff4c57`.
+- **Rediseño del deck «Dark Editorial» (2026-11-23): hecho y verificado; rama `feat/deck-dark-editorial`, PR a `main`.**
+  - `docs/coinbase_monitor.pptx` tiene las 12 diapositivas nuevas. Render real en `data/render/` (12 PNG + `deck.pdf`), revisado uno por uno.
+  - **Guion y notas:** el usuario reescribió `docs/GUION.md` (formato nuevo: `## Diapositiva N. …`, sin marcadores `notas:inicio`) y pegó ese texto a mano en las notas del .pptx, que quedó guardado por PowerPoint. Revisado: las 12 notas coinciden con el guion y lo visible es idéntico a la construcción del generador (mismos PNG).
+  - **Cuidado:** `presentation/build_deck.py` todavía espera el formato viejo de `GUION.md` y hoy falla al leerlo (`ValueError: substring not found`). No reconstruir el deck sin adaptar antes `load_guion()` al formato nuevo; una reconstrucción reemplaza las notas pegadas a mano.
+  - Generador: una función por diapositiva; las cifras en pantalla se leen de `results/`, `evidence/`, `docs/TRACE.md` y `docs/VERIFICATION.md` y se registran con `cite()`. `presentation/numbers.json` ya solo aporta equipo, curso y profesor. El anterior quedó en `presentation/v1/`. La serie de BTC de la 10 se genera en `presentation/img/`; `docs/img/` no se tocó.
+  - Detalles menores avisados al usuario, sin corregir: asteriscos literales en «*replay*» (notas de la 6); las notas de la 2 dicen «tres cosas» y la pantalla lista cuatro; el spread medio 0.17 / 3.87 que se dice en la 10 solo está en `results/q4_spread_vs_vol.csv`.
 - **Tablero de demostración:** hecho y verificado (`docs/VERIFICATION.md` #11).
   - Archivos: `dashboard/` (Streamlit + Plotly, solo lectura), `scripts/dashboard.sh`, `.streamlit/config.toml`, grupo uv `dashboard`, `tests/dashboard/` (45 pruebas).
   - Documentación: `docs/DASHBOARD.md`, `docs/DEMO_DASHBOARD.md` y capturas en `docs/img/dashboard_*.png`.
@@ -24,10 +29,10 @@ Actualizado: 2026-11-24 00:15 UTC, tras agregar el tablero de demostración. Es 
   - 5 análisis en `results/` y `docs/img/`; traza en `docs/TRACE.md`.
 - **Documentación y presentación:**
   - Archivos versionados: `README.md`, `docs/ARCHITECTURE.md`, `docs/VERIFICATION.md` (10/10 passed con alcance acotado), `docs/coinbase_monitor.pptx` (12 diapositivas con notas) y `docs/GUION.md`. Tamara quiso el deck y el guion en git.
-  - `presentation/` **no se versiona** (`.gitignore`) y vive solo en el disco local: `build_deck.py`, `numbers.json`, `CHECKLIST.md` y `render_powerpoint.sh`.
-  - Para reconstruir el deck: `uv run --with python-pptx python presentation/build_deck.py`. Escribe `docs/coinbase_monitor.pptx` y regenera la sección de notas de `docs/GUION.md`; las cifras salen de `presentation/numbers.json`. Cada reconstrucción cambia el binario del .pptx (marca de tiempo del xlsx incrustado).
+  - `presentation/` **no se versiona** (`.gitignore`) y vive solo en el disco local: `build_deck.py`, `numbers.json`, `CHECKLIST.md`, `render_powerpoint.sh`, `img/` y `v1/`.
+  - Para reconstruir el deck, ver «Rediseño del deck» arriba: `uv run --with python-pptx --with matplotlib python presentation/build_deck.py`, solo después de adaptarlo al `GUION.md` nuevo.
   - **Cuidado:** no hacer checkout de commits anteriores a `122f7cd` con `presentation/` local, porque git sobrescribe los archivos ignorados (pasó el 2026-11-23; se recuperaron de `b15499a`, que no está en GitHub).
-  - El build imprime revisiones automáticas: títulos en una línea, ajuste de texto, procedencia de cifras, cifras de títulos contra los CSV, escala de gráficas, usos del oro y tiempo por diapositiva. Quedan 2 avisos aceptados: las diapositivas 6 y 12 tienen 122 y 127 palabras (objetivo 120).
+  - El build imprime revisiones automáticas: títulos en una línea, ajuste de texto, mínimo de 15 pt y procedencia de cada cifra.
   - Render real con PowerPoint de Windows desde WSL: `bash presentation/render_powerpoint.sh` → `data/render/` (PNG por diapositiva + PDF). Las 12 diapositivas se revisaron ahí (L13).
   - Las gráficas (`docs/img/`) se regeneraron a escala 1:1 desde los mismos CSV; `results/` quedó byte a byte igual.
   - Una revisión independiente (hechos, código, visual) encontró errores que ya se corrigieron. Los principales: bronze es la corrida filtrada (16,266 de 16,504); no existe la prueba de «login anónimo»; el título de la diapositiva 6 sobreafirmaba.
@@ -45,6 +50,6 @@ Actualizado: 2026-11-24 00:15 UTC, tras agregar el tablero de demostración. Es 
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Usuario: revisar `feat/demo-dashboard` y decidir si se publica (push o PR); no hay push automático.
+1. Usuario o Tamara: revisar y fusionar el PR de `feat/deck-dark-editorial`.
 2. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min). Incluir la demo del tablero (`docs/DEMO_DASHBOARD.md`, ≈2½ min) y comprobar antes que el saludo CQL de los 3 nodos funcione (L14). Llevar el PDF de `data/render/deck.pdf` como respaldo.
 3. Opcional: una captura más larga para tener estacionalidad intradía real.
