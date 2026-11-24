@@ -128,8 +128,8 @@ h4 { font-size: .9rem !important; font-weight: 600 !important; color: var(--ink-
   border:1px solid var(--line); border-radius:8px; padding:10px 12px; white-space:pre-wrap; word-break:break-all; }
 .cc-kv { width:100%; border-collapse:collapse; font-size:.8rem; }
 .cc-kv td { border-bottom:1px solid var(--line); padding:5px 6px; vertical-align:top; }
-.cc-kv td:first-child { color: var(--muted); font-family:'JetBrains Mono', monospace; font-size:.72rem; width:1%; white-space:nowrap; padding-right:14px; }
-.cc-kv td:last-child { color: var(--ink); font-family:'JetBrains Mono', monospace; font-size:.76rem; word-break:break-all; }
+.cc-kv td:first-child { color: var(--muted); font-family:'JetBrains Mono', monospace; font-size:.72rem; width:40%; padding-right:12px; }
+.cc-kv td:last-child { color: var(--ink); font-family:'JetBrains Mono', monospace; font-size:.76rem; overflow-wrap:break-word; }
 div[data-testid="stTabs"] button p { font-size:.86rem; }
 </style>
 """

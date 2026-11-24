@@ -27,6 +27,14 @@ st.set_page_config(
 )
 ui.inject_css()
 
+# El tablero está pensado para 127.0.0.1. Si alguien lo arranca de otra forma, se avisa a la vista.
+if st.get_option("server.address") not in ("127.0.0.1", "localhost", "::1"):
+    ui.banner(
+        "<b>Aviso:</b> el servidor no está limitado a 127.0.0.1. Arráncalo con "
+        "<code>bash scripts/dashboard.sh</code>.",
+        "warn",
+    )
+
 MODE_PILL = {ModeKind.LIVE: "live", ModeKind.CONNECTED: "connected", ModeKind.RECORDED: "recorded"}
 
 

@@ -35,6 +35,12 @@ from coinbase_pipeline.store import bucket_start
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
+# `.env` se carga una vez y sin pisar el entorno: CB_CASSANDRA_HOSTS debe valer también para el
+# sondeo TCP, no solo para las sesiones.
+try:
+    config.load_dotenv(ROOT / ".env")
+except OSError:
+    log.warning("no se pudo leer .env; se usan las variables del entorno")
 RESULTS = ROOT / "results"
 EVIDENCE = ROOT / "evidence"
 TRACE_MD = ROOT / "docs" / "TRACE.md"
@@ -100,27 +106,52 @@ class Mode:
 
 
 def overall_mode(
-    *, forced_recorded: bool, cassandra_ok: bool, collector: Freshness, newest_tick: Freshness
+    *,
+    forced_recorded: bool,
+    cassandra_ok: bool,
+    collector: Freshness,
+    newest_tick: Freshness,
+    prices_failed: bool = False,
 ) -> Mode:
-    """Modo global: el más conservador. «En vivo» exige colector fresco Y ticks frescos."""
+    """Modo global: el más conservador. «En vivo» exige colector fresco Y ticks frescos.
+
+    Fuera de «en vivo», la etiqueta nombra la señal que falló; no se afirma que el colector se
+    detuvo si lo que falta son los ticks o la lectura de precios.
+    """
     if forced_recorded:
         return Mode(ModeKind.RECORDED, "GRABADO", "Modo grabado forzado desde la barra lateral")
     if not cassandra_ok:
         return Mode(ModeKind.RECORDED, "GRABADO", "Cassandra no disponible: evidencia histórica")
     if collector is Freshness.LIVE and newest_tick is Freshness.LIVE:
         return Mode(ModeKind.LIVE, "EN VIVO", "Colector activo y ticks recientes en Cassandra")
+    if collector is Freshness.NONE:
+        return Mode(ModeKind.CONNECTED, "CONECTADO · SIN COLECTOR", "collector_status está vacío")
+    if collector is not Freshness.LIVE:
+        return Mode(
+            ModeKind.CONNECTED,
+            "CONECTADO · COLECTOR DETENIDO",
+            "Cassandra responde; el colector no publica estado desde hace >15 s",
+        )
+    if prices_failed:
+        return Mode(
+            ModeKind.CONNECTED,
+            "CONECTADO · LECTURA DE PRECIOS FALLÓ",
+            "El colector publica estado, pero no se pudo leer el último tick",
+        )
     return Mode(
         ModeKind.CONNECTED,
-        "CONECTADO · COLECTOR DETENIDO",
-        "Cassandra responde; no llegan datos nuevos",
+        "CONECTADO · SIN TICKS RECIENTES",
+        "El colector publica estado, pero el tick más reciente tiene >30 s",
     )
 
 
 def human_age(seconds: float | None) -> str:
     if seconds is None:
         return "sin dato"
-    if seconds < 0:
+    if seconds < -CLOCK_SKEW_S:
         return "marca en el futuro"
+    if seconds < 0:
+        return "hace 0 s"  # desfase de reloj tolerado
     if seconds < 90:
         return f"hace {seconds:.0f} s"
     if seconds < 5400:
@@ -778,8 +809,12 @@ def probe_nodes(timeout: float = 0.5) -> list[NodeProbe]:
     """
     import time
 
+    try:
+        targets = config.hosts()
+    except ValueError:  # CB_CASSANDRA_HOSTS mal formado: se trata como inalcanzable
+        return [NodeProbe(name, "?", 0, False, None) for name in NODES]
     out = []
-    for name, (host, port) in zip(NODES, config.hosts(), strict=False):
+    for name, (host, port) in zip(NODES, targets, strict=False):
         started = time.perf_counter()
         try:
             with socket.create_connection((host, port), timeout=timeout):
@@ -963,29 +998,39 @@ class LiveClient:
 
         return self._run("analytics", read)
 
-    def recent_ticks(self, product: str, minutes: int = 15, limit: int = 3000) -> pd.DataFrame:
-        """Ticks recientes de UN producto: a lo sumo dos particiones (cubeta actual y anterior)."""
+    def recent_ticks(
+        self, product: str, minutes: int = 15, limit: int = 30000
+    ) -> tuple[pd.DataFrame, bool]:
+        """Ticks de UN producto en los últimos `minutes`: rango por `event_time` en ≤2 particiones.
+
+        El rango se acota por tiempo (no por número de filas), así la ventana es completa. `limit`
+        es solo un tope de seguridad (~30 min de BTC a 15 ev/s); devuelve si se alcanzó.
+        """
         now = datetime.now(UTC)
+        since = now - timedelta(minutes=minutes)
         current = bucket_start(now)
 
-        def read(session) -> pd.DataFrame:
+        def read(session) -> tuple[pd.DataFrame, bool]:
             statement = self._prepared(
                 session,
                 "SELECT event_time, trade_id, price, best_bid, best_ask "
                 f"FROM {config.KEYSPACE}.ticks_by_product_bucket "
-                "WHERE product_id = ? AND bucket_start = ? LIMIT ?",
+                "WHERE product_id = ? AND bucket_start = ? AND event_time >= ? LIMIT ?",
             )
-            rows = []
+            rows, capped = [], False
             for bucket in (current, current - timedelta(minutes=15)):
-                rows += [r._asdict() for r in session.execute(statement, (product, bucket, limit))]
-            return pd.DataFrame(rows)
+                part = [
+                    r._asdict() for r in session.execute(statement, (product, bucket, since, limit))
+                ]
+                capped |= len(part) >= limit
+                rows += part
+            return pd.DataFrame(rows), capped
 
-        frame = self._run("analytics", read)
+        frame, capped = self._run("analytics", read)
         if frame.empty:
-            return frame
+            return frame, capped
         frame["event_time"] = pd.to_datetime(frame["event_time"]).dt.tz_localize("UTC")
-        frame = frame[frame["event_time"] >= now - timedelta(minutes=minutes)]
-        return frame.sort_values("event_time")
+        return frame.sort_values("event_time"), capped
 
     def tick(self, product: str, trade_id: int, event_time_iso: str) -> dict[str, Any] | None:
         """Lectura puntual con la clave primaria completa (requiere conocer `event_time`)."""

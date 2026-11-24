@@ -238,7 +238,7 @@ def _explorer() -> None:
         )  # fmt: skip
         for i, stage in enumerate(stages):
             state = ui.pill(
-                "live" if stage.available else "na",
+                "recorded" if stage.available else "na",
                 "disponible" if stage.available else "no disponible",
             )
             body = ui.kv_table(stage.values) if stage.values else ""

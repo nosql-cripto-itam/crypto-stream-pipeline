@@ -18,8 +18,8 @@ bash scripts/dashboard.sh        # = env -u PYTHONPATH uv run --group dashboard 
 | Modo (cabecera) | Cuándo | Qué se muestra |
 |---|---|---|
 | **EN VIVO** | `collector_status.updated_at` tiene ≤15 s **y** el tick más reciente en Cassandra tiene ≤30 s | Estado del colector, último precio por activo y los ticks de los últimos 15 min del activo elegido |
-| **CONECTADO · COLECTOR DETENIDO** | Cassandra responde, pero no llegan datos nuevos | El último estado y el último precio almacenados, con su edad («hace 25 min»). Nunca se rotulan como vivos |
-| **GRABADO** | Cassandra no responde, faltan credenciales o se activó «Forzar modo grabado» | Solo evidencia versionada, rotulada **HISTÓRICO** |
+| **CONECTADO · …** | Cassandra responde, pero falta alguna señal | El último estado y el último precio almacenados, con su edad («hace 25 min»). Nunca se rotulan como vivos. El sufijo nombra la señal que falta: `COLECTOR DETENIDO` (estado con >15 s), `SIN TICKS RECIENTES` (colector vivo, tick con >30 s), `LECTURA DE PRECIOS FALLÓ` o `SIN COLECTOR` (`collector_status` vacío). El último precio solo aparece si cae en la cubeta de 15 min actual o en la anterior (≤2 lecturas puntuales); si no, dice «sin ticks» |
+| **GRABADO** | Cassandra no responde, faltan credenciales o se activó «Forzar modo grabado» | Evidencia versionada, rotulada **HISTÓRICO**. Si la causa son las credenciales, la vista de infraestructura sigue mostrando el sondeo TCP, con los nodos «sin verificar» porque no hay sesión CQL. El modo forzado no toca la red |
 
 La regla vive en un solo lugar: `dashboard/data.py`, funciones `classify_freshness` y `overall_mode`. Una marca de tiempo en el futuro (reloj desfasado) tampoco cuenta como viva. Cada panel lleva un pie con su fuente (archivo o consulta) y una etiqueta: **HISTÓRICO**, **EN VIVO**, **ÚLTIMO CONOCIDO** o **VERIFICADO**.
 
@@ -29,8 +29,8 @@ La sección «Análisis» y la captura son siempre históricas. Lo único que pu
 
 | Vista | Grabado (siempre disponible, versionado) | En vivo (opcional, solo lectura) |
 |---|---|---|
-| Mercado | `results/bars_10s.csv` (cierres, banda máx./mín. muestreada y spread por barra), `results/q4_spread_vs_vol.csv`, `evidence/collect_20261123T184518Z.json` | `crypto.collector_status` como `cb_monitor`; `store.latest_price` (≤2 lecturas puntuales por activo) y ≤2 particiones del activo elegido como `cb_analytics` |
-| Infraestructura y resiliencia | `evidence/cassandra_node_down.txt`, `evidence/cassandra_two_nodes_down.txt`, `evidence/reconcile_capture*.json`, `evidence/collect_*.json` | Sondeo TCP de 127.0.0.1:19041–19043, `system.local` y metadatos del driver |
+| Mercado | `results/bars_10s.csv` (cierres, banda máx./mín. muestreada y spread por barra), `results/q4_spread_vs_vol.csv`, `evidence/collect_20261123T184518Z.json` | `crypto.collector_status` como `cb_monitor`. Como `cb_analytics`: último tick con ≤2 lecturas puntuales por activo (la consulta de `cb latest`) y, en EN VIVO, un rango `event_time ≥ ahora − 15 min` en ≤2 particiones del activo elegido |
+| Infraestructura y resiliencia | `evidence/cassandra_node_down.txt`, `evidence/cassandra_two_nodes_down.txt`, `evidence/reconcile_capture*.json`, `evidence/collect_*.json` | Sondeo TCP de 127.0.0.1:19041–19043, `system.local` y conexiones CQL abiertas por nodo según el driver. Un nodo con TCP pero sin conexión CQL se marca «TCP sí, CQL no». Se refresca cada 5 s. El veredicto en vivo dice «quórum posible»; no afirma que una escritura funcione |
 | Analítica Spark | `results/etl_summary.json`, `results/q1…q5*.csv`, `results/analytics_meta.json` | — |
 | Traza | `docs/TRACE.md` (traza verificada) | Explorador: diario local (`data/journal`) → lectura puntual en Cassandra con la clave primaria completa → silver (`data/lake`) → `results/` |
 
@@ -40,7 +40,8 @@ Los experimentos de falla se reconstruyen paso a paso desde los registros de tex
 
 - Archivos: `st.cache_data`, con la fecha de modificación en la clave.
 - Cassandra: una foto cada 5 s compartida por todas las vistas (`runtime.live_snapshot`). El refresco automático es por fragmentos y solo cuando no está forzado el modo grabado.
-- No se escanea la tabla en ningún caso: se hacen lecturas puntuales, y a lo sumo dos particiones de 15 min con `LIMIT 3000`.
+- No se escanea la tabla en ningún caso. Se hacen lecturas puntuales y, para la gráfica viva, un rango acotado por `event_time` en a lo sumo dos particiones de 15 min. `LIMIT 30000` es solo un tope de seguridad; si se alcanza, el título lo dice.
+- Las lecturas del tablero usan round-robin con ejecución especulativa a 300 ms sobre SELECT idempotentes: un nodo lento se rodea, no se espera (`LESSONS.md` L14). La consistencia sigue siendo LOCAL_QUORUM.
 - Si ningún puerto CQL responde, no se intenta conectar.
 - Un timeout aislado se reintenta una vez. Si aun así falla, se reutiliza la última foto válida durante ≤30 s y se avisa en la cabecera. La frescura se sigue calculando contra el reloj actual.
 - Cada panel está aislado (`components.guard`): si falta su fuente, muestra «no disponible: motivo» y el resto del tablero sigue.

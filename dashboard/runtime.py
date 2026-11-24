@@ -49,35 +49,71 @@ def series(name: str):
 
 
 @st.cache_data(show_spinner=False)
-def capture() -> data.Capture:
+def _capture(stamp) -> data.Capture:
     return data.load_capture()
 
 
+def capture() -> data.Capture:
+    return _capture(_mtime(data.CAPTURE_REPORT, data.RESULTS / "etl_summary.json"))
+
+
 @st.cache_data(show_spinner=False)
-def experiments():
+def _experiments(stamp):
     return data.load_experiments()
 
 
+def experiments():
+    return _experiments(
+        _mtime(
+            data.EVIDENCE / "cassandra_node_down.txt",
+            data.EVIDENCE / "cassandra_two_nodes_down.txt",
+        )
+    )
+
+
 @st.cache_data(show_spinner=False)
-def reconcile():
+def _reconcile(stamp):
     return data.load_reconcile()
 
 
+def reconcile():
+    return _reconcile(
+        _mtime(
+            data.EVIDENCE / "reconcile_capture_before_replay.json",
+            data.EVIDENCE / "reconcile_capture.json",
+        )
+    )
+
+
 @st.cache_data(show_spinner=False)
-def trace_sections():
+def _trace_sections(stamp):
     return data.parse_trace_md()
 
 
+def trace_sections():
+    return _trace_sections(_mtime(data.TRACE_MD))
+
+
 @st.cache_data(show_spinner=False)
-def etl_summary():
+def _etl_summary(stamp):
     return data.load_json(data.RESULTS / "etl_summary.json")
 
 
+def etl_summary():
+    return _etl_summary(_mtime(data.RESULTS / "etl_summary.json"))
+
+
 @st.cache_resource(show_spinner=False)
+def _journal_index(stamp):
+    return data.build_journal_index(data.journal_dir())
+
+
 def journal_index():
-    """Índice del diario local; se arma una vez por proceso (≈1 s)."""
+    """Índice del diario local (≈1 s la primera vez). Un fallo no se guarda en caché."""
     try:
-        return data.build_journal_index(data.journal_dir()), None
+        directory = data.journal_dir()
+        files = sorted(directory.glob("*.ndjson")) if directory.is_dir() else []
+        return _journal_index(_mtime(directory, *files)), None
     except data.SourceMissing as exc:
         return None, str(exc)
 
@@ -102,7 +138,25 @@ GRACE_S = 30.0
 
 
 @st.cache_data(ttl=5, show_spinner=False)
+def recent_ticks(product: str):
+    """Ticks de los últimos 15 min de un producto (solo en modo EN VIVO), 5 s de caché."""
+    return live_client().recent_ticks(product)
+
+
 def live_snapshot() -> dict[str, Any]:
+    """Foto viva; cualquier fallo inesperado degrada a GRABADO en lugar de tumbar la página."""
+    try:
+        return _live_snapshot()
+    except Exception as exc:
+        return {
+            "fetched_at": datetime.now(UTC),
+            "probe": [],
+            "error": data.describe_error(exc),
+        }
+
+
+@st.cache_data(ttl=5, show_spinner=False)
+def _live_snapshot() -> dict[str, Any]:
     """Una foto del estado vivo, compartida por todas las vistas durante 5 s.
 
     Si ningún puerto CQL responde, ni siquiera intenta conectar (respuesta inmediata).
@@ -124,7 +178,12 @@ def live_snapshot() -> dict[str, Any]:
             return snap
         # Se reutiliza la lectura previa (≤30 s) y se avisa. La frescura sigue midiéndose con
         # `updated_at` contra el reloj actual, así que esto nunca vuelve «vivo» un dato viejo.
-        snap.update(status=last["status"], status_at=last["status_at"], degraded=str(exc))
+        snap.update(
+            status=last["status"],
+            status_at=last["status_at"],
+            degraded=str(exc),
+            degraded_at=last["status_at"],
+        )
     try:
         snap["latest"] = client.latest()
         snap["latest_at"] = snap["fetched_at"]
@@ -134,6 +193,8 @@ def live_snapshot() -> dict[str, Any]:
             and (snap["fetched_at"] - last["latest_at"]).total_seconds() <= GRACE_S
         ):
             snap.update(latest=last["latest"], latest_at=last["latest_at"], degraded=str(exc))
+            # La edad que se informa es la de la parte más vieja que se reutilizó.
+            snap["degraded_at"] = min(snap.get("degraded_at", last["latest_at"]), last["latest_at"])
         else:
             snap["latest_error"] = str(exc)
     if "degraded" not in snap:
@@ -182,11 +243,12 @@ def current() -> tuple[data.Mode, dict[str, Any]]:
         cassandra_ok="status" in snap,
         collector=collector,
         newest_tick=tick,
+        prices_failed="latest_error" in snap,
     )
     if mode.kind is data.ModeKind.RECORDED and snap.get("error"):
         mode = data.Mode(mode.kind, mode.label, f"Cassandra no disponible: {snap['error']}")
     elif snap.get("degraded"):
-        age = (now - snap["status_at"]).total_seconds()
+        age = (now - snap["degraded_at"]).total_seconds()
         mode = data.Mode(
             mode.kind,
             mode.label,

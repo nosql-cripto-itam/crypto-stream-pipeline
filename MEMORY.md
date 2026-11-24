@@ -1,9 +1,15 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-11-23, tras la reforma de la presentación. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-11-24 00:15 UTC, tras agregar el tablero de demostración. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
-- **Rama:** `main`. El PR #2 (`presentacion-pulida`) ya se fusionó. El deck y el guion van a `main` por petición del usuario (2026-11-23); el push lo hace el usuario.
+- **Rama:** `feat/demo-dashboard`, creada desde `main` (que ya contiene `entrega-final`). Sin push: lo hace el usuario. `main` sigue en `bff4c57`.
+- **Tablero de demostración:** hecho y verificado (`docs/VERIFICATION.md` #11).
+  - Archivos: `dashboard/` (Streamlit + Plotly, solo lectura), `scripts/dashboard.sh`, `.streamlit/config.toml`, grupo uv `dashboard`, `tests/dashboard/` (45 pruebas).
+  - Documentación: `docs/DASHBOARD.md`, `docs/DEMO_DASHBOARD.md` y capturas en `docs/img/dashboard_*.png`.
+  - Modos: EN VIVO, CONECTADO · <señal> y GRABADO; la regla está en `data.classify_freshness`/`overall_mode`. «Forzar modo grabado» sirve de respaldo para la clase.
+  - Una corrida real de 100 s (`collect-20261124T000432Z`) quedó en `data/demo-dashboard/`, no en `evidence/`.
+  - `cb-cassandra-3` mostró saludo CQL intermitente tras su reinicio (L14). El tablero lo rodea; el clúster no se tocó.
 - **Cassandra:** **hecho y verificado.**
   - `compose.yaml` levanta 3 nodos (`cb-cassandra-1..3`, 5.0.9, dc1, CQL en 127.0.0.1:19041–19043), con auth activa.
   - `cb setup-db` es idempotente: deja `system_auth` en dc1:3, crea `cb_admin`, elimina `cassandra` y crea los roles ingest, analytics y monitor.
@@ -25,7 +31,7 @@ Actualizado: 2026-11-23, tras la reforma de la presentación. Es un registro de 
   - Render real con PowerPoint de Windows desde WSL: `bash presentation/render_powerpoint.sh` → `data/render/` (PNG por diapositiva + PDF). Las 12 diapositivas se revisaron ahí (L13).
   - Las gráficas (`docs/img/`) se regeneraron a escala 1:1 desde los mismos CSV; `results/` quedó byte a byte igual.
   - Una revisión independiente (hechos, código, visual) encontró errores que ya se corrigieron. Los principales: bronze es la corrida filtrada (16,266 de 16,504); no existe la prueba de «login anónimo»; el título de la diapositiva 6 sobreafirmaba.
-- **Pruebas:** `uv run pytest` → 158 passed: 153 unitarias, de propiedades y de contrato, más 5 de integración. `tests/spark/test_etl.py` corre solo en el contenedor y pasa ahí.
+- **Pruebas:** con `uv run --group dashboard pytest`: 197 sin integración y 6 de integración pasan. Sin el grupo: 153 + 5 (las del tablero se omiten). `tests/spark/test_etl.py` corre solo en el contenedor.
 
 ## Decisiones (2026-11-23)
 1. Se usa un compose propio. `labs-setup` no se toca.
@@ -39,5 +45,6 @@ Actualizado: 2026-11-23, tras la reforma de la presentación. Es un registro de 
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) y decidir la demo (propuesta en `GUION.md`). Llevar el PDF de `data/render/deck.pdf` como respaldo.
-2. Opcional: una captura más larga para tener estacionalidad intradía real.
+1. Usuario: revisar `feat/demo-dashboard` y decidir si se publica (push o PR); no hay push automático.
+2. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min). Incluir la demo del tablero (`docs/DEMO_DASHBOARD.md`, ≈2½ min) y comprobar antes que el saludo CQL de los 3 nodos funcione (L14). Llevar el PDF de `data/render/deck.pdf` como respaldo.
+3. Opcional: una captura más larga para tener estacionalidad intradía real.

@@ -5,6 +5,7 @@ Todo se lee de `results/` (salida de `spark_jobs/analytics.py`); aquí no se rec
 
 from __future__ import annotations
 
+import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -246,12 +247,29 @@ def _q4() -> None:
         fig.update_xaxes(title=dict(text="σ de retornos de 10 s (bps)", font=dict(size=11)))
         fig.update_yaxes(title=dict(text="spread mediano (bps)", font=dict(size=11)))
         ui.chart(fig)
+    btc = q4.set_index("product_id").loc["BTC-USD"]
+    btc_close = runtime.bars().query("product_id == 'BTC-USD'")["close"].dropna().iloc[-1]
+    usd = btc["median_bps"] * 1e-4 * float(btc_close)
     ui.banner(
-        "BTC tiene la mitad de sus cotizaciones con spread de un tick (mediana 0.0033 bps). "
+        f"BTC tiene el spread más ajustado: mediana {btc['median_bps']:.4f} bps, unos "
+        f"{usd:.2f} USD sobre un precio de ~{float(btc_close):,.0f} USD. "
         "La relación spread–volatilidad entre activos es descriptiva: n = 5.",
         "gold",
     )
     _caption("results/q4_spread_vs_vol.csv")
+
+
+def regime_runs(regime, meta_bar_s: int = 10) -> list[tuple]:
+    """Tramos contiguos con el mismo `regime_sma`: (inicio, fin, signo)."""
+    rows = list(regime[["bar_start", "regime_sma"]].itertuples(index=False))
+    runs = []
+    for i, (start, sign) in enumerate(rows):
+        if i and sign == rows[i - 1][1]:
+            continue
+        nxt = next((r[0] for r in rows[i + 1 :] if r[1] != sign), None)
+        end = nxt if nxt is not None else rows[-1][0] + pd.Timedelta(seconds=meta_bar_s)
+        runs.append((start, end, sign))
+    return runs
 
 
 def _q5() -> None:
@@ -270,19 +288,13 @@ def _q5() -> None:
     color = ui.ASSET_COLORS[product]
     fig = go.Figure()
     regime = sub.dropna(subset=["regime_sma"])
-    # Bandas de régimen: tramos contiguos con el mismo signo.
-    if not regime.empty:
-        start, prev = regime.iloc[0]["bar_start"], regime.iloc[0]["regime_sma"]
-        rows = list(regime.itertuples())
-        for k, r in enumerate([*rows[1:], None], start=1):
-            if r is None or r.regime_sma != prev:
-                end = rows[k - 1].bar_start
-                fig.add_vrect(
-                    x0=start, x1=end, line_width=0, layer="below",
-                    fillcolor="rgba(12,163,12,0.08)" if prev > 0 else "rgba(208,59,59,0.08)",
-                )  # fmt: skip
-                if r is not None:
-                    start, prev = r.bar_start, r.regime_sma
+    # Bandas de régimen: cada tramo va del inicio de su primera barra al inicio del siguiente
+    # tramo (o al fin de la última barra), así un régimen de una sola barra también se ve.
+    for x0, x1, sign in regime_runs(regime, meta_bar_s=10):
+        fig.add_vrect(
+            x0=x0, x1=x1, line_width=0, layer="below",
+            fillcolor="rgba(12,163,12,0.08)" if sign > 0 else "rgba(208,59,59,0.08)",
+        )  # fmt: skip
     fig.add_trace(go.Scatter(x=sub["bar_start"], y=sub["close"], name="cierre", line=dict(color=color, width=1.6),
                              hovertemplate="cierre %{y:$,.5~f}<extra></extra>"))  # fmt: skip
     fig.add_trace(go.Scatter(x=sub["bar_start"], y=sub["sma_fast"], name=f"SMA{meta['fast']}",

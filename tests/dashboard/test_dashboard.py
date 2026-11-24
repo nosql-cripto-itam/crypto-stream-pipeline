@@ -365,3 +365,58 @@ def test_connected_mode_against_real_cluster():
         text = _all_text(at) + " ".join(str(e.value) for e in at.exception)
         for secret in _secrets():
             assert secret not in text
+
+
+# --- Regresiones de la revisión independiente ----------------------------------------------
+
+
+def test_mode_label_names_the_failing_signal():
+    live, stale, none = data.Freshness.LIVE, data.Freshness.STALE, data.Freshness.NONE
+    mode = data.overall_mode
+    common = {"forced_recorded": False, "cassandra_ok": True}
+    assert "COLECTOR DETENIDO" in mode(**common, collector=stale, newest_tick=live).label
+    assert "SIN TICKS RECIENTES" in mode(**common, collector=live, newest_tick=stale).label
+    assert (
+        "PRECIOS FALLÓ"
+        in mode(**common, collector=live, newest_tick=none, prices_failed=True).label
+    )
+    assert "SIN COLECTOR" in mode(**common, collector=none, newest_tick=none).label
+
+
+def test_human_age_tolerates_small_skew():
+    assert data.human_age(-2) == "hace 0 s"
+    assert data.human_age(-60) == "marca en el futuro"
+
+
+def test_regime_runs_keep_single_bar_regimes():
+    from dashboard.views.analytics import regime_runs
+
+    t = pd.date_range("2026-11-23 18:50", periods=5, freq="10s", tz="UTC")
+    frame = pd.DataFrame({"bar_start": t, "regime_sma": [1, 1, -1, 1, 1]})
+    runs = regime_runs(frame)
+    assert [(r[0], r[1], r[2]) for r in runs] == [
+        (t[0], t[2], 1), (t[2], t[3], -1), (t[3], t[4] + pd.Timedelta(seconds=10), 1),
+    ]  # fmt: skip
+
+
+def test_regime_runs_match_crossover_counts():
+    """Cruces = cambios de tramo; debe coincidir con q5_crossovers.csv para cada activo."""
+    from dashboard.views.analytics import regime_runs
+
+    ma = data.load_series("q5_ma_series.csv")
+    cross = data.load_csv("q5_crossovers.csv").set_index("product_id")
+    for product in data.PRODUCTS:
+        regime = ma[ma["product_id"] == product].dropna(subset=["regime_sma"])
+        assert len(regime_runs(regime)) - 1 == cross.loc[product, "sma_crossovers"], product
+
+
+def test_empty_bars_are_counted_from_null_close():
+    bars = data.load_bars()
+    doge = bars[bars["product_id"] == "DOGE-USD"]
+    assert int(doge["close"].isna().sum()) == 29  # etl_summary: gold_empty_bars = 29 (todas DOGE)
+    assert data.load_json(data.RESULTS / "etl_summary.json")["counts"]["gold_empty_bars"] == 29
+
+
+def test_malformed_hosts_do_not_crash_probe(monkeypatch):
+    monkeypatch.setenv("CB_CASSANDRA_HOSTS", "sin-puerto")
+    assert not any(n.reachable for n in data.probe_nodes(timeout=0.1))

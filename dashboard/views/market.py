@@ -118,18 +118,23 @@ def _price_chart(bars: pd.DataFrame, product: str) -> go.Figure:
 def _asset_panel(bars: pd.DataFrame, product: str, cap: data.Capture) -> None:
     sub = bars[(bars["product_id"] == product) & bars["close"].notna()]
     first, last = sub.iloc[0], sub.iloc[-1]
-    tail = sub.tail(7)  # 6 retornos de 10 s = el último minuto de la captura
-    minute_bps = (float(tail.iloc[-1]["close"]) / float(tail.iloc[0]["close"]) - 1) * 1e4
-    empty = int((bars[bars["product_id"] == product]["n_ticks"] == 0).sum())
+    # Movimiento final por tiempo, no por filas: en activos escasos 7 barras con cierre pueden
+    # abarcar más de un minuto. Base = último cierre en o antes de (última barra − 60 s).
+    base_rows = sub[sub["bar_start"] <= last["bar_start"] - pd.Timedelta(seconds=60)]
+    base = base_rows.iloc[-1] if not base_rows.empty else first
+    span_s = int((last["bar_start"] - base["bar_start"]).total_seconds())
+    minute_bps = (float(last["close"]) / float(base["close"]) - 1) * 1e4
+    all_bars = bars[bars["product_id"] == product]
+    empty = int(all_bars["close"].isna().sum())  # barras de la rejilla sin ticks (close nulo)
     lo, hi = cap.trade_id_range[product]
     rows = {
         "apertura": ui.fmt_price(first["open"]),
         "cierre": ui.fmt_price(last["close"]),
         "máx. muestreado": ui.fmt_price(sub["high_sampled"].max()),
         "mín. muestreado": ui.fmt_price(sub["low_sampled"].min()),
-        "último minuto": f"{minute_bps:+.2f} bps",
+        ("último minuto" if span_s == 60 else f"últimos {span_s} s"): f"{minute_bps:+.2f} bps",
         "ticks (silver)": ui.fmt_int(cap.by_product[product]),
-        "barras / vacías": f"{len(sub)} / {empty}",
+        "barras con datos / vacías": f"{len(sub)} / {empty}",
         "primer trade_id": lo,
         "último trade_id": hi,
         "huecos trade_id": "0 (colector)",
@@ -160,6 +165,7 @@ def _live_panel(product: str) -> None:
             ui.unavailable("Colector", "collector_status está vacío")
         else:
             kind = "live" if c_state is data.Freshness.LIVE else "stale"
+            # «Activo» = publicó estado hace ≤15 s; si acaba de terminar, puede durar hasta 15 s.
             label = "COLECTOR ACTIVO" if c_state is data.Freshness.LIVE else "COLECTOR DETENIDO"
             pill_kind = "live" if kind == "live" else "connected"
             ui.html_block(
@@ -193,9 +199,10 @@ def _live_panel(product: str) -> None:
                 )
                 continue
             state, age = data.classify_freshness(tick["event_time"], now, data.TICK_MAX_AGE_S)
+            # Una tarjeta solo dice EN VIVO si el tablero entero lo está (colector y ticks).
             tag = (
                 ui.pill("live", "EN VIVO", data.human_age(age))
-                if state is data.Freshness.LIVE
+                if state is data.Freshness.LIVE and mode.kind is data.ModeKind.LIVE
                 else ui.pill("connected", "ALMACENADO", data.human_age(age))
             )
             cells.append(
@@ -210,14 +217,14 @@ def _live_panel(product: str) -> None:
             + "</div>"
         )
         note = ui.source_note(
-            "store.latest_price · ≤2 lecturas puntuales por activo · LOCAL_QUORUM · cb_analytics",
+            "≤2 lecturas puntuales por activo (patrón de cb latest) · LOCAL_QUORUM · cb_analytics",
             kind="live" if mode.kind is data.ModeKind.LIVE else "stale",
-            when=f"consultado {snap['fetched_at']:%H:%M:%S} UTC",
+            when=f"leído {snap.get('latest_at', snap['fetched_at']):%H:%M:%S} UTC",
         )
         ui.html_block(f'<div class="cc-src">{note}</div>')
     if mode.kind is data.ModeKind.LIVE:
         with ui.guard("Ticks recientes"):
-            ticks = runtime.live_client().recent_ticks(product)
+            ticks, capped = runtime.recent_ticks(product)
             if ticks.empty:
                 ui.unavailable("Ticks recientes", f"sin ticks de {product} en los últimos 15 min")
             else:
@@ -232,7 +239,12 @@ def _live_panel(product: str) -> None:
                 )
                 ui.style_fig(fig, height=260)
                 fig.update_xaxes(tickformat="%H:%M:%S", hoverformat="%H:%M:%S.%L UTC")
-                st.markdown(f"#### {product} · últimos 15 min (EN VIVO, {len(ticks)} ticks)")
+                span = (
+                    f"últimos {len(ticks)} ticks (tope de lectura alcanzado)"
+                    if capped
+                    else f"últimos 15 min, {len(ticks)} ticks"
+                )
+                st.markdown(f"#### {product} · {span} · EN VIVO")
                 ui.chart(fig)
 
 

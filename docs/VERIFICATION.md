@@ -16,6 +16,7 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 | 8 | Limpieza, enriquecimiento y transformación | **passed** | `spark_jobs/etl.py` | `results/etl_summary.json` |
 | 9 | ≥5 consultas analíticas complejas | **passed** (ventana de 12 min) | `spark_jobs/analytics.py` | `results/`, `docs/img/` |
 | 10 | Trazabilidad de evento crudo a información estratégica | **passed** | `spark_jobs/trace.py` | `docs/TRACE.md` |
+| 11 | Extra (no exigido): tablero de demostración de solo lectura | **passed** (alcance acotado) | `bash scripts/dashboard.sh`; `uv run --group dashboard pytest tests/dashboard` | `docs/DASHBOARD.md`, `docs/img/dashboard_*.png` |
 
 ## Detalle
 
@@ -100,3 +101,28 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
   - 12 minutos de un solo día. Las cifras anualizadas son ilustrativas.
   - El canal `ticker` puede agrupar operaciones, así que el máximo y el mínimo de cada barra son muestreados.
   - Las correlaciones con n=72 tienen error amplio, y hay efecto Epps a 10 s.
+
+### 11. Tablero de demostración (2026-11-23/24, extra)
+- **Qué es:** Streamlit + Plotly, solo lectura, en `127.0.0.1:8501`. Usa `cb_monitor` y `cb_analytics`, nunca `cb_admin`. Detalle en `docs/DASHBOARD.md`.
+- **Pruebas automatizadas:** `uv run --group dashboard pytest -m "not integration and not spark"` → 197 passed (153 previas + 44 del tablero). `-m integration` → 6 passed (5 previas + modo conectado contra el clúster real). En el entorno base exacto, sin Streamlit, las 153 previas pasan y las del tablero se omiten.
+- **Fidelidad comprobada por pruebas:**
+  - Q1–Q5 se leen tal cual de los CSV.
+  - Las bandas de régimen reproducen `sma_crossovers` de `q5_crossovers.csv` en los 5 activos.
+  - Las 29 barras vacías coinciden con `gold_empty_bars`.
+  - Los pasos de los experimentos dan 1 305 → 3 010 escritos con 0 pendientes, y 675 → 960 pendientes.
+  - Reconcile: 960 → 0.
+  - El motor de trazas reproduce `docs/TRACE.md`: misma barra, `log_return`, 6.19 % de la varianza, SMA, `raw` idéntico al diario y 47.5 ms.
+- **Modos probados en navegador real** (Chromium headless con Playwright, capturas revisadas):
+  - grabado forzado;
+  - Cassandra inalcanzable (AppTest);
+  - conectado con el colector detenido;
+  - **EN VIVO** con una corrida real de `cb collect --seconds 100` (`collect-20261124T000432Z`, 1 944 tickers, 0 pendientes; diario y reporte en `data/demo-dashboard/`, no versionados). La cabecera pasó de EN VIVO a «CONECTADO · COLECTOR DETENIDO» al terminar la corrida.
+- **Acceso desde Windows:** `powershell.exe Invoke-WebRequest http://localhost:8501/_stcore/health` → `ok`, 200.
+- **Revisión independiente:** 3 lentes con verificación adversarial; 26 de 29 hallazgos confirmados y corregidos. Los principales:
+  - la gráfica viva se truncaba por `LIMIT`;
+  - la etiqueta del modo no nombraba la señal que fallaba;
+  - las bandas Q5 omitían regímenes de una barra;
+  - el conteo de barras vacías era incorrecto.
+- **Problema de infraestructura observado** (`LESSONS.md` L14): `cb-cassandra-3`, reiniciado a las 23:12 UTC, aceptaba TCP pero colgaba de forma intermitente el saludo CQL (4/4 fallos y luego 8/8 éxitos). No se tocó el clúster. El tablero lo rodea con ejecución especulativa y lo muestra como «TCP sí, CQL no».
+- **Límites:** la salud por nodo es un sondeo TCP más la vista del driver, no `nodetool`. No se probó con un navegador de Windows real más allá del chequeo HTTP.
+

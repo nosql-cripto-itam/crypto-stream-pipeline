@@ -24,7 +24,7 @@ STATE_STYLE = {
 }
 
 
-def ring_svg(states: dict[str, str], *, caption: str = "") -> str:
+def ring_svg(states: dict[str, str], *, caption: str = "", live: bool = False) -> str:
     """Tres nodos en triángulo y, debajo, el medidor de quórum. Estado = forma + texto + color."""
     pos = {data.NODES[0]: (170, 46), data.NODES[1]: (70, 176), data.NODES[2]: (270, 176)}
     up = sum(1 for s in states.values() if s == "up")
@@ -60,9 +60,16 @@ def ring_svg(states: dict[str, str], *, caption: str = "") -> str:
         )
     if known:
         ok = up >= data.QUORUM
-        verdict = f"{up} de {data.REPLICATION_FACTOR} réplicas · " + (
-            "✓ hay quórum, se escribe" if ok else "✗ sin quórum, las escrituras fallan"
-        )
+        if live:
+            # En vivo solo se sabe qué nodos atienden; que una escritura funcione no se prueba aquí.
+            verdict = f"{up} de {data.REPLICATION_FACTOR} nodos atienden · " + (
+                "quórum posible" if ok else "quórum imposible"
+            )
+        else:
+            # En los experimentos, los contadores del colector registrados confirman el resultado.
+            verdict = f"{up} de {data.REPLICATION_FACTOR} réplicas · " + (
+                "✓ hay quórum, se escribe" if ok else "✗ sin quórum, las escrituras fallan"
+            )
         color = "var(--good-ink)" if ok else "var(--crit-ink)"
     else:
         verdict, color = "quórum sin verificar", "var(--muted)"
@@ -79,6 +86,7 @@ def ring_svg(states: dict[str, str], *, caption: str = "") -> str:
       <div class="cc-src" style="margin-top:2px">{ui.esc(caption)}</div></div></div>"""
 
 
+@st.fragment(run_every=None if runtime.forced_recorded() else 5)
 def _cluster_now() -> None:
     mode, snap = runtime.current()
     st.markdown("### Clúster ahora")
@@ -105,18 +113,29 @@ def _cluster_now() -> None:
     conns = {
         ep.split(":")[-1]: c for ep, _, c in (snap.get("status") or {}).get("driver_hosts", [])
     }
+    # Sin sesión CQL no se puede afirmar que un nodo atienda: TCP abierto queda «sin verificar».
+    has_cql = bool(snap.get("status"))
     states = {
         n.name: (
             "down"
             if not n.reachable
+            else "unknown"
+            if not has_cql
             else "degraded"
-            if conns and conns.get(str(n.port), 0) == 0
+            if conns.get(str(n.port), 0) == 0
             else "up"
         )
         for n in probe
     }
+    probe_age = (datetime.now(UTC) - snap["fetched_at"]).total_seconds()
     with left:
-        ui.html_block(ring_svg(states, caption=f"sondeo TCP {snap['fetched_at']:%H:%M:%S} UTC"))
+        ui.html_block(
+            ring_svg(
+                states,
+                caption=f"sondeo {snap['fetched_at']:%H:%M:%S} UTC ({data.human_age(probe_age)}) · se actualiza cada 5 s",
+                live=True,
+            )
+        )
     with right:
         rows = {
             n.name: (
@@ -154,13 +173,14 @@ def _cluster_now() -> None:
 def _flow(cap: data.Capture) -> None:
     st.markdown("### Flujo de ingesta: el diario va primero")
     _, snap = runtime.current()
-    _, age, row = (
+    c_state, age, row = (
         runtime.collector_freshness(snap, datetime.now(UTC))
         if snap.get("status")
         else (None, None, None)
     )
+    prefix = "ahora" if c_state is data.Freshness.LIVE else "último estado conocido"
     live_m = (
-        f"ahora: {row['received']} recibidos · {row['written']} escritos · {row['pending']} pendientes "
+        f"{prefix}: {row['received']} recibidos · {row['written']} escritos · {row['pending']} pendientes "
         f"({data.human_age(age)})"
         if row
         else ""
@@ -192,7 +212,7 @@ NARRATIVE = {
     ("Experimento 1 · un nodo caído", "baseline"): "Tres nodos arriba. La ingesta escribe a LOCAL_QUORUM sin pendientes.",
     ("Experimento 1 · un nodo caído", "stop"): "Se detiene un nodo. `nodetool status` lo marca DN; quedan 2 de 3 réplicas.",
     ("Experimento 1 · un nodo caído", "during"): "Con 2 de 3 nodos el quórum (2) se alcanza: las escrituras siguen, 0 pendientes y 0 reintentos.",
-    ("Experimento 1 · un nodo caído", "start"): "El nodo vuelve a arrancar; mientras tanto, los otros dos guardan hints.",
+    ("Experimento 1 · un nodo caído", "start"): "Se arranca de nuevo el nodo detenido; la ingesta sigue sin pendientes.",
     ("Experimento 1 · un nodo caído", "healthy"): "El nodo regresa a UN.",
     ("Experimento 1 · un nodo caído", "repair"): "`nodetool repair --full` sincroniza las réplicas. La ingesta nunca se detuvo.",
     ("Experimento 2 · dos nodos caídos", "baseline"): "Tres nodos arriba, 0 pendientes.",
