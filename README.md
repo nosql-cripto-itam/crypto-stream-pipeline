@@ -20,11 +20,12 @@ Convención de este documento: una cifra aparece solo si tiene evidencia en `evi
 7. [Procesamiento con Spark](#procesamiento-con-spark)
 8. [Análisis](#análisis)
 9. [Trazabilidad](#trazabilidad)
-10. [Reproducción](#reproducción)
-11. [Matriz requisito → evidencia](#matriz-requisito--evidencia)
-12. [Limitaciones](#limitaciones)
-13. [Estructura del repositorio](#estructura-del-repositorio)
-14. [Créditos](#créditos)
+10. [Tablero de demostración](#tablero-de-demostración)
+11. [Reproducción](#reproducción)
+12. [Matriz requisito → evidencia](#matriz-requisito--evidencia)
+13. [Limitaciones](#limitaciones)
+14. [Estructura del repositorio](#estructura-del-repositorio)
+15. [Créditos](#créditos)
 
 ---
 
@@ -357,6 +358,21 @@ Un evento real se sigue de punta a punta: línea del diario NDJSON (payload exac
 
 ---
 
+## Tablero de demostración
+
+`bash scripts/dashboard.sh` abre un tablero local de **solo lectura** en http://localhost:8501. Tiene cuatro vistas:
+
+- **Mercado:** precios de la captura y, si hay conexión, el último dato almacenado.
+- **Infraestructura y resiliencia:** el anillo de 3 nodos, el flujo diario → Cassandra y los dos experimentos de falla paso a paso, con su evidencia.
+- **Analítica Spark:** las capas y Q1–Q5.
+- **Traza de un evento:** la traza verificada y un explorador para otros eventos de la captura.
+
+La cabecera distingue **EN VIVO**, **CONECTADO · COLECTOR DETENIDO** y **GRABADO**. Sin Cassandra o sin `.env`, todo se muestra desde la evidencia versionada, rotulada como histórica. Detalles, fuentes por vista y límites: [`docs/DASHBOARD.md`](docs/DASHBOARD.md). Guion de 2–3 min: [`docs/DEMO_DASHBOARD.md`](docs/DEMO_DASHBOARD.md).
+
+![Tablero: vista de resiliencia](docs/img/dashboard_resiliencia.png)
+
+---
+
 ## Reproducción
 
 Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria suficiente para tres nodos Cassandra. Todo se ejecuta desde la raíz del repositorio.
@@ -382,6 +398,7 @@ Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria 
 | Análisis | igual que el ETL, con `spark_jobs/analytics.py` | verificado |
 | Traza | igual que el ETL, con `spark_jobs/trace.py` | verificado |
 | Gráficas | `uv run --with matplotlib --with pandas python scripts/plot_results.py --results results --img docs/img` | verificado |
+| Tablero de demostración | `bash scripts/dashboard.sh` (grupo uv `dashboard`) | verificado (ver `docs/VERIFICATION.md` #11) |
 
 ---
 
@@ -430,12 +447,13 @@ El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`
 ├── cql/schema.cql             keyspace y tablas
 ├── src/coinbase_pipeline/     colector y CLI `cb` (probe, setup-db, collect, replay, reconcile, export, latest)
 ├── spark_jobs/                etl.py (bronze → silver → gold), analytics.py (Q1–Q5), common.py
-├── scripts/                   fetch_spark_jars.py, plot_results.py
+├── dashboard/                 tablero Streamlit de solo lectura (app, data, runtime, components, views/)
+├── scripts/                   fetch_spark_jars.py, plot_results.py, dashboard.sh
 ├── reference/assets.csv       metadata de los activos (con fuente por fila)
-├── tests/                     pruebas unitarias, de propiedades y de contrato
+├── tests/                     pruebas unitarias, de propiedades, de contrato y del tablero
 ├── evidence/                  JSON/TXT pequeños de corridas reales
 ├── results/                   CSV de los análisis
-├── docs/                      ARCHITECTURE, VERIFICATION, TRACE, img/, provenance/,
+├── docs/                      ARCHITECTURE, VERIFICATION, TRACE, DASHBOARD, img/, provenance/,
 │                              coinbase_monitor.pptx (presentación) y GUION.md (guion)
 └── data/                      diario y lago Parquet (no versionado)
 ```

@@ -30,6 +30,8 @@ uv run pytest -m "not integration and not spark"   # pruebas unitarias, de propi
 docker compose up -d --wait                     # clúster Cassandra propio (a partir del paso 4)
 uv run pytest -m integration                    # requiere el clúster
 uv run cb --help                                # probe, setup-db, collect, replay, reconcile, ...
+bash scripts/dashboard.sh                       # tablero de demo en 127.0.0.1:8501 (grupo uv `dashboard`, solo lectura)
+uv run --group dashboard pytest tests/dashboard # pruebas del tablero (sin el grupo se omiten)
 ```
 
 ## Documentación detallada

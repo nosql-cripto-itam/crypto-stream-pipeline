@@ -1,0 +1,292 @@
+"""Vista A · Mercado: precios de la captura (histórico) y, si hay conexión, el último dato almacenado."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.subplots import make_subplots
+
+from dashboard import components as ui
+from dashboard import data, runtime
+
+SYMBOL_KEY = "market_symbol"
+
+
+def _ms(moment: datetime) -> str:
+    return data.as_utc(moment).strftime("%H:%M:%S.%f")[:-3]
+
+
+def _hex_rgba(color: str, alpha: float) -> str:
+    r, g, b = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+def _change(value: float) -> tuple[str, str]:
+    if value > 0:
+        return f"▲ {value:+.3f} %", "cc-up"
+    if value < 0:
+        return f"▼ {value:+.3f} %", "cc-down"
+    return "■ 0.000 %", "cc-flat"
+
+
+def _tiles(summary: pd.DataFrame, q4: pd.DataFrame) -> None:
+    """Una tarjeta por activo. El spread es la mediana de Q4 (Spark), la misma cifra del análisis."""
+    spread = q4.set_index("product_id")["median_bps"]
+    cols = st.columns(len(summary))
+    for col, row in zip(cols, summary.itertuples(), strict=True):
+        text, cls = _change(row.change_pct)
+        col.markdown(
+            f"""<div class="cc-card tight">{ui.asset_label(row.product_id)}
+            <div class="cc-value">{ui.esc(ui.fmt_price(row.last_close))}</div>
+            <div class="cc-sub2"><span class="{cls}">{ui.esc(text)}</span>
+              <span style="color:var(--muted)">en 12 min</span></div>
+            <div class="cc-sub2">spread mediano {spread[row.product_id]:.4f} bps ·
+              {ui.fmt_int(row.n_ticks)} ticks</div>
+            <div class="cc-src"><b>HISTÓRICO</b> · cierre {row.last_bar:%H:%M:%S} UTC</div></div>""",
+            unsafe_allow_html=True,
+        )
+
+
+def _price_chart(bars: pd.DataFrame, product: str) -> go.Figure:
+    sub = bars[bars["product_id"] == product]
+    color = ui.ASSET_COLORS[product]
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        row_heights=[0.72, 0.28],
+        vertical_spacing=0.06,
+        subplot_titles=(
+            "Cierre por barra de 10 s (USD) · banda = máx./mín. muestreados",
+            "Spread relativo medio por barra (bps)",
+        ),
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=sub["bar_start"], y=sub["high_sampled"], mode="lines", line=dict(width=0),
+            hoverinfo="skip", showlegend=False, connectgaps=False,
+        ),
+        row=1, col=1,
+    )  # fmt: skip
+    fig.add_trace(
+        go.Scatter(
+            x=sub["bar_start"], y=sub["low_sampled"], mode="lines", line=dict(width=0),
+            fill="tonexty", fillcolor=_hex_rgba(color, 0.14), hoverinfo="skip",
+            showlegend=False, connectgaps=False,
+        ),
+        row=1, col=1,
+    )  # fmt: skip
+    fig.add_trace(
+        go.Scatter(
+            x=sub["bar_start"],
+            y=sub["close"],
+            mode="lines",
+            line=dict(color=color, width=2),
+            name="cierre",
+            connectgaps=False,
+            customdata=sub[["n_ticks", "high_sampled", "low_sampled"]].to_numpy(),
+            hovertemplate=(
+                "<b>%{y:$,.5~f}</b> cierre<br>máx. %{customdata[1]:$,.5~f} · "
+                "mín. %{customdata[2]:$,.5~f}<br>%{customdata[0]} ticks<extra></extra>"
+            ),
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Bar(
+            x=sub["bar_start"],
+            y=sub["mean_rel_spread_bps"],
+            marker=dict(color=_hex_rgba(color, 0.55), line=dict(width=0)),
+            name="spread",
+            hovertemplate="%{y:.4f} bps<extra>spread medio</extra>",
+        ),
+        row=2,
+        col=1,
+    )
+    ui.style_fig(fig, height=470)
+    fig.update_annotations(font=dict(size=11, color=ui.MUTED), x=0, xanchor="left")
+    fig.update_xaxes(tickformat="%H:%M:%S", hoverformat="%H:%M:%S UTC", row=2, col=1)
+    fig.update_yaxes(tickprefix="$", row=1, col=1)
+    fig.update_layout(bargap=0.15)
+    return fig
+
+
+def _asset_panel(bars: pd.DataFrame, product: str, cap: data.Capture) -> None:
+    sub = bars[(bars["product_id"] == product) & bars["close"].notna()]
+    first, last = sub.iloc[0], sub.iloc[-1]
+    # Movimiento final por tiempo, no por filas: en activos escasos 7 barras con cierre pueden
+    # abarcar más de un minuto. Base = último cierre en o antes de (última barra − 60 s).
+    base_rows = sub[sub["bar_start"] <= last["bar_start"] - pd.Timedelta(seconds=60)]
+    base = base_rows.iloc[-1] if not base_rows.empty else first
+    span_s = int((last["bar_start"] - base["bar_start"]).total_seconds())
+    minute_bps = (float(last["close"]) / float(base["close"]) - 1) * 1e4
+    all_bars = bars[bars["product_id"] == product]
+    empty = int(all_bars["close"].isna().sum())  # barras de la rejilla sin ticks (close nulo)
+    lo, hi = cap.trade_id_range[product]
+    rows = {
+        "apertura": ui.fmt_price(first["open"]),
+        "cierre": ui.fmt_price(last["close"]),
+        "máx. muestreado": ui.fmt_price(sub["high_sampled"].max()),
+        "mín. muestreado": ui.fmt_price(sub["low_sampled"].min()),
+        ("último minuto" if span_s == 60 else f"últimos {span_s} s"): f"{minute_bps:+.2f} bps",
+        "ticks (silver)": ui.fmt_int(cap.by_product[product]),
+        "barras con datos / vacías": f"{len(sub)} / {empty}",
+        "primer trade_id": lo,
+        "último trade_id": hi,
+        "huecos trade_id": "0 (colector)",
+    }
+    ui.html_block(
+        f'<div class="cc-card">{ui.asset_label(product)}<div style="margin-top:10px">'
+        f"{ui.kv_table(rows)}</div>"
+        f'<div class="cc-src">{ui.source_note("results/bars_10s.csv · evidence/collect_20261123T184518Z.json")}</div></div>'
+    )
+
+
+@st.fragment(run_every=None if runtime.forced_recorded() else 5)
+def _live_panel(product: str) -> None:
+    mode, snap = runtime.current()
+    st.markdown("### Estado vivo del sistema")
+    if mode.kind is data.ModeKind.RECORDED:
+        ui.banner(
+            f"<b>Sin datos en vivo.</b> {ui.esc(mode.detail)}. Todo lo que ves en esta página es la "
+            "captura histórica del 2026-11-23; ningún precio se presenta como actual.",
+            "hist",
+        )
+        return
+    now = datetime.now(UTC)
+    c_state, c_age, row = runtime.collector_freshness(snap, now)
+    left, right = st.columns([1, 2])
+    with left:
+        if row is None:
+            ui.unavailable("Colector", "collector_status está vacío")
+        else:
+            kind = "live" if c_state is data.Freshness.LIVE else "stale"
+            # «Activo» = publicó estado hace ≤15 s; si acaba de terminar, puede durar hasta 15 s.
+            label = "COLECTOR ACTIVO" if c_state is data.Freshness.LIVE else "COLECTOR DETENIDO"
+            pill_kind = "live" if kind == "live" else "connected"
+            ui.html_block(
+                f'<div class="cc-card">{ui.pill(pill_kind, label, data.human_age(c_age))}'
+                '<div style="margin-top:10px">'
+                + ui.kv_table(
+                    {
+                        "run_id": row["run_id"],
+                        "updated_at (UTC)": f"{data.as_utc(row['updated_at']):%Y-%m-%d %H:%M:%S}",
+                        "recibidos / válidos": f"{row['received']} / {row['valid']}",
+                        "escritos": row["written"],
+                        "pendientes (diario)": row["pending"],
+                        "cola": row["queue_depth"],
+                        "reconexiones": row["reconnects"],
+                    }
+                )
+                + f'</div><div class="cc-src">{ui.source_note("crypto.collector_status · cb_monitor", kind=kind)}</div></div>'
+            )
+    with right:
+        latest = snap.get("latest")
+        if latest is None:
+            ui.unavailable("Último precio", snap.get("latest_error", "sin lectura"))
+            return
+        cells = []
+        for p in data.PRODUCTS:
+            tick = latest.get(p)
+            if not tick:
+                cells.append(
+                    f'<div class="cc-card tight">{ui.asset_label(p)}<div class="cc-value sm">—</div>'
+                    '<div class="cc-src">sin ticks en las dos últimas cubetas de 15 min</div></div>'
+                )
+                continue
+            state, age = data.classify_freshness(tick["event_time"], now, data.TICK_MAX_AGE_S)
+            # Una tarjeta solo dice EN VIVO si el tablero entero lo está (colector y ticks).
+            tag = (
+                ui.pill("live", "EN VIVO", data.human_age(age))
+                if state is data.Freshness.LIVE and mode.kind is data.ModeKind.LIVE
+                else ui.pill("connected", "ALMACENADO", data.human_age(age))
+            )
+            cells.append(
+                f'<div class="cc-card tight">{ui.asset_label(p)}'
+                f'<div class="cc-value sm">{ui.esc(ui.fmt_price(tick["price"]))}</div>'
+                f'<div style="margin-top:6px">{tag}</div>'
+                f'<div class="cc-src">evento {_ms(tick["event_time"])} UTC</div></div>'
+            )
+        ui.html_block(
+            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">'
+            + "".join(cells)
+            + "</div>"
+        )
+        note = ui.source_note(
+            "≤2 lecturas puntuales por activo (patrón de cb latest) · LOCAL_QUORUM · cb_analytics",
+            kind="live" if mode.kind is data.ModeKind.LIVE else "stale",
+            when=f"leído {snap.get('latest_at', snap['fetched_at']):%H:%M:%S} UTC",
+        )
+        ui.html_block(f'<div class="cc-src">{note}</div>')
+    if mode.kind is data.ModeKind.LIVE:
+        with ui.guard("Ticks recientes"):
+            ticks, capped = runtime.recent_ticks(product)
+            if ticks.empty:
+                ui.unavailable("Ticks recientes", f"sin ticks de {product} en los últimos 15 min")
+            else:
+                fig = go.Figure(
+                    go.Scatter(
+                        x=ticks["event_time"],
+                        y=ticks["price"].astype(float),
+                        mode="lines",
+                        line=dict(color=ui.ASSET_COLORS[product], width=2, shape="hv"),
+                        hovertemplate="%{y:$,.5~f}<extra></extra>",
+                    )
+                )
+                ui.style_fig(fig, height=260)
+                fig.update_xaxes(tickformat="%H:%M:%S", hoverformat="%H:%M:%S.%L UTC")
+                span = (
+                    f"últimos {len(ticks)} ticks (tope de lectura alcanzado)"
+                    if capped
+                    else f"últimos 15 min, {len(ticks)} ticks"
+                )
+                st.markdown(f"#### {product} · {span} · EN VIVO")
+                ui.chart(fig)
+
+
+def render() -> None:
+    st.markdown("## Mercado")
+    product = data.PRODUCTS[0]
+    with ui.guard("Barras de la captura"):
+        bars = runtime.bars()
+        cap = runtime.capture()
+        summary = data.market_summary(bars)
+        age = (datetime.now(UTC) - cap.end).total_seconds()
+        ui.banner(
+            f"<b>Captura histórica:</b> {cap.start:%Y-%m-%d %H:%M:%S}–{cap.end:%H:%M:%S} UTC · "
+            f"{ui.fmt_int(cap.valid_tickers)} tickers válidos · {cap.events_per_second:.1f} ev/s · "
+            f"último evento observado {data.human_age(age)}. Los precios de esta sección "
+            "<b>no son actuales</b>.",
+            "hist",
+        )
+        _tiles(summary, runtime.csv("q4_spread_vs_vol.csv"))
+        st.write("")
+        options = list(summary["product_id"])
+        product = (
+            st.segmented_control(
+                "Activo",
+                options,
+                default=options[0],
+                key=SYMBOL_KEY,
+                format_func=lambda p: p.split("-")[0],
+            )
+            or options[0]
+        )
+        main, side = st.columns([2.3, 1])
+        with main:
+            ui.chart(_price_chart(bars, product))
+            ui.html_block(
+                f'<div class="cc-src">{ui.source_note("results/bars_10s.csv (gold, Spark)")} · '
+                "barras sin ticks quedan en blanco: no se rellenan</div>"
+            )
+        with side:
+            _asset_panel(bars, product, cap)
+    _live_panel(product)
+
+
+if __name__ == "__main__":  # Streamlit ejecuta cada página como script
+    render()
