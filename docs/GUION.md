@@ -5,7 +5,7 @@
 ## Diapositiva 1. Introducción
 **Tamara · 30 segundos**
 
-Buenas tardes. Nuestro proyecto consiste en construir un sistema que monitorea el mercado de criptomonedas en tiempo real.
+Nuestro proyecto consiste en construir un sistema que monitorea el mercado de criptomonedas en tiempo real.
 
 Para hacerlo, recibimos información directamente de Coinbase, la almacenamos en una base de datos llamada Cassandra y después utilizamos Spark para analizarla.
 
@@ -35,13 +35,11 @@ La ventaja es que no tenemos que estar preguntando constantemente por nuevos dat
 
 Antes de desarrollar el sistema, hicimos una prueba de diez minutos. Recibimos más de 25 mil eventos, aproximadamente 42 por segundo.
 
-Cada evento tenía 16 atributos, cuando el profesor pedía al menos diez, y tampoco observamos saltos en los identificadores de operaciones durante esa prueba.
+Cada evento tenía 16 atributos, y tampoco observamos saltos en los identificadores de operaciones durante esa prueba.
 
 Por lo tanto, comprobamos que la fuente cumplía los requisitos.
 
 Es importante aclarar que esto demuestra lo que nosotros recibimos, no que Coinbase garantice la entrega de todas las operaciones.
-
-Ahora veamos qué hicimos con esos datos.
 
 ## Diapositiva 4. Arquitectura
 **Fernando · 1 minuto**
@@ -101,17 +99,9 @@ Esto demuestra recuperación ante las fallas que probamos, aunque no garantiza a
 ## Diapositiva 7. Seguridad
 **Tamara · 40 segundos**
 
-No queríamos que todos los componentes tuvieran acceso completo a la base de datos.
+En seguridad aplicamos el principio de mínimo privilegio: cada componente solo puede hacer lo que necesita. Activamos usuario y contraseña en Cassandra, creamos nuestro propio administrador y eliminamos el que viene de fábrica. [pausa] Luego creamos un rol para cada componente: el colector solo puede escribir, Spark solo puede leer, y el monitoreo solo ve una tabla de estado, no los precios.
 
-Por eso configuramos diferentes usuarios y permisos.
-
-El colector puede escribir información, pero no consultar los datos históricos. Spark puede leer la información para analizarla, pero no modificarla. Y el usuario de monitoreo solamente puede consultar el estado del colector.
-
-También eliminamos el usuario predeterminado de Cassandra y verificamos que los accesos no autorizados fueran rechazados.
-
-Las cinco pruebas de integración pasaron correctamente.
-
-Una limitación es que todavía no implementamos cifrado TLS para las conexiones de clientes, por lo que restringimos los puertos al equipo local.
+Para probarlo intentamos acciones prohibidas, como escribir con el rol de lectura o entrar con la contraseña de fábrica, y Cassandra las bloqueó; pasaron las 5 pruebas. La limitación es que no ciframos las conexiones; por eso la base solo acepta conexiones desde la misma computadora.
 
 ## Diapositiva 8. Procesamiento con Spark
 **Tamara · 1 minuto**
@@ -120,17 +110,15 @@ Una vez almacenadas las operaciones, necesitamos convertirlas en información qu
 
 Para hacerlo utilizamos Spark y organizamos el procesamiento en tres etapas.
 
-La primera se llama *Bronze*. Aquí leemos las operaciones originales de Cassandra, conservando la información cruda.
+La primera se llama Bronze. Aquí leemos las operaciones originales de Cassandra, conservando la información cruda.
 
-La segunda es *Silver*. Aquí verificamos que los datos tengan formatos correctos, revisamos duplicados, detectamos posibles inconsistencias y añadimos información sobre cada criptomoneda, como su nombre y categoría.
+La segunda es Silver. Aquí verificamos que los datos tengan formatos correctos, revisamos duplicados, detectamos posibles inconsistencias y añadimos información sobre cada criptomoneda, como su nombre y categoría.
 
 En nuestra captura analizamos 16,266 operaciones, sin registros rechazados por las reglas de calidad aplicadas.
 
-Finalmente tenemos *Gold*. Aquí agrupamos las operaciones en intervalos de diez segundos para obtener precios de apertura, cierre y otras medidas que necesitamos para calcular nuestros indicadores.
+Finalmente tenemos Gold. Aquí agrupamos las operaciones en intervalos de diez segundos para obtener precios de apertura, cierre y otras medidas que necesitamos para calcular nuestros indicadores.
 
-El resultado fueron 366 barras temporales, incluyendo intervalos sin operaciones que conservamos como valores faltantes.
-
-Con esa información pudimos realizar los análisis que siguen.
+El resultado fueron 366 grupos temporales, incluyendo intervalos sin operaciones que conservamos como valores faltantes.
 
 ## Diapositiva 9. Volatilidad y correlación
 **Fernando · 55 segundos**
@@ -169,17 +157,15 @@ Es decir, no detectamos movimientos anómalos según ese criterio en los doce mi
 ## Diapositiva 11. Trazabilidad
 **Tamara · 55 segundos**
 
-Para terminar la parte técnica, queremos mostrar cómo seguimos una operación real desde que llegó al sistema.
-
-Arriba aparece el mensaje original que recibimos de Coinbase. Corresponde a una operación de Bitcoin con un precio de 61,285.26 dólares.
+Esta es la propiedad que más nos importa para poder seguir cualquier dato desde que llega hasta la conclusión. Arriba aparece el mensaje original que recibimos de Coinbase. Corresponde a una operación de Bitcoin con un precio de 61,285.26 dólares.
 
 Primero quedó registrado en nuestro diario de respaldo. Después se almacenó en Cassandra, conservando el mensaje original exactamente igual.
 
 En Spark, ese precio se transformó a un valor decimal preciso y se integró a una barra de diez segundos.
 
-Esa barra participó en nuestro cálculo de volatilidad y también en el análisis de tendencias, donde la media rápida estaba por debajo de la lenta.
+Ese cierre marcó una caída que por sí sola explica el 6 % de la volatilidad de Bitcoin en Q1, y en ese momento la media rápida estaba por debajo de la lenta: régimen bajista en Q5. 
 
-Así demostramos que nuestros resultados no son números aislados: podemos rastrearlos hasta un dato real y comprobar cómo se procesaron.
+Así se ve, en un solo evento, cómo un dato crudo se convierte en información.
 
 ## Diapositiva 12. Conclusiones
 **Tamara o ambos · 30 segundos**
