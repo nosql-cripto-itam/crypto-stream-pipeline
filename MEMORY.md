@@ -7,7 +7,7 @@ Actualizado: 2026-12-12 04:45 UTC, durante el sprint de confiabilidad de la demo
   - Especificación: el texto pegado «Gate 0 Accepted — Begin Implementation». El prompt original del sprint que menciona no está disponible en ninguna transcripción; se trabaja con el texto pegado.
   - Hecho y verificado: prueba del feed sin puerto 1 (inyección en `connect`); `dashboard/live.py` con presupuesto de 2 s y modo veraz (una foto reutilizada ya no es EN VIVO); veredicto de quórum solo con lectura real; clúster de pruebas desechable (`compose.test.yaml`, `cb-test-cassandra`, 127.0.0.1:19141, tmpfs) y barrera de identidad (`cb-test-cluster`) antes de escribir.
   - Pruebas: `uv run --group dashboard pytest` → 226 passed, 1 skipped, 6 deselected; `-m integration` (clúster de pruebas) → 5 passed; `-m live_readonly` (académico, solo lectura) → 1 passed.
-  - Diagnóstico L14: `evidence/diag_20261212/README.md` (falla la autenticación a `LOCAL_QUORUM` entre réplicas; hipótesis de relojes sin confirmar). Sin reinicios.
+  - Diagnóstico L14: `evidence/diag_20261212/README.md` (falla la autenticación a `LOCAL_QUORUM` porque se descartan lecturas entre réplicas; hipótesis de relojes sin confirmar; hubo ventanas sanas pero no recuperación demostrada). Sin reinicios.
   - Pendiente: correcciones de la auditoría cifra-fuente (lista en el brief de revisión), modo grabado en checkout limpio, rediseño visual con capturas antes/después, lanzador + preflight + guías de demo, VERIFICATION.md y brief para Codex.
 - **Rediseño del deck «Dark Editorial» (2026-11-23): hecho y verificado; rama `feat/deck-dark-editorial`, PR a `main`.**
   - `docs/coinbase_monitor.pptx` tiene las 12 diapositivas nuevas. Render real en `data/render/` (12 PNG + `deck.pdf`), revisado uno por uno.
@@ -20,7 +20,7 @@ Actualizado: 2026-12-12 04:45 UTC, durante el sprint de confiabilidad de la demo
   - Documentación: `docs/DASHBOARD.md`, `docs/DEMO_DASHBOARD.md` y capturas en `docs/img/dashboard_*.png`.
   - Modos: EN VIVO, CONECTADO · <señal> y GRABADO; la regla está en `data.classify_freshness`/`overall_mode`. «Forzar modo grabado» sirve de respaldo para la clase.
   - Una corrida real de 100 s (`collect-20261124T000432Z`) quedó en `data/demo-dashboard/`, no en `evidence/`.
-  - `cb-cassandra-3` mostró saludo CQL intermitente tras su reinicio (L14). El tablero lo rodea; el clúster no se tocó.
+  - Fallo intermitente de autenticación en el clúster académico (L14, diagnóstico en `evidence/diag_20261212/`). El tablero lo rodea; el clúster no se tocó.
 - **Cassandra:** **hecho y verificado.**
   - `compose.yaml` levanta 3 nodos (`cb-cassandra-1..3`, 5.0.9, dc1, CQL en 127.0.0.1:19041–19043), con auth activa.
   - `cb setup-db` es idempotente: deja `system_auth` en dc1:3, crea `cb_admin`, elimina `cassandra` y crea los roles ingest, analytics y monitor.
@@ -42,7 +42,7 @@ Actualizado: 2026-12-12 04:45 UTC, durante el sprint de confiabilidad de la demo
   - Render real con PowerPoint de Windows desde WSL: `bash presentation/render_powerpoint.sh` → `data/render/` (PNG por diapositiva + PDF). Las 12 diapositivas se revisaron ahí (L13).
   - Las gráficas (`docs/img/`) se regeneraron a escala 1:1 desde los mismos CSV; `results/` quedó byte a byte igual.
   - Una revisión independiente (hechos, código, visual) encontró errores que ya se corrigieron. Los principales: bronze es la corrida filtrada (16,266 de 16,504); no existe la prueba de «login anónimo»; el título de la diapositiva 6 sobreafirmaba.
-- **Pruebas:** con `uv run --group dashboard pytest`: 197 sin integración y 6 de integración pasan. Sin el grupo: 153 + 5 (las del tablero se omiten). `tests/spark/test_etl.py` corre solo en el contenedor.
+- **Pruebas:** ver el bloque del sprint arriba (226 + 5 de integración en el clúster desechable + 1 `live_readonly`). `tests/spark/test_etl.py` corre solo en el contenedor.
 
 ## Decisiones (2026-11-23)
 1. Se usa un compose propio. `labs-setup` no se toca.
@@ -56,6 +56,6 @@ Actualizado: 2026-12-12 04:45 UTC, durante el sprint de confiabilidad de la demo
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Usuario o Tamara: revisar y fusionar el PR de `feat/deck-dark-editorial`.
-2. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min). Incluir la demo del tablero (`docs/DEMO_DASHBOARD.md`, ≈2½ min) y comprobar antes que el saludo CQL de los 3 nodos funcione (L14). Llevar el PDF de `data/render/deck.pdf` como respaldo.
-3. Opcional: una captura más larga para tener estacionalidad intradía real.
+1. Sprint (Claude): auditoría cifra-fuente (3E) en su propio commit → rediseño visual con capturas antes/después a 1920×1080 → modo grabado en un `git clone` limpio → lanzador, preflight y guías de demo → VERIFICATION.md y brief de revisión para Codex. Sin publicar la rama.
+2. Equipo: decidir si se hace un reinicio escalonado del clúster académico antes de la demo (L14); no se ejecutó.
+3. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) con la demo del tablero y el PDF de `data/render/deck.pdf` como respaldo.

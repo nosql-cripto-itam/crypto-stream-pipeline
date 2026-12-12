@@ -1,0 +1,40 @@
+capturado 2026-12-12T04:40:13Z
+== cb-cassandra-1 nodetool tpstats (Dropped)
+Message type                      Dropped     50%       95%       99%       Max      
+READ_REQ                          98          0.0       0.0       0.0       0.0      
+== cb-cassandra-2 nodetool tpstats (Dropped)
+Message type                      Dropped     50%       95%       99%       Max      
+READ_REQ                          20          3379391.0 3379391.0 3379391.0 3379391.0
+== cb-cassandra-3 nodetool tpstats (Dropped)
+Message type                      Dropped     50%      95%       99%       Max      
+READ_REQ                          80          0.0      0.0       0.0       0.0      
+== nodetool describecluster (cb-cassandra-1)
+Cluster Information:
+	Name: cb-cluster
+	Snitch: org.apache.cassandra.locator.GossipingPropertyFileSnitch
+	DynamicEndPointSnitch: enabled
+	Partitioner: org.apache.cassandra.dht.Murmur3Partitioner
+	Schema versions:
+		c578c36c-9a73-38d9-b815-c441a276ba68: [172.22.0.4, 172.22.0.2, 172.22.0.3]
+
+Stats for all nodes:
+	Live: 3
+	Joining: 0
+	Moving: 0
+	Leaving: 0
+	Unreachable: 0
+
+Data Centers: 
+	dc1 #Nodes: 3 #Down: 0
+
+Database versions:
+	5.0.9: [172.22.0.4:7000, 172.22.0.2:7000, 172.22.0.3:7000]
+
+Keyspaces:
+	system_auth -> Replication class: NetworkTopologyStrategy {dc1=3}
+	crypto_load -> Replication class: NetworkTopologyStrategy {dc1=3}
+	system_distributed -> Replication class: SimpleStrategy {replication_factor=3}
+	system_traces -> Replication class: SimpleStrategy {replication_factor=2}
+	crypto -> Replication class: NetworkTopologyStrategy {dc1=3}
+	system_schema -> Replication class: LocalStrategy {}
+	system -> Replication class: LocalStrategy {}

@@ -69,7 +69,7 @@ Se suponía que la presentación solo podía verse con un render aproximado en P
 **Diagnóstico acotado (2026-12-12, solo lectura; `evidence/diag_20261212/`).** Esa atribución era incompleta:
 - confirmado: el saludo CQL sin autenticar (`OPTIONS`) responde en 2–8 ms en los tres nodos todo el tiempo;
 - confirmado: lo que falla es la autenticación, con un error del servidor (`Unable to perform authentication: Operation timed out - received only 1 responses`). Cassandra 5.0 lee `system_auth.roles` a `LOCAL_QUORUM`, y al coordinador no le llega la respuesta de la otra réplica;
-- confirmado: el nodo afectado rota en ráfagas de 30 s a 1.5 min, las sesiones abiertas también fallan cuando ese nodo coordina, y las réplicas registran `READ_REQ` descartados «cross node» con latencias medias de 7–17 s. Esquema único y 3 nodos vivos todo el tiempo;
+- confirmado: el nodo afectado rota en ráfagas de 30 s a 1.5 min, las sesiones abiertas también fallan cuando ese nodo coordina, y las réplicas registran `READ_REQ` descartados «cross node» con latencias medias de varios segundos; hubo ráfagas al menos hasta las 02:52 y una ventana sana no demuestra recuperación. Esquema único y 3 nodos vivos todo el tiempo;
 - hipótesis sin confirmar: relojes o pausas de los JVM tras el arranque simultáneo en WSL hacen que los mensajes internodo lleguen «expirados». Un desfase estático no explica la rotación.
 
 Se rodeó en el cliente, sin tocar el clúster: round-robin sin token-aware, ejecución especulativa a 300 ms en lecturas idempotentes, presupuesto total de 2 s por observación y la última foto válida rotulada como tal (nunca como EN VIVO).
