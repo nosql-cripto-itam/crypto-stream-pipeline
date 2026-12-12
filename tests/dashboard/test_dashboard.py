@@ -17,7 +17,7 @@ import pytest
 pd = pytest.importorskip("pandas")
 pytest.importorskip("streamlit")
 
-from dashboard import data  # noqa: E402
+from dashboard import data, live  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = str(ROOT / "dashboard" / "app.py")
@@ -237,19 +237,20 @@ def test_trace_engine_with_local_journal_and_lake():
 
 def test_probe_unreachable(monkeypatch):
     monkeypatch.setenv("CB_CASSANDRA_HOSTS", UNREACHABLE)
-    assert not any(n.reachable for n in data.probe_nodes(timeout=0.2))
+    assert not any(n.reachable for n in live.probe_nodes(timeout=0.2))
 
 
 def test_missing_credentials_is_clean(monkeypatch):
     monkeypatch.setattr(data.config, "load_dotenv", lambda *_: None)
     monkeypatch.delenv("CB_MONITOR_PASSWORD", raising=False)
-    with pytest.raises(data.SourceMissing, match="Falta CB_MONITOR_PASSWORD"):
-        data.LiveClient().status()
+    snap = live.LiveClient().observe([])
+    assert snap.status_error == "Falta CB_MONITOR_PASSWORD (ver .env.example)"
+    assert snap.status is None and not snap.observation_ok
 
 
 def test_admin_role_is_refused():
     with pytest.raises(ValueError, match="rol no permitido"):
-        data.LiveClient().session("admin")
+        live.LiveClient().session("admin")
 
 
 def test_describe_error_hides_details():
@@ -347,16 +348,21 @@ def _secrets() -> list[str]:
 
 
 def _cluster_up() -> bool:
-    return any(n.reachable for n in data.probe_nodes(timeout=0.3))
+    return any(n.reachable for n in live.probe_nodes(timeout=0.3))
 
 
-@pytest.mark.integration
+@pytest.mark.live_readonly
 @pytest.mark.skipif(not os.path.exists(ROOT / ".env"), reason="sin .env")
 def test_connected_mode_against_real_cluster():
     if not _cluster_up():
         pytest.skip("clúster apagado")
-    status = data.LiveClient().status()
-    assert status["release_version"].startswith("5.0") and status["data_center"] == "dc1"
+    client = live.LiveClient()
+    try:
+        snap = client.observe(live.probe_nodes(), budget_s=5, connect_wait_s=4)
+    finally:
+        client.close()
+    assert snap.status is not None, snap.failure()
+    assert snap.status["release_version"].startswith("5.0") and snap.status["data_center"] == "dc1"
     for page in PAGES:
         at = _run(page, forced=False)
         assert not at.exception
@@ -419,4 +425,4 @@ def test_empty_bars_are_counted_from_null_close():
 
 def test_malformed_hosts_do_not_crash_probe(monkeypatch):
     monkeypatch.setenv("CB_CASSANDRA_HOSTS", "sin-puerto")
-    assert not any(n.reachable for n in data.probe_nodes(timeout=0.1))
+    assert not any(n.reachable for n in live.probe_nodes(timeout=0.1))

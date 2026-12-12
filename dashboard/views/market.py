@@ -10,13 +10,23 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from dashboard import components as ui
-from dashboard import data, runtime
+from dashboard import data, live, runtime
 
 SYMBOL_KEY = "market_symbol"
 
 
 def _ms(moment: datetime) -> str:
     return data.as_utc(moment).strftime("%H:%M:%S.%f")[:-3]
+
+
+def _read_when(read_at: datetime | None, snap: live.LiveSnapshot, now: datetime) -> str:
+    """Cuándo se leyó lo que se muestra; si se reutilizó, lo dice."""
+    if read_at is None:
+        return ""
+    when = f"leído {read_at:%H:%M:%S} UTC"
+    if read_at < snap.fetched_at:
+        when += f" ({data.human_age((now - read_at).total_seconds())}; la lectura actual falló)"
+    return when
 
 
 def _hex_rgba(color: str, alpha: float) -> str:
@@ -158,36 +168,42 @@ def _live_panel(product: str) -> None:
         )
         return
     now = datetime.now(UTC)
-    c_state, c_age, row = runtime.collector_freshness(snap, now)
+    c_state, c_age, row = live.collector_freshness(snap, now)
+    # Datos reutilizados de una lectura anterior (la de este ciclo falló): se rotulan como tales.
+    status_reused = snap.status_at is not None and snap.status_at < snap.fetched_at
     left, right = st.columns([1, 2])
     with left:
         if row is None:
             ui.unavailable("Colector", "collector_status está vacío")
         else:
-            kind = "live" if c_state is data.Freshness.LIVE else "stale"
+            fresh = c_state is data.Freshness.LIVE and not status_reused
             # «Activo» = publicó estado hace ≤15 s; si acaba de terminar, puede durar hasta 15 s.
-            label = "COLECTOR ACTIVO" if c_state is data.Freshness.LIVE else "COLECTOR DETENIDO"
-            pill_kind = "live" if kind == "live" else "connected"
+            label = "COLECTOR ACTIVO" if fresh else "COLECTOR DETENIDO"
+            if status_reused:
+                label = "ÚLTIMO ESTADO CONOCIDO"
+            updated = row.get("updated_at")
             ui.html_block(
-                f'<div class="cc-card">{ui.pill(pill_kind, label, data.human_age(c_age))}'
+                f'<div class="cc-card">{ui.pill("live" if fresh else "connected", label, data.human_age(c_age))}'
                 '<div style="margin-top:10px">'
                 + ui.kv_table(
                     {
-                        "run_id": row["run_id"],
-                        "updated_at (UTC)": f"{data.as_utc(row['updated_at']):%Y-%m-%d %H:%M:%S}",
-                        "recibidos / válidos": f"{row['received']} / {row['valid']}",
-                        "escritos": row["written"],
-                        "pendientes (diario)": row["pending"],
-                        "cola": row["queue_depth"],
-                        "reconexiones": row["reconnects"],
+                        "run_id": row.get("run_id"),
+                        "updated_at (UTC)": (
+                            f"{data.as_utc(updated):%Y-%m-%d %H:%M:%S}" if updated else None
+                        ),
+                        "recibidos / válidos": f"{row.get('received')} / {row.get('valid')}",
+                        "escritos": row.get("written"),
+                        "pendientes (diario)": row.get("pending"),
+                        "cola": row.get("queue_depth"),
+                        "reconexiones": row.get("reconnects"),
                     }
                 )
-                + f'</div><div class="cc-src">{ui.source_note("crypto.collector_status · cb_monitor", kind=kind)}</div></div>'
+                + f'</div><div class="cc-src">{ui.source_note("crypto.collector_status · cb_monitor", kind="live" if fresh else "stale", when=_read_when(snap.status_at, snap, now))}</div></div>'
             )
     with right:
-        latest = snap.get("latest")
+        latest = snap.latest
         if latest is None:
-            ui.unavailable("Último precio", snap.get("latest_error", "sin lectura"))
+            ui.unavailable("Último precio", snap.latest_error or "sin lectura")
             return
         cells = []
         for p in data.PRODUCTS:
@@ -199,7 +215,8 @@ def _live_panel(product: str) -> None:
                 )
                 continue
             state, age = data.classify_freshness(tick["event_time"], now, data.TICK_MAX_AGE_S)
-            # Una tarjeta solo dice EN VIVO si el tablero entero lo está (colector y ticks).
+            # Una tarjeta solo dice EN VIVO si el tablero entero lo está (colector, ticks y lectura
+            # actual exitosa) y su propio tick es reciente.
             tag = (
                 ui.pill("live", "EN VIVO", data.human_age(age))
                 if state is data.Freshness.LIVE and mode.kind is data.ModeKind.LIVE
@@ -219,7 +236,7 @@ def _live_panel(product: str) -> None:
         note = ui.source_note(
             "≤2 lecturas puntuales por activo (patrón de cb latest) · LOCAL_QUORUM · cb_analytics",
             kind="live" if mode.kind is data.ModeKind.LIVE else "stale",
-            when=f"leído {snap.get('latest_at', snap['fetched_at']):%H:%M:%S} UTC",
+            when=_read_when(snap.latest_at, snap, now),
         )
         ui.html_block(f'<div class="cc-src">{note}</div>')
     if mode.kind is data.ModeKind.LIVE:

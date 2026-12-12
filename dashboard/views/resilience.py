@@ -12,7 +12,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from dashboard import components as ui
-from dashboard import data, runtime
+from dashboard import data, live, runtime
 
 STATE_STYLE = {
     # estado: (relleno, borde, texto, guion del borde)
@@ -20,14 +20,27 @@ STATE_STYLE = {
     "down": ("none", ui.CRIT, "detenido", "4 3"),
     "starting": ("none", ui.WARN, "arrancando", "2 2"),
     "unknown": ("none", ui.MUTED, "sin verificar", "2 3"),
-    "degraded": ("none", ui.WARN, "TCP sí, CQL no", "2 2"),
+    # Estados en vivo: lo que el tablero observa, no el estado del nodo en el anillo.
+    "cql": (ui.GOOD, ui.GOOD, live.NODE_TEXT["cql"], ""),
+    "tcp-only": ("none", ui.WARN, live.NODE_TEXT["tcp-only"], "2 2"),
+    "no-tcp": ("none", ui.CRIT, live.NODE_TEXT["no-tcp"], "4 3"),
 }
 
 
-def ring_svg(states: dict[str, str], *, caption: str = "", live: bool = False) -> str:
-    """Tres nodos en triángulo y, debajo, el medidor de quórum. Estado = forma + texto + color."""
+def ring_svg(
+    states: dict[str, str],
+    *,
+    caption: str = "",
+    live_verdict: tuple[str, bool | None] | None = None,
+) -> str:
+    """Tres nodos en triángulo y, debajo, el medidor de quórum. Estado = forma + texto + color.
+
+    Histórico: el veredicto se deriva de qué nodos estaban arriba (los contadores registrados lo
+    confirman). En vivo, el llamador pasa el veredicto de una lectura LOCAL_QUORUM real: lo que el
+    cliente ve de cada nodo no prueba que el quórum sea posible o imposible.
+    """
     pos = {data.NODES[0]: (170, 46), data.NODES[1]: (70, 176), data.NODES[2]: (270, 176)}
-    up = sum(1 for s in states.values() if s == "up")
+    up = sum(1 for s in states.values() if s in ("up", "cql"))
     known = all(s != "unknown" for s in states.values())
     edges = "".join(
         f'<line x1="{pos[a][0]}" y1="{pos[a][1]}" x2="{pos[b][0]}" y2="{pos[b][1]}" '
@@ -38,14 +51,14 @@ def ring_svg(states: dict[str, str], *, caption: str = "", live: bool = False) -
     for name, (x, y) in pos.items():
         state = states.get(name, "unknown")
         fill, stroke, text, dash = STATE_STYLE[state]
-        if state == "up":
+        if state in ("up", "cql"):
             mark = f'<circle cx="{x}" cy="{y}" r="9" fill="{fill}" />'
-        elif state == "down":
+        elif state in ("down", "no-tcp"):
             mark = (
                 f'<path d="M{x - 7} {y - 7} L{x + 7} {y + 7} M{x + 7} {y - 7} L{x - 7} {y + 7}" '
                 f'stroke="{stroke}" stroke-width="2.4" stroke-linecap="round" />'
             )
-        elif state in ("starting", "degraded"):
+        elif state in ("starting", "tcp-only"):
             mark = f'<path d="M{x} {y - 9} A9 9 0 0 1 {x} {y + 9} Z" fill="{stroke}" />'
         else:
             mark = f'<text x="{x}" y="{y + 5}" text-anchor="middle" fill="{stroke}" font-size="14">?</text>'
@@ -58,21 +71,24 @@ def ring_svg(states: dict[str, str], *, caption: str = "", live: bool = False) -
             f'font-weight="600">{name.replace("cb-cassandra-", "nodo ")}</text>'
             f'<text x="{lx}" y="{ly + 16}" text-anchor="{anchor}" fill="{ui.INK_2}" font-size="11">{text}</text>'
         )
-    if known:
+    if live_verdict is not None:
+        verdict, ok = live_verdict
+        color = {True: "var(--good-ink)", False: "var(--crit-ink)", None: "var(--muted)"}[ok]
+        meter = f"{up} de {data.REPLICATION_FACTOR} nodos responden CQL a este tablero"
+    elif known:
         ok = up >= data.QUORUM
-        if live:
-            # En vivo solo se sabe qué nodos atienden; que una escritura funcione no se prueba aquí.
-            verdict = f"{up} de {data.REPLICATION_FACTOR} nodos atienden · " + (
-                "quórum posible" if ok else "quórum imposible"
-            )
-        else:
-            # En los experimentos, los contadores del colector registrados confirman el resultado.
-            verdict = f"{up} de {data.REPLICATION_FACTOR} réplicas · " + (
-                "✓ hay quórum, se escribe" if ok else "✗ sin quórum, las escrituras fallan"
-            )
+        # En los experimentos, los contadores del colector registrados confirman el resultado.
+        verdict = f"{up} de {data.REPLICATION_FACTOR} réplicas · " + (
+            "✓ hay quórum, se escribe" if ok else "✗ sin quórum, las escrituras fallan"
+        )
         color = "var(--good-ink)" if ok else "var(--crit-ink)"
+        meter = "RF=3 · LOCAL_QUORUM necesita 2 de 3"
     else:
-        verdict, color = "quórum sin verificar", "var(--muted)"
+        verdict, color, meter = (
+            "quórum sin verificar",
+            "var(--muted)",
+            "RF=3 · LOCAL_QUORUM necesita 2 de 3",
+        )
     bars = "".join(
         f'<span class="{"on" if known and i < up else ""}"></span>'
         for i in range(data.REPLICATION_FACTOR)
@@ -80,18 +96,29 @@ def ring_svg(states: dict[str, str], *, caption: str = "", live: bool = False) -
     return f"""<div class="cc-card" style="text-align:center">
       <svg viewBox="0 0 340 240" width="100%" style="max-width:340px" role="img" aria-label="Anillo Cassandra: {ui.esc(verdict)}">
       {edges}{nodes}</svg>
-      <div class="cc-quorum"><div class="c">RF=3 · LOCAL_QUORUM necesita 2 de 3</div>
+      <div class="cc-quorum"><div class="c">{ui.esc(meter)}</div>
       <div class="bars" aria-hidden="true">{bars}</div>
       <div class="v" style="color:{color}">{ui.esc(verdict)}</div>
       <div class="cc-src" style="margin-top:2px">{ui.esc(caption)}</div></div></div>"""
 
 
+def quorum_verdict(snap: live.LiveSnapshot) -> tuple[str, bool | None]:
+    """Veredicto de quórum en vivo: solo lo que prueba una lectura LOCAL_QUORUM de esta observación."""
+    q = snap.quorum
+    if q is None or q.ok is None:
+        return f"quórum sin verificar · {q.detail if q else 'sin lectura'}", None
+    if q.ok:
+        via = f" vía {q.coordinator}" if q.coordinator else ""
+        return f"✓ lectura LOCAL_QUORUM confirmada{via}", True
+    return f"✗ {q.detail}", False
+
+
 @st.fragment(run_every=None if runtime.forced_recorded() else 5)
 def _cluster_now() -> None:
-    mode, snap = runtime.current()
+    _, snap = runtime.current()
     st.markdown("### Clúster ahora")
     left, right = st.columns([1, 1.25])
-    if mode.kind is data.ModeKind.RECORDED and not snap.get("probe"):
+    if snap is None or not snap.probe:
         with left:
             ui.html_block(
                 ring_svg(
@@ -107,66 +134,55 @@ def _cluster_now() -> None:
                 "hist",
             )
         return
-    probe = snap.get("probe", [])
-    # Un nodo cuenta como arriba si acepta TCP y, cuando hay sesión, el driver tiene conexiones
-    # CQL abiertas con él. TCP sin CQL (p. ej. tras un reinicio) se marca como degradado.
-    conns = {
-        ep.split(":")[-1]: c for ep, _, c in (snap.get("status") or {}).get("driver_hosts", [])
-    }
-    # Sin sesión CQL no se puede afirmar que un nodo atienda: TCP abierto queda «sin verificar».
-    has_cql = bool(snap.get("status"))
-    states = {
-        n.name: (
-            "down"
-            if not n.reachable
-            else "unknown"
-            if not has_cql
-            else "degraded"
-            if conns.get(str(n.port), 0) == 0
-            else "up"
-        )
-        for n in probe
-    }
-    probe_age = (datetime.now(UTC) - snap["fetched_at"]).total_seconds()
+    nodes = snap.nodes or [
+        live.NodeCheck(p.name, p.port, p.reachable, p.latency_ms) for p in snap.probe
+    ]
+    states = {n.name: n.verdict for n in nodes}
+    age = (datetime.now(UTC) - snap.fetched_at).total_seconds()
     with left:
         ui.html_block(
             ring_svg(
                 states,
-                caption=f"sondeo {snap['fetched_at']:%H:%M:%S} UTC ({data.human_age(probe_age)}) · se actualiza cada 5 s",
-                live=True,
+                caption=f"observado {snap.fetched_at:%H:%M:%S} UTC ({data.human_age(age)}) · "
+                f"{snap.elapsed_ms:.0f} ms · se actualiza cada 5 s",
+                live_verdict=quorum_verdict(snap),
             )
         )
     with right:
-        rows = {
-            n.name: (
-                f"puerto {n.port} acepta conexión ({n.latency_ms:.1f} ms)"
-                if n.reachable
-                else f"puerto {n.port} sin respuesta"
+        rows = {}
+        for n in nodes:
+            tcp = (
+                f"TCP {n.tcp_ms:.1f} ms"
+                if n.tcp
+                else "TCP sin respuesta"
+                if n.tcp is False
+                else "TCP no sondeado"
             )
-            for n in probe
-        }
-        status = snap.get("status")
-        if status:
+            if n.query_ms is not None:
+                cql = f"CQL {n.query_ms:.0f} ms"
+            elif n.pool is None:
+                cql = "sin sesión del tablero"
+            else:
+                cql = f"CQL falló ({n.query_error})" if n.query_error else "CQL sin respuesta"
+            pool = "" if n.pool is None else f" · {n.pool} conexión(es) autenticada(s)"
+            rows[n.name] = f"{tcp} · {cql}{pool}"
+        if snap.status:
             rows["versión / dc"] = (
-                f"Cassandra {status['release_version']} · {status['data_center']}"
+                f"Cassandra {snap.status['release_version']} · {snap.status['data_center']}"
             )
-            for ep, up, conns in status["driver_hosts"]:
-                port = ep.split(":")[-1]
-                rows[f"driver · {port}"] = (
-                    f"{'arriba' if up else 'abajo'} · {conns} conexión(es) CQL"
-                    if conns
-                    else f"{'arriba' if up else 'abajo'} · sin sesión CQL (no logra conectar)"
-                )
-        else:
-            rows["Cassandra"] = snap.get("error", "sin sesión")
+        if not snap.observation_ok:
+            rows["lectura de este ciclo"] = snap.failure() or "conectando"
         ui.html_block(
             '<div class="cc-card">'
             + ui.kv_table(rows)
             + '<div class="cc-src">'
             + ui.source_note(
-                "socket TCP 127.0.0.1:19041–19043 + metadatos del driver (cb_monitor)", kind="live"
+                "socket TCP + SELECT de system.local coordinado por cada nodo (cb_monitor)",
+                kind="live",
             )
-            + "<br>Un puerto abierto indica que CQL acepta conexiones; no sustituye a <code>nodetool status</code>.</div></div>"
+            + "<br>Lo que ve este cliente. Que el tablero no logre hablar con un nodo no prueba "
+            "que el nodo esté fuera del anillo: otro coordinador puede seguir usándolo como "
+            "réplica. El estado del anillo lo da <code>nodetool status</code>.</div></div>"
         )
 
 
@@ -174,13 +190,15 @@ def _flow(cap: data.Capture) -> None:
     st.markdown("### Flujo de ingesta: el diario va primero")
     _, snap = runtime.current()
     c_state, age, row = (
-        runtime.collector_freshness(snap, datetime.now(UTC))
-        if snap.get("status")
+        live.collector_freshness(snap, datetime.now(UTC))
+        if snap is not None and snap.status
         else (None, None, None)
     )
+    if snap is not None and not snap.observation_ok:
+        c_state = None  # dato reutilizado: «último estado conocido», nunca «ahora»
     prefix = "ahora" if c_state is data.Freshness.LIVE else "último estado conocido"
     live_m = (
-        f"{prefix}: {row['received']} recibidos · {row['written']} escritos · {row['pending']} pendientes "
+        f"{prefix}: {row.get('received')} recibidos · {row.get('written')} escritos · {row.get('pending')} pendientes "
         f"({data.human_age(age)})"
         if row
         else ""
@@ -204,7 +222,7 @@ def _flow(cap: data.Capture) -> None:
     ui.html_block(f'<div class="cc-flow">{"".join(cells)}</div>')
     note = ui.source_note(data.rel(data.CAPTURE_REPORT))
     if live_m:
-        note += f" · <b>collector_status</b>: {ui.esc(live_m)} · run {ui.esc(row['run_id'])}"
+        note += f" · <b>collector_status</b>: {ui.esc(live_m)} · run {ui.esc(row.get('run_id'))}"
     ui.html_block(f'<div class="cc-src">{note}</div>')
 
 

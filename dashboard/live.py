@@ -1,0 +1,735 @@
+"""Lecturas en vivo del clúster propio: una observación acotada en tiempo y su interpretación.
+
+Contrato de una observación (`LiveClient.observe`):
+
+- **Presupuesto total.** Todo lo que bloquea la página (esperar la sesión, disparar y recoger las
+  consultas) cabe en `budget_s`. Las sesiones se abren en un hilo aparte: si la apertura tarda más
+  (p. ej. un nodo acepta TCP y nunca completa el saludo CQL), la observación devuelve
+  «conectando» y la siguiente recoge la sesión ya abierta.
+- **Solo lectura y sin `cb_admin`.** `cb_monitor` lee `collector_status` y metadatos del clúster;
+  `cb_analytics`, lecturas puntuales por clave de partición. Nunca un escaneo completo.
+- **Qué se afirma.** Cada parte (estado, precios, chequeo por nodo, lectura LOCAL_QUORUM) registra
+  si tuvo éxito *en esta observación*. Reutilizar la última lectura válida es una decisión aparte
+  (`merge_last_good`) y queda marcada; nunca se presenta como una observación exitosa.
+
+Diagnóstico que motivó este diseño (2026-12-11, `LESSONS.md` L14): con el clúster recién
+reiniciado, un coordinador distinto cada pocos minutos dejaba de recibir respuestas de sus
+réplicas. Las sesiones nuevas fallaban en la autenticación (lectura LOCAL_QUORUM de
+`system_auth`) y las ya abiertas agotaban el tiempo en las lecturas que ese nodo coordinaba.
+Por eso: round-robin con ejecución especulativa (rodea al coordinador lento) y un presupuesto
+total en lugar de plazos por petición que se suman.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import socket
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pandas as pd
+
+from coinbase_pipeline import config
+from coinbase_pipeline.store import bucket_start
+from dashboard.data import (
+    NODES,
+    PRODUCTS,
+    ROOT,
+    TICK_MAX_AGE_S,
+    Freshness,
+    Mode,
+    ModeKind,
+    SourceMissing,
+    as_utc,
+    classify_freshness,
+    describe_error,
+    human_age,
+    overall_mode,
+)
+
+log = logging.getLogger(__name__)
+
+# Presupuestos (s). Justificación y medición en docs/DASHBOARD.md («Presupuestos de latencia»).
+OBSERVE_BUDGET_S = 2.0  # todo lo que una observación puede bloquear la página
+CONNECT_WAIT_S = 1.0  # cuánto de ese presupuesto se espera a que una sesión nueva abra
+CONNECT_TIMEOUT_S = 2.0  # plazo del driver por intento de conexión (en el hilo de fondo)
+NODE_CHECK_S = 1.0  # SELECT de system.local coordinado por cada nodo
+SPECULATIVE_DELAY_S = 0.3  # tras 300 ms sin respuesta, la misma lectura va a otro coordinador
+RETRY_COOLDOWN_S = 5.0  # tras una apertura fallida, no se reintenta antes de esto
+GRACE_S = 30.0  # edad máxima de una lectura válida que se puede reutilizar (marcada)
+PROBE_TIMEOUT_S = 0.5
+
+
+class Connecting(SourceMissing):
+    """La sesión se está abriendo en segundo plano; todavía no hay lectura."""
+
+
+# ---------------------------------------------------------------------------------------------
+# Lo que se observó
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NodeProbe:
+    name: str
+    host: str
+    port: int
+    reachable: bool
+    latency_ms: float | None
+
+
+@dataclass(frozen=True)
+class NodeCheck:
+    """Lo que ESTE cliente vio de un nodo. No es su estado en el anillo (eso lo dice nodetool)."""
+
+    name: str
+    port: int
+    tcp: bool | None = None  # None: no se sondeó
+    tcp_ms: float | None = None
+    pool: int | None = None  # conexiones CQL autenticadas del driver; None: sin sesión
+    query_ms: float | None = None  # SELECT de system.local coordinado por ese nodo
+    query_error: str | None = None
+
+    @property
+    def verdict(self) -> str:
+        """`cql` | `tcp-only` | `no-tcp` | `unknown`. Ver `NODE_TEXT`."""
+        if self.query_ms is not None:
+            return "cql"
+        if self.tcp is False:
+            return "no-tcp"
+        if self.tcp and self.pool is not None:
+            return "tcp-only"
+        return "unknown"
+
+
+NODE_TEXT = {
+    "cql": "responde CQL",
+    "tcp-only": "TCP sí · CQL no desde el tablero",
+    "no-tcp": "sin respuesta TCP",
+    "unknown": "sin verificar",
+}
+
+
+@dataclass(frozen=True)
+class QuorumRead:
+    """Resultado de una lectura real a LOCAL_QUORUM en esta observación.
+
+    `ok=True`: el coordinador reunió 2 de 3 réplicas. `ok=False`: el coordinador respondió
+    `Unavailable` (él mismo ve menos de 2 réplicas vivas). `ok=None`: no hay prueba en ningún
+    sentido (timeout, sin sesión): no se infiere nada de las conexiones del cliente.
+    """
+
+    ok: bool | None
+    detail: str
+    coordinator: str | None = None
+
+
+@dataclass
+class LiveSnapshot:
+    fetched_at: datetime
+    probe: list[NodeProbe] = field(default_factory=list)
+    status: dict[str, Any] | None = None
+    status_at: datetime | None = (
+        None  # cuándo se leyó con éxito (anterior a fetched_at si se reutilizó)
+    )
+    status_error: str | None = None  # la lectura de estado de ESTA observación falló
+    latest: dict[str, dict[str, Any] | None] | None = None
+    latest_at: datetime | None = None
+    latest_error: str | None = None
+    connecting: bool = False
+    nodes: list[NodeCheck] = field(default_factory=list)
+    quorum: QuorumRead | None = None
+    elapsed_ms: float = 0.0
+
+    @property
+    def reachable(self) -> bool:
+        return any(n.reachable for n in self.probe)
+
+    @property
+    def observation_ok(self) -> bool:
+        """¿Las dos lecturas de ESTA observación tuvieron éxito?"""
+        return self.status_error is None and self.latest_error is None and not self.connecting
+
+    @property
+    def reused(self) -> bool:
+        return any(
+            at is not None and at < self.fetched_at for at in (self.status_at, self.latest_at)
+        )
+
+    def failure(self) -> str:
+        parts = []
+        if self.status_error:
+            parts.append(f"estado: {self.status_error}")
+        if self.latest_error:
+            parts.append(f"precios: {self.latest_error}")
+        return "; ".join(parts)
+
+
+def merge_last_good(
+    snap: LiveSnapshot, store: dict[str, Any], grace_s: float = GRACE_S
+) -> LiveSnapshot:
+    """Guarda lo que esta observación leyó bien y rellena lo que falló con lo último válido.
+
+    Lo reutilizado conserva su marca de lectura (`status_at`/`latest_at`) y el error de la
+    observación actual sigue puesto: la interfaz lo rotula como «último conocido», nunca en vivo.
+    """
+    out = replace(snap)
+    for part in ("status", "latest"):
+        value, error = getattr(snap, part), getattr(snap, f"{part}_error")
+        if value is not None and error is None:
+            store[part] = (value, getattr(snap, f"{part}_at"))
+            continue
+        cached = store.get(part)
+        if cached and (snap.fetched_at - cached[1]).total_seconds() <= grace_s:
+            setattr(out, part, cached[0])
+            setattr(out, f"{part}_at", cached[1])
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Interpretación: modo global
+# ---------------------------------------------------------------------------------------------
+
+
+def collector_freshness(snap: LiveSnapshot, now: datetime):
+    """Frescura del colector más reciente en `collector_status` (puede haber varios)."""
+    rows = (snap.status or {}).get("collectors") or []
+    dated = [r for r in rows if r.get("updated_at") is not None]
+    if not dated:
+        return Freshness.NONE, None, (rows[0] if rows else None)
+    row = max(dated, key=lambda r: as_utc(r["updated_at"]))
+    state, age = classify_freshness(row["updated_at"], now)
+    return state, age, row
+
+
+def newest_tick(snap: LiveSnapshot, now: datetime):
+    """(frescura, edad, fila) del tick más reciente entre los activos."""
+    rows = [r for r in (snap.latest or {}).values() if r and r.get("event_time")]
+    if not rows:
+        return Freshness.NONE, None, None
+    row = max(rows, key=lambda r: as_utc(r["event_time"]))
+    state, age = classify_freshness(row["event_time"], now, TICK_MAX_AGE_S)
+    return state, age, row
+
+
+def _live_runs(snap: LiveSnapshot, now: datetime) -> set[str]:
+    return {
+        r["run_id"]
+        for r in (snap.status or {}).get("collectors") or []
+        if r.get("run_id") and classify_freshness(r.get("updated_at"), now)[0] is Freshness.LIVE
+    }
+
+
+def snapshot_mode(snap: LiveSnapshot | None, now: datetime, *, forced: bool) -> Mode:
+    """Modo global a partir de una observación. Toda la regla vive en `data.overall_mode`."""
+    if forced or snap is None:
+        return overall_mode(
+            forced_recorded=True,
+            cassandra_ok=False,
+            collector=Freshness.NONE,
+            newest_tick=Freshness.NONE,
+        )
+    collector, c_age, _ = collector_freshness(snap, now)
+    tick, t_age, tick_row = newest_tick(snap, now)
+    provenance_ok = True
+    if tick is Freshness.LIVE and tick_row and tick_row.get("ingest_run_id"):
+        provenance_ok = tick_row["ingest_run_id"] in _live_runs(snap, now)
+    if snap.status is None:
+        reason = (
+            "abriendo sesión con Cassandra en segundo plano"
+            if snap.connecting
+            else snap.status_error or "ningún puerto CQL responde en 127.0.0.1:19041–19043"
+        )
+    else:
+        reason = ""
+    reused_at = [at for at in (snap.status_at, snap.latest_at) if at and at < snap.fetched_at]
+    return overall_mode(
+        forced_recorded=False,
+        cassandra_ok=snap.status is not None,
+        collector=collector,
+        newest_tick=tick,
+        prices_failed=snap.latest is None and snap.latest_error is not None,
+        observation_failed=None if snap.observation_ok else snap.failure() or "conectando",
+        reused_age_s=(now - min(reused_at)).total_seconds() if reused_at else None,
+        provenance_ok=provenance_ok,
+        collector_age_s=c_age,
+        tick_age_s=t_age,
+        unavailable_reason=reason,
+        connecting=snap.connecting and snap.status is None,
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# Sondeo TCP (sin credenciales)
+# ---------------------------------------------------------------------------------------------
+
+
+def probe_nodes(timeout: float = PROBE_TIMEOUT_S) -> list[NodeProbe]:
+    """¿Acepta conexiones el puerto CQL de cada nodo? En paralelo: ≤ `timeout` en total.
+
+    Es la señal más barata disponible: un puerto abierto no prueba que el nodo atienda CQL ni
+    que esté `UN` en el anillo (L14), y así se rotula en la interfaz.
+    """
+    try:
+        targets = config.hosts()
+    except ValueError:  # CB_CASSANDRA_HOSTS mal formado: se trata como inalcanzable
+        return [NodeProbe(name, "?", 0, False, None) for name in NODES]
+
+    def one(name: str, host: str, port: int) -> NodeProbe:
+        started = time.perf_counter()
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return NodeProbe(name, host, port, True, (time.perf_counter() - started) * 1000)
+        except OSError:
+            return NodeProbe(name, host, port, False, None)
+
+    pairs = list(zip(NODES, targets, strict=False))
+    with ThreadPoolExecutor(max_workers=max(1, len(pairs))) as pool:
+        return list(pool.map(lambda nt: one(nt[0], *nt[1]), pairs))
+
+
+# ---------------------------------------------------------------------------------------------
+# Cliente
+# ---------------------------------------------------------------------------------------------
+
+_STATUS_CQL = (
+    "SELECT collector_id, run_id, updated_at, received, valid, rejected, written, pending, "
+    f"queue_depth, reconnects FROM {config.KEYSPACE}.collector_status"
+)
+_LATEST_CQL = (
+    "SELECT product_id, event_time, trade_id, price, best_bid, best_ask, received_at, "
+    f"ingest_run_id FROM {config.KEYSPACE}.ticks_by_product_bucket "
+    "WHERE product_id = %s AND bucket_start = %s LIMIT 1"
+)
+
+
+class LiveClient:
+    """Sesiones de solo lectura reutilizables (una por rol). Nunca usa `cb_admin`.
+
+    Las sesiones se abren en un hilo de fondo; quien las pide espera como mucho lo que le quede de
+    presupuesto. Una apertura fallida no deja hilos ni sockets (prueba en tests/dashboard) y
+    bloquea reintentos durante `RETRY_COOLDOWN_S`, para que el refresco de 5 s no martille al
+    clúster con intentos de varios segundos.
+    """
+
+    ROLES = ("monitor", "analytics")
+    # Errores que invalidan la sesión: se descarta y se vuelve a abrir (con enfriamiento).
+    _RESET_ON = frozenset({"NoHostAvailable", "AuthenticationFailed", "ConnectionShutdown"})
+
+    def __init__(
+        self,
+        *,
+        connect_timeout: float = CONNECT_TIMEOUT_S,
+        cooldown_s: float = RETRY_COOLDOWN_S,
+    ) -> None:
+        self.connect_timeout = connect_timeout
+        self.cooldown_s = cooldown_s
+        self._lock = threading.Lock()
+        self._executor = ThreadPoolExecutor(
+            max_workers=len(self.ROLES), thread_name_prefix="cb-open"
+        )
+        self._clusters: dict[str, Any] = {}
+        self._sessions: dict[str, Any] = {}
+        self._opening: dict[str, Future] = {}
+        self._failed: dict[str, tuple[float, str]] = {}
+        config.load_dotenv(ROOT / ".env")
+
+    # --- ciclo de vida de las sesiones ----------------------------------------------------------
+
+    def _start(self, role: str) -> Future | None:
+        """Devuelve la apertura en curso (o la inicia). None si ya hay sesión. Nunca bloquea."""
+        if role not in self.ROLES:
+            raise ValueError(f"rol no permitido en el dashboard: {role}")
+        with self._lock:
+            if role in self._sessions:
+                return None
+            if role in self._opening:
+                return self._opening[role]
+            failed = self._failed.get(role)
+            if failed and time.monotonic() - failed[0] < self.cooldown_s:
+                raise SourceMissing(failed[1])
+            try:
+                user, password = config.credentials(role)
+            except SystemExit as exc:  # config.credentials avisa con SystemExit
+                raise SourceMissing(str(exc)) from None
+            future = self._executor.submit(self._open, role, user, password)
+            self._opening[role] = future
+            return future
+
+    def _open(self, role: str, user: str, password: str) -> None:
+        try:
+            cluster, session = self._connect(user, password)
+        except Exception as exc:
+            message = describe_error(exc)
+            log.warning("no se pudo abrir la sesión de cb_%s: %r", role, exc)
+            with self._lock:
+                self._failed[role] = (time.monotonic(), message)
+                self._opening.pop(role, None)
+            raise SourceMissing(message) from None
+        with self._lock:
+            self._clusters[role], self._sessions[role] = cluster, session
+            self._failed.pop(role, None)
+            self._opening.pop(role, None)
+
+    def session(self, role: str, wait: float = CONNECT_WAIT_S):
+        """Sesión del rol, esperando como mucho `wait` s. `Connecting` si aún se está abriendo."""
+        future = self._start(role)
+        if future is not None:
+            try:
+                future.result(timeout=max(0.0, wait))
+            except FutureTimeout:
+                raise Connecting("abriendo sesión con Cassandra (en segundo plano)") from None
+        with self._lock:
+            if role in self._sessions:
+                return self._sessions[role]
+            failed = self._failed.get(role)
+        raise SourceMissing(failed[1] if failed else "sin sesión")
+
+    def _connect(self, user: str, password: str):
+        """Como `store.connect`, pero para lecturas de un tablero, no para ingesta.
+
+        Sin token-aware y con ejecución especulativa: si un coordinador no responde en 300 ms, la
+        misma lectura idempotente va al siguiente nodo. La consistencia no cambia. Sin metadatos de
+        esquema ni de tokens: el tablero no los usa y descargarlos alarga cada conexión.
+        """
+        from cassandra import ConsistencyLevel
+        from cassandra.auth import PlainTextAuthProvider
+        from cassandra.cluster import EXEC_PROFILE_DEFAULT, Cluster, ExecutionProfile
+        from cassandra.connection import DefaultEndPoint
+        from cassandra.policies import (
+            ConstantSpeculativeExecutionPolicy,
+            DCAwareRoundRobinPolicy,
+            ExponentialReconnectionPolicy,
+        )
+
+        profile = ExecutionProfile(
+            load_balancing_policy=DCAwareRoundRobinPolicy(local_dc="dc1"),
+            speculative_execution_policy=ConstantSpeculativeExecutionPolicy(SPECULATIVE_DELAY_S, 2),
+            consistency_level=ConsistencyLevel.LOCAL_QUORUM,
+            request_timeout=OBSERVE_BUDGET_S,
+        )
+        cluster = Cluster(
+            contact_points=[DefaultEndPoint(h, p) for h, p in config.hosts()],
+            auth_provider=PlainTextAuthProvider(user, password),
+            execution_profiles={EXEC_PROFILE_DEFAULT: profile},
+            connect_timeout=self.connect_timeout,
+            control_connection_timeout=self.connect_timeout,
+            # Un nodo que vuelve se reincorpora en segundos, no en los 10 min del valor por omisión.
+            reconnection_policy=ExponentialReconnectionPolicy(1.0, 10.0),
+            schema_metadata_enabled=False,
+            token_metadata_enabled=False,
+            protocol_version=5,
+        )
+        try:
+            return cluster, cluster.connect()
+        except BaseException:
+            # El driver 3.30.1 ya cierra el Cluster si falla la conexión de control (medido: 6
+            # intentos fallidos, 0 hilos y 0 descriptores de más). Esto cubre un fallo posterior.
+            with contextlib.suppress(Exception):
+                cluster.shutdown()
+            raise
+
+    def reset(self, role: str | None = None) -> None:
+        with self._lock:
+            names = [role] if role else list(self._clusters)
+            clusters = [self._clusters.pop(n, None) for n in names]
+            for n in names:
+                self._sessions.pop(n, None)
+        for cluster in clusters:
+            if cluster is not None:
+                with contextlib.suppress(Exception):  # cerrar una sesión rota no debe fallar
+                    cluster.shutdown()
+
+    def close(self) -> None:
+        self.reset()
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def _note_failure(self, role: str, exc: BaseException) -> str:
+        log.warning("lectura en vivo como cb_%s falló: %r", role, exc)
+        if type(exc).__name__ in self._RESET_ON:
+            self.reset(role)
+        return describe_error(exc)
+
+    # --- la observación ---------------------------------------------------------------------------
+
+    def observe(
+        self,
+        probe: list[NodeProbe] | None = None,
+        *,
+        budget_s: float = OBSERVE_BUDGET_S,
+        connect_wait_s: float = CONNECT_WAIT_S,
+    ) -> LiveSnapshot:
+        """Una observación completa del estado vivo en ≤ `budget_s` (más unos ms de holgura)."""
+        from cassandra.query import SimpleStatement
+
+        started = time.monotonic()
+        deadline = started + budget_s
+        snap = LiveSnapshot(fetched_at=datetime.now(UTC), probe=list(probe or []))
+
+        def remaining() -> float:
+            return max(0.05, deadline - time.monotonic())
+
+        # 1. Sesiones: se piden las dos antes de esperar a cualquiera, así abren en paralelo.
+        sessions: dict[str, Any] = {}
+        errors: dict[str, str] = {}
+        waiting = False  # ¿esta observación inició alguna apertura?
+        for role in self.ROLES:
+            try:
+                with self._lock:
+                    # Tras un fallo, los reintentos van en segundo plano sin bloquear la página.
+                    eligible = role not in self._opening and role not in self._failed
+                waiting |= self._start(role) is not None and eligible
+            except SourceMissing as exc:
+                errors[role] = str(exc)
+        # Una sola ventana de espera compartida por los dos roles, y solo si la apertura empezó
+        # ahora sin fallos previos (primera carga): si venía en curso o ya falló, no se espera.
+        wait_until = min(started + connect_wait_s, deadline) if waiting else started
+        for role in self.ROLES:
+            if role in errors:
+                continue
+            try:
+                sessions[role] = self.session(role, wait=wait_until - time.monotonic())
+            except Connecting as exc:
+                snap.connecting = True
+                errors[role] = str(exc)
+            except SourceMissing as exc:
+                errors[role] = str(exc)
+        snap.status_error = errors.get("monitor")
+        snap.latest_error = errors.get("analytics")
+
+        def statement(cql: str) -> SimpleStatement:
+            # SimpleStatement idempotente: habilita la ejecución especulativa y evita el
+            # `prepare`, que no la admite y podía colgarse en un coordinador lento.
+            return SimpleStatement(cql, is_idempotent=True)
+
+        # 2. Disparar todo lo independiente a la vez.
+        mon, ana = sessions.get("monitor"), sessions.get("analytics")
+        pending: dict[str, Any] = {}
+        node_futures: dict[Any, Any] = {}
+        if mon is not None:
+            pending["status"] = mon.execute_async(statement(_STATUS_CQL), timeout=remaining())
+            pending["local"] = mon.execute_async(
+                statement("SELECT release_version, data_center, cluster_name FROM system.local"),
+                timeout=remaining(),
+            )
+            pending["peers"] = mon.execute_async(
+                statement("SELECT peer FROM system.peers_v2"), timeout=remaining()
+            )
+            for host in mon.cluster.metadata.all_hosts():
+                # Coordinado por ESE nodo: prueba que atiende CQL a este cliente ahora mismo.
+                node_futures[host] = (
+                    time.monotonic(),
+                    mon.execute_async(
+                        statement("SELECT release_version FROM system.local"),
+                        host=host,
+                        timeout=min(NODE_CHECK_S, remaining()),
+                    ),
+                )
+        current = bucket_start(snap.fetched_at)
+        latest_futures = {}
+        if ana is not None:
+            for product in PRODUCTS:
+                latest_futures[product] = ana.execute_async(
+                    statement(_LATEST_CQL), (product, current), timeout=remaining()
+                )
+
+        # 3. Recoger. Cada futuro trae su propio plazo, así que esto no excede el presupuesto.
+        if mon is not None:
+            snap.status, snap.status_error, snap.quorum = self._collect_status(pending, mon)
+            if snap.status is not None:
+                snap.status_at = snap.fetched_at
+            snap.nodes = self._collect_nodes(node_futures, mon, snap.probe)
+        else:
+            snap.nodes = [NodeCheck(p.name, p.port, p.reachable, p.latency_ms) for p in snap.probe]
+        if ana is not None:
+            snap.latest, snap.latest_error, quorum = self._collect_latest(
+                latest_futures, ana, current, remaining, statement
+            )
+            if snap.latest is not None:
+                snap.latest_at = snap.fetched_at
+            if snap.quorum is None or snap.quorum.ok is None:
+                snap.quorum = quorum or snap.quorum
+        if snap.quorum is None:
+            snap.quorum = QuorumRead(None, "sin lectura LOCAL_QUORUM en esta observación")
+        snap.elapsed_ms = (time.monotonic() - started) * 1000
+        return snap
+
+    def _collect_status(self, pending, session):
+        try:
+            result = pending["status"].result()
+            rows = [r._asdict() for r in result]
+            coordinator = _host_label(pending["status"])
+            quorum = QuorumRead(True, "lectura de collector_status a LOCAL_QUORUM", coordinator)
+            local = pending["local"].result().one()
+            peers = list(pending["peers"].result())
+        except Exception as exc:
+            name = type(exc).__name__
+            quorum = (
+                QuorumRead(False, "el coordinador respondió Unavailable: menos de 2 réplicas vivas")
+                if name == "Unavailable"
+                else QuorumRead(None, f"sin verificar: {describe_error(exc)}")
+            )
+            return None, self._note_failure("monitor", exc), quorum
+        pools = session.get_pool_state()
+        status = {
+            "collectors": rows,
+            "release_version": local.release_version,
+            "data_center": local.data_center,
+            "cluster_name": local.cluster_name,
+            "peers": len(peers),
+            "driver_hosts": [
+                (str(h.endpoint), bool(h.is_up), int((pools.get(h) or {}).get("open_count", 0)))
+                for h in session.cluster.metadata.all_hosts()
+            ],
+        }
+        return status, None, quorum
+
+    def _collect_nodes(self, node_futures, session, probe: list[NodeProbe]) -> list[NodeCheck]:
+        pools = session.get_pool_state()
+        by_port: dict[int, dict[str, Any]] = {}
+        for host, (sent, future) in node_futures.items():
+            entry: dict[str, Any] = {"pool": int((pools.get(host) or {}).get("open_count", 0))}
+            try:
+                future.result()
+                entry["query_ms"] = (time.monotonic() - sent) * 1000
+            except Exception as exc:
+                entry["query_error"] = describe_error(exc)
+            by_port[host.endpoint.port] = entry
+        out = []
+        for p in probe:
+            seen = by_port.get(p.port, {"pool": 0})
+            out.append(NodeCheck(p.name, p.port, p.reachable, p.latency_ms, **seen))
+        return out
+
+    def _collect_latest(self, futures, session, current, remaining, statement):
+        out: dict[str, dict[str, Any] | None] = {}
+        quorum = None
+        retry = {}
+        try:
+            for product, future in futures.items():
+                row = future.result().one()
+                if quorum is None:
+                    quorum = QuorumRead(
+                        True, "lectura de ticks a LOCAL_QUORUM", _host_label(future)
+                    )
+                if row is not None:
+                    out[product] = dict(row._asdict(), bucket_start=current)
+                else:
+                    # Recién empezada la cubeta puede estar vacía: se mira la anterior.
+                    previous = current - timedelta(minutes=15)
+                    retry[product] = (
+                        previous,
+                        session.execute_async(
+                            statement(_LATEST_CQL), (product, previous), timeout=remaining()
+                        ),
+                    )
+            for product, (previous, future) in retry.items():
+                row = future.result().one()
+                out[product] = dict(row._asdict(), bucket_start=previous) if row else None
+        except Exception as exc:
+            if type(exc).__name__ == "Unavailable":
+                quorum = QuorumRead(
+                    False, "el coordinador respondió Unavailable: menos de 2 réplicas vivas"
+                )
+            return None, self._note_failure("analytics", exc), quorum
+        return out, None, quorum
+
+    # --- lecturas bajo demanda (solo en modo EN VIVO / explorador) ------------------------------
+
+    def recent_ticks(
+        self, product: str, minutes: int = 15, limit: int = 30000
+    ) -> tuple[pd.DataFrame, bool]:
+        """Ticks de UN producto en los últimos `minutes`: rango por `event_time` en ≤2 particiones.
+
+        El rango se acota por tiempo (no por número de filas), así la ventana es completa. `limit`
+        es solo un tope de seguridad (~30 min de BTC a 15 ev/s); devuelve si se alcanzó.
+        """
+        from cassandra.query import SimpleStatement
+
+        now = datetime.now(UTC)
+        since = now - timedelta(minutes=minutes)
+        current = bucket_start(now)
+        session = self.session("analytics")
+        cql = SimpleStatement(
+            "SELECT event_time, trade_id, price, best_bid, best_ask "
+            f"FROM {config.KEYSPACE}.ticks_by_product_bucket "
+            "WHERE product_id = %s AND bucket_start = %s AND event_time >= %s LIMIT %s",
+            is_idempotent=True,
+        )
+        rows, capped = [], False
+        try:
+            for bucket in (current, current - timedelta(minutes=15)):
+                part = [
+                    r._asdict()
+                    for r in session.execute(cql, (product, bucket, since, limit), timeout=3.0)
+                ]
+                capped |= len(part) >= limit
+                rows += part
+        except Exception as exc:
+            raise SourceMissing(self._note_failure("analytics", exc)) from None
+        frame = pd.DataFrame(rows)
+        if frame.empty:
+            return frame, capped
+        frame["event_time"] = pd.to_datetime(frame["event_time"]).dt.tz_localize("UTC")
+        return frame.sort_values("event_time"), capped
+
+    def tick(self, product: str, trade_id: int, event_time_iso: str) -> dict[str, Any] | None:
+        """Lectura puntual con la clave primaria completa (requiere conocer `event_time`)."""
+        from cassandra.query import SimpleStatement
+
+        event_time = datetime.fromisoformat(event_time_iso.replace("Z", "+00:00"))
+        session = self.session("analytics")
+        cql = SimpleStatement(
+            "SELECT product_id, bucket_start, event_time, trade_id, event_time_us, price, "
+            "received_at, connection, ingest_run_id, raw_json "
+            f"FROM {config.KEYSPACE}.ticks_by_product_bucket "
+            "WHERE product_id = %s AND bucket_start = %s AND event_time = %s AND trade_id = %s",
+            is_idempotent=True,
+        )
+        try:
+            row = session.execute(
+                cql, (product, bucket_start(event_time), event_time, trade_id), timeout=3.0
+            ).one()
+        except Exception as exc:
+            raise SourceMissing(self._note_failure("analytics", exc)) from None
+        return row._asdict() if row else None
+
+
+def _host_label(future) -> str | None:
+    host = getattr(future, "coordinator_host", None)
+    if host is None:
+        return None
+    port = getattr(getattr(host, "endpoint", None), "port", None) or str(host).rsplit(":", 1)[-1]
+    return f"puerto {port}"
+
+
+def node_name(port: int) -> str:
+    for name, (_, p) in zip(NODES, config.hosts(), strict=False):
+        if p == port:
+            return name
+    return f"puerto {port}"
+
+
+__all__ = [
+    "GRACE_S",
+    "NODE_TEXT",
+    "Connecting",
+    "LiveClient",
+    "LiveSnapshot",
+    "ModeKind",
+    "NodeCheck",
+    "NodeProbe",
+    "QuorumRead",
+    "collector_freshness",
+    "human_age",
+    "merge_last_good",
+    "newest_tick",
+    "probe_nodes",
+    "snapshot_mode",
+]
