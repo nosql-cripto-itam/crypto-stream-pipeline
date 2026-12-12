@@ -243,7 +243,10 @@ def test_probe_unreachable(monkeypatch):
 def test_missing_credentials_is_clean(monkeypatch):
     monkeypatch.setattr(data.config, "load_dotenv", lambda *_: None)
     monkeypatch.delenv("CB_MONITOR_PASSWORD", raising=False)
-    snap = live.LiveClient().observe([])
+    client = live.LiveClient()
+    # cb_analytics sí puede tener contraseña (de un `.env` que otra prueba cargó): sin red (R08).
+    monkeypatch.setattr(client, "_connect", lambda u, p: (_ for _ in ()).throw(OSError("sin red")))
+    snap = client.observe([])
     assert snap.status_error == "Falta CB_MONITOR_PASSWORD (ver .env.example)"
     assert snap.status is None and not snap.observation_ok
 
@@ -682,7 +685,38 @@ def test_flow_note_uses_absolute_time_not_a_relative_age(monkeypatch):
     from dashboard import runtime
 
     monkeypatch.setattr(runtime, "live_snapshot", lambda: _live_snap(datetime.now(UTC)))
+    # La primera carga pasa por Mercado, que en EN VIVO pide la gráfica: también va con doble
+    # (antes llegaba al driver real; la barrera de tests/conftest.py lo detectó, R08).
+    monkeypatch.setattr(runtime, "recent_ticks", lambda product: (pd.DataFrame(), False))
     at = _run(PAGES[1], forced=False)
     note = next(m.value for m in at.markdown if "<b>collector_status</b>" in m.value)
     assert re.search(r"estado del colector \(publicado \d\d:\d\d:\d\d UTC\)", note)
     assert "hace" not in note.split("<b>collector_status</b>")[1]
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "broken", "intact"),
+    [
+        ("analytics_meta.json", lambda d: d["q5"].pop("fast"), "Q5", ["Q1", "Q3", "Capas"]),
+        ("etl_summary.json", lambda d: d["counts"].pop("gold_bars"), "Capas", ["Q1", "Q5"]),
+    ],
+    ids=["sin-q5-fast", "sin-gold-bars"],
+)
+def test_broken_metadata_takes_down_only_its_panel(
+    monkeypatch, tmp_path, name, change, broken, intact
+):
+    """R07: la revisión previa falla con estos daños, pero en la página cae solo el panel afectado."""
+    import shutil
+
+    results = tmp_path / "results"
+    shutil.copytree(ROOT / "results", results)
+    doc = json.loads((results / name).read_text(encoding="utf-8"))
+    change(doc)
+    (results / name).write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(data, "RESULTS", results)
+    at = _run("views/analytics.py", forced=True)
+    assert not at.exception
+    text = _all_text(at)
+    assert f"<b>{broken}</b> · no disponible" in text
+    for title in intact:
+        assert f"<b>{title}</b> · no disponible" not in text

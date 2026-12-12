@@ -37,11 +37,7 @@ class Notice(Exception):
 
 
 def _meta() -> dict:
-    meta = data.load_json(data.RESULTS / "analytics_meta.json")
-    for key in ("bar_seconds", "q3", "q5"):
-        if key not in meta:
-            raise data.InvalidSource(f"results/analytics_meta.json: falta la clave {key!r}")
-    return meta
+    return data.load_checked_json("analytics_meta.json")
 
 
 def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
@@ -50,6 +46,14 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
     def capture() -> str:
         cap = data.load_capture()
         return f"{cap.run_id}: {claims.fmt_int(cap.valid_tickers)} tickers, {cap.start:%Y-%m-%d}"
+
+    def etl() -> str:
+        summary = data.load_checked_json("etl_summary.json")
+        counts = summary["counts"]
+        return (
+            f"bronze {claims.fmt_int(counts['bronze'])} → silver {claims.fmt_int(counts['silver'])}"
+            f" → {counts['gold_bars']} barras gold (Spark {summary['spark_version']})"
+        )
 
     def bars() -> str:
         b = data.load_bars()
@@ -152,6 +156,7 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
 
     return [
         ("captura (colector + ETL)", capture, True),
+        ("resumen del ETL", etl, True),
         ("barras gold", bars, True),
         ("análisis Q1–Q5", analytics, True),
         ("experimentos de falla", experiments, True),

@@ -236,6 +236,60 @@ def load_json(path: Path) -> dict[str, Any]:
         raise InvalidSource(f"{rel(path)}: JSON inválido (línea {exc.lineno})") from None
 
 
+# Campos anidados de los JSON de `results/` que leen las vistas (ruta con puntos → tipo), y solo
+# esos. Lo aplica la revisión previa; las vistas siguen leyendo cada campo en su panel, así que un
+# campo roto tumba solo el panel que lo usa.
+INT, NUMBER, TEXT, MAPPING = "entero", "número", "texto", "objeto"
+JSON_CONTRACT: dict[str, dict[str, str]] = {
+    "analytics_meta.json": {
+        "bar_seconds": INT,          # Q1 (nota anualizada) y Q5 (regímenes)
+        "q3.window_rows": INT, "q3.min_obs": INT, "q3.threshold": NUMBER,
+        "q5.fast": INT, "q5.slow": INT,
+    },
+    "etl_summary.json": {
+        "generated_at": TEXT, "ingest_run_id": TEXT, "spark_version": TEXT, "scc_version": TEXT,
+        "bar_seconds": INT, "rows_by_ingest_run_in_source": MAPPING,
+        "event_time_window_utc.min": TEXT, "event_time_window_utc.max": TEXT,
+        "counts.bronze_all_runs": INT, "counts.bronze": INT, "counts.silver": INT,
+        "counts.quarantine": INT, "counts.duplicates_removed": INT,
+        "counts.gold_bars": INT, "counts.gold_empty_bars": INT,
+        "counts.quality_flags": MAPPING, "counts.silver_by_product": MAPPING,
+    },
+}  # fmt: skip
+
+
+def _has_type(value: Any, kind: str) -> bool:
+    if isinstance(value, bool):  # en Python un bool es un int: nunca vale como cifra
+        return False
+    return {
+        INT: isinstance(value, int),
+        NUMBER: isinstance(value, int | float),
+        TEXT: isinstance(value, str) and bool(value),
+        MAPPING: isinstance(value, dict),
+    }[kind]
+
+
+def check_json(name: str, doc: dict[str, Any]) -> dict[str, Any]:
+    """`doc` si trae cada campo de `JSON_CONTRACT[name]` con su tipo; si no, `InvalidSource`."""
+    problems = []
+    for path, kind in JSON_CONTRACT[name].items():
+        value: Any = doc
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        if value is None:
+            problems.append(f"falta {path}")
+        elif not _has_type(value, kind):
+            problems.append(f"{path} = {value!r} no es {kind}")
+    if problems:
+        raise InvalidSource(f"results/{name}: {'; '.join(problems)}")
+    return doc
+
+
+def load_checked_json(name: str) -> dict[str, Any]:
+    """Un JSON de `results/` validado contra su contrato (para la revisión previa)."""
+    return check_json(name, load_json(RESULTS / name))
+
+
 # Contrato de cada resultado: columnas que el tablero lee y si un archivo sin filas es un
 # resultado válido. Lo comparten las vistas y la revisión previa (`preflight`): un CSV que se lee
 # pero no trae lo que la vista necesita es evidencia inválida, no un panel vacío.

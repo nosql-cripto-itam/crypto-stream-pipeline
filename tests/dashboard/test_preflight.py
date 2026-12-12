@@ -233,3 +233,39 @@ def test_unequal_experiment_and_reconciliation_is_a_warning(monkeypatch, tmp_pat
     code, text = _run()
     assert code == 0
     assert "AVISO experimento 2 vs reconciliación: el experimento 2 terminó con 960" in text
+
+
+# --- R07: los metadatos anidados que leen las vistas -------------------------------------------
+
+
+def _edit_json(path: Path, change) -> None:
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    change(doc)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "expected"),
+    [
+        ("analytics_meta.json", lambda d: d["q5"].pop("fast"), "falta q5.fast"),
+        ("etl_summary.json", lambda d: d["counts"].pop("gold_bars"), "falta counts.gold_bars"),
+        ("analytics_meta.json", lambda d: d["q3"].update(threshold="3"), "q3.threshold = '3'"),
+        ("etl_summary.json", lambda d: d["counts"].update(gold_bars=True), "no es entero"),
+        ("etl_summary.json", lambda d: d.update(counts=[]), "falta counts.bronze"),
+    ],
+    ids=["q5-fast", "gold-bars", "umbral-texto", "gold-bars-bool", "counts-lista"],
+)
+def test_missing_or_invalid_nested_metadata_fails_preflight(
+    monkeypatch, tmp_path, name, change, expected
+):
+    """Repro de Codex: sin `q5.fast` o sin `counts.gold_bars` la revisión daba OK y el panel caía."""
+    results = _use_results(monkeypatch, tmp_path)
+    _edit_json(results / name, change)
+    code, text = _run()
+    assert code == 1 and expected in text and "(inválida)" in text
+    assert "el modo grabado NO está listo" in text  # `counts` en lista rompe también la captura
+
+
+def test_every_contract_path_is_present_in_the_versioned_results():
+    for name in data.JSON_CONTRACT:
+        data.load_checked_json(name)  # no lanza
