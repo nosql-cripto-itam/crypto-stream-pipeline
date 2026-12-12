@@ -346,6 +346,31 @@ def test_missing_evidence_degrades_only_its_panel(monkeypatch, tmp_path):
     assert not analytics.exception and "Q1" in " ".join(t.label for t in analytics.tabs)
 
 
+BROKEN = {
+    "vacío": "",
+    "JSON inválido": "{no es json",
+    "forma equivocada": '{"run_id": "collect-20261123T184518Z"}',  # sin stream ni ingestion
+}
+
+
+@pytest.mark.parametrize("kind", list(BROKEN))
+@pytest.mark.parametrize("page", PAGES)
+def test_broken_evidence_never_kills_a_page(page, kind, monkeypatch, tmp_path):
+    """Reporte de captura y registros de falla dañados: cada página sigue y nombra lo que falta."""
+    for name in ("collect_x.json", "cassandra_node_down.txt", "cassandra_two_nodes_down.txt",
+                 "reconcile_capture.json", "reconcile_capture_before_replay.json"):  # fmt: skip
+        (tmp_path / name).write_text(BROKEN[kind], encoding="utf-8")
+    monkeypatch.setattr(data, "EVIDENCE", tmp_path)
+    monkeypatch.setattr(data, "CAPTURE_REPORT", tmp_path / "collect_x.json")
+    at = _run(page, forced=True)
+    assert not at.exception
+    text = _all_text(at)
+    assert "Traceback" not in text
+    assert "GRABADO" in _header(at)
+    if page != "views/analytics.py":  # analítica solo lee results/
+        assert "no disponible" in text
+
+
 def _secrets() -> list[str]:
     env = ROOT / ".env"
     if not env.exists():

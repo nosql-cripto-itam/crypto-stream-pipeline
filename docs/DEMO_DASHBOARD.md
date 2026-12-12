@@ -45,7 +45,7 @@ Pestaña **Q2**: leer el recuadro dorado (el par más correlacionado y cuántas 
 Igual que el corto, con estas paradas extra:
 
 1. **Mercado (+45 s), al inicio.** Las tarjetas dicen HISTÓRICO y la ventana real de cada activo. Elegir ETH, pasar el cursor por la gráfica: cierre por barra, banda de máximo y mínimo muestreados, spread abajo. Si hay un colector corriendo, la vista abre con el estado vivo: el colector **ACTIVO** y los precios con su edad.
-2. **Paso a paso del experimento 2 (+45 s).** Con «Siguiente ▶» hasta el paso 3: el anillo con dos nodos caídos y el contador con 675 pendientes; la línea dorada de la línea de tiempo marca el paso. Luego el paso 5: 960 pendientes con los nodos ya sanos. Bajar a **Reconciliación**: faltantes por producto antes y después.
+2. **Paso a paso del experimento 2 (+45 s).** Elegir «Experimento 2» y avanzar con «Siguiente ▶» hasta el paso 3 («tras ~30 s»); la línea dorada se para en el punto 675. Bajar un poco: el anillo con dos nodos caídos y el contador con 675 pendientes. Luego el paso 5 («nodos 2 y 3 sanos»): 960 pendientes aunque los nodos ya volvieron: lo que no se pudo escribir queda pendiente en el diario hasta `cb replay`. Bajar a **Reconciliación**: faltantes por producto antes y después.
 3. **Q3 (+20 s).** «Ningún retorno superó |z| > 3 en esta ventana: es un resultado negativo, no una alerta inventada.»
 4. **Explorador de trazas (+30 s).** «Rastrear otro evento» → la primera sugerencia (el |z| más alto de Q3). Las etapas sin fuente dicen por qué; el diario no se versiona, así que en otro equipo esa etapa aparece como no disponible.
 

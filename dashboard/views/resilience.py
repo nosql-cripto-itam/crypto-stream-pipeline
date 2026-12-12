@@ -1,4 +1,4 @@
-"""Vista B · Infraestructura y resiliencia: el anillo, el flujo de ingesta y los dos experimentos.
+"""Vista B · Cassandra ante fallas: la línea de tiempo y el paso a paso de los dos experimentos, el anillo y el flujo de ingesta.
 
 Los experimentos se reproducen paso a paso desde `evidence/cassandra_*_down.txt`; son registros
 históricos y así se rotulan. Esta vista no puede detener ni arrancar contenedores.

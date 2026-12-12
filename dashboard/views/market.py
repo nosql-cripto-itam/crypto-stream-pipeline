@@ -178,10 +178,13 @@ def _live_panel(product: str) -> None:
     mode, snap = runtime.current()
     st.markdown("### Estado vivo del sistema")
     if mode.kind is data.ModeKind.RECORDED:
+        try:
+            day = f" del {runtime.capture().start:%Y-%m-%d}"
+        except Exception:  # este aviso no depende de que el reporte de captura cargue
+            day = ""
         ui.banner(
             f"<b>Sin datos en vivo.</b> {ui.esc(mode.detail)}. Todo lo que ves en esta página es la "
-            f"captura histórica del {runtime.capture().start:%Y-%m-%d}; ningún precio se presenta "
-            "como actual.",
+            f"captura histórica{day}; ningún precio se presenta como actual.",
             "hist",
         )
         return
