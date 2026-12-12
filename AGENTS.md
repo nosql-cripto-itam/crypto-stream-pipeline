@@ -28,7 +28,7 @@ uv sync                                         # entorno reproducible (uv.lock)
 uv run ruff check . && uv run ruff format --check .
 uv run --group dashboard pytest                 # sin infraestructura (excluye integration, live_readonly y spark)
 docker compose up -d --wait                     # clúster Cassandra académico (datos de la entrega)
-docker compose -f compose.test.yaml up -d --wait && uv run pytest -m integration   # escriben: solo clúster desechable
+uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test   # escriben: solo clúster desechable (nunca `docker compose -f compose.test.yaml` a mano)
 uv run --group dashboard pytest -m live_readonly   # lee el clúster académico, nunca escribe
 uv run cb --help                                # probe, setup-db, collect, replay, reconcile, ...
 bash scripts/dashboard.sh [vivo|revisar]        # tablero en 127.0.0.1:8501; grabado por omisión (docs/DEMO_DASHBOARD.md)

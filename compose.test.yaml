@@ -1,10 +1,13 @@
-# Clúster DESECHABLE para las pruebas de integración (`uv run pytest -m integration`).
+# Clúster DESECHABLE para las pruebas de integración.
 # Aislado del clúster académico por completo: otro proyecto, contenedor, red, nombre de clúster y
 # puerto, y datos en tmpfs (nada persiste; `down` sin -v basta y no deja volúmenes).
 # Así una prueba de autorización negativa (p. ej. DROP TABLE) no puede dañar la captura aunque un
 # permiso esté mal concedido. Un solo nodo: RF=1 (CB_REPLICATION_FACTOR=1 en las pruebas).
-#   docker compose -f compose.test.yaml up -d --wait      (≈1 min; misma imagen que compose.yaml)
-#   docker compose -f compose.test.yaml down
+# Usar SIEMPRE el envoltorio, no `docker compose -f compose.test.yaml` a mano: `COMPOSE_PROJECT_NAME`
+# (del entorno o de un `.env`) tiene precedencia sobre `name:` y podía resolver al proyecto académico.
+#   uv run python scripts/disposable_cluster.py up     (≈1 min; misma imagen que compose.yaml)
+#   uv run python scripts/disposable_cluster.py test   (pytest -m integration)
+#   uv run python scripts/disposable_cluster.py down   (nunca -v ni --remove-orphans)
 name: coinbase-pipeline-test
 
 services:

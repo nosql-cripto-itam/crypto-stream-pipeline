@@ -1,6 +1,6 @@
 """Pruebas que ESCRIBEN y prueban permisos, solo contra el clúster desechable de pruebas.
 
-`docker compose -f compose.test.yaml up -d --wait && uv run pytest -m integration`.
+`uv run python scripts/disposable_cluster.py up`, luego `... disposable_cluster.py test`.
 `conftest.py` fija el entorno, verifica `cluster_name` y aplica `setup_db` antes de empezar.
 """
 
