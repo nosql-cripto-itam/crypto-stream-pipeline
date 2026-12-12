@@ -9,8 +9,8 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+from dashboard import claims, data, live, runtime
 from dashboard import components as ui
-from dashboard import data, live, runtime
 
 SYMBOL_KEY = "market_symbol"
 
@@ -42,20 +42,21 @@ def _change(value: float) -> tuple[str, str]:
     return "■ 0.000 %", "cc-flat"
 
 
-def _tiles(summary: pd.DataFrame, q4: pd.DataFrame) -> None:
+def _tiles(summary: pd.DataFrame, q4: pd.DataFrame, bar_s: int) -> None:
     """Una tarjeta por activo. El spread es la mediana de Q4 (Spark), la misma cifra del análisis."""
     spread = q4.set_index("product_id")["median_bps"]
     cols = st.columns(len(summary))
     for col, row in zip(cols, summary.itertuples(), strict=True):
         text, cls = _change(row.change_pct)
+        span = claims.span_text((row.last_bar - row.first_bar).total_seconds())
         col.markdown(
             f"""<div class="cc-card tight">{ui.asset_label(row.product_id)}
             <div class="cc-value">{ui.esc(ui.fmt_price(row.last_close))}</div>
             <div class="cc-sub2"><span class="{cls}">{ui.esc(text)}</span>
-              <span style="color:var(--muted)">en 12 min</span></div>
+              <span style="color:var(--muted)">en {ui.esc(span)}</span></div>
             <div class="cc-sub2">spread mediano {spread[row.product_id]:.4f} bps ·
               {ui.fmt_int(row.n_ticks)} ticks</div>
-            <div class="cc-src"><b>HISTÓRICO</b> · cierre {row.last_bar:%H:%M:%S} UTC</div></div>""",
+            <div class="cc-src"><b>HISTÓRICO</b> · última barra {row.last_bar:%H:%M:%S} UTC ({bar_s} s)</div></div>""",
             unsafe_allow_html=True,
         )
 
@@ -147,12 +148,12 @@ def _asset_panel(bars: pd.DataFrame, product: str, cap: data.Capture) -> None:
         "barras con datos / vacías": f"{len(sub)} / {empty}",
         "primer trade_id": lo,
         "último trade_id": hi,
-        "huecos trade_id": "0 (colector)",
+        "huecos trade_id (colector)": cap.gaps_by_product.get(product, "—"),
     }
     ui.html_block(
         f'<div class="cc-card">{ui.asset_label(product)}<div style="margin-top:10px">'
         f"{ui.kv_table(rows)}</div>"
-        f'<div class="cc-src">{ui.source_note("results/bars_10s.csv · evidence/collect_20261123T184518Z.json")}</div></div>'
+        f'<div class="cc-src">{ui.source_note(f"results/bars_10s.csv · results/etl_summary.json · {data.rel(data.CAPTURE_REPORT)}")}</div></div>'
     )
 
 
@@ -163,7 +164,8 @@ def _live_panel(product: str) -> None:
     if mode.kind is data.ModeKind.RECORDED:
         ui.banner(
             f"<b>Sin datos en vivo.</b> {ui.esc(mode.detail)}. Todo lo que ves en esta página es la "
-            "captura histórica del 2026-11-23; ningún precio se presenta como actual.",
+            f"captura histórica del {runtime.capture().start:%Y-%m-%d}; ningún precio se presenta "
+            "como actual.",
             "hist",
         )
         return
@@ -178,7 +180,8 @@ def _live_panel(product: str) -> None:
         else:
             fresh = c_state is data.Freshness.LIVE and not status_reused
             # «Activo» = publicó estado hace ≤15 s; si acaba de terminar, puede durar hasta 15 s.
-            label = "COLECTOR ACTIVO" if fresh else "COLECTOR DETENIDO"
+            # Sin estado reciente no se sabe si el colector se detuvo o solo no publica.
+            label = "COLECTOR ACTIVO" if fresh else "COLECTOR SIN ESTADO RECIENTE"
             if status_reused:
                 label = "ÚLTIMO ESTADO CONOCIDO"
             updated = row.get("updated_at")
@@ -261,7 +264,15 @@ def _live_panel(product: str) -> None:
                     if capped
                     else f"últimos 15 min, {len(ticks)} ticks"
                 )
-                st.markdown(f"#### {product} · {span} · EN VIVO")
+                t_state, t_age = data.classify_freshness(
+                    ticks["event_time"].max(), datetime.now(UTC), data.TICK_MAX_AGE_S
+                )
+                tag = (
+                    "EN VIVO"
+                    if t_state is data.Freshness.LIVE
+                    else f"último tick {data.human_age(t_age)}"
+                )
+                st.markdown(f"#### {product} · {span} · {tag}")
                 ui.chart(fig)
 
 
@@ -280,7 +291,7 @@ def render() -> None:
             "<b>no son actuales</b>.",
             "hist",
         )
-        _tiles(summary, runtime.csv("q4_spread_vs_vol.csv"))
+        _tiles(summary, runtime.csv("q4_spread_vs_vol.csv"), runtime.etl_summary()["bar_seconds"])
         st.write("")
         options = list(summary["product_id"])
         product = (
@@ -297,7 +308,7 @@ def render() -> None:
         with main:
             ui.chart(_price_chart(bars, product))
             ui.html_block(
-                f'<div class="cc-src">{ui.source_note("results/bars_10s.csv (gold, Spark)")} · '
+                f'<div class="cc-src">{ui.source_note("results/bars_10s.csv (gold, Spark) · spread de las tarjetas: results/q4_spread_vs_vol.csv")} · '
                 "barras sin ticks quedan en blanco: no se rellenan</div>"
             )
         with side:

@@ -20,7 +20,7 @@ STAGES = [
     ("journal", "Diario durable"),
     ("cassandra", "Cassandra"),
     ("silver", "Silver"),
-    ("gold", "Gold · barra 10 s"),
+    ("gold", "Gold · barra"),
     ("metric", "Métrica"),
     ("meaning", "Interpretación"),
 ]
@@ -48,7 +48,7 @@ def _timeline(sec: dict[int, data.TraceSection], etl: dict) -> None:
     event = datetime.fromisoformat(raw["time"].replace("Z", "+00:00"))
     received = datetime.fromisoformat(journal["received_at"])
     bar = datetime.fromisoformat(sec[4].table["bar_start"])
-    bar_end = bar + timedelta(seconds=10)
+    bar_end = bar + timedelta(seconds=int(etl["bar_seconds"]))
     marks = [
         ("Evento en Coinbase", f"{event:%H:%M:%S.%f} UTC", "campo time del payload"),
         ("Recibido y en el diario", f"{received:%H:%M:%S.%f} UTC", f"+{(received - event).total_seconds() * 1000:.1f} ms"),
@@ -137,18 +137,23 @@ def _verified() -> None:
             ui.banner(_prose(sec[5].prose), "hist")
     else:
         ret_bps = float(gold["log_return"]) * 1e4
+        counts = etl["counts"]
+        no_gaps = " (sin huecos de trade_id)" if float(gold["coverage"]) == 1.0 else ""
         with left:
             ui.html_block(
                 '<div class="cc-card"><div class="cc-label">Qué nos dice este evento</div><div class="cc-sub2" style="font-size:.92rem;line-height:1.55">'
-                f"Una <b>{'compra' if raw['side'] == 'buy' else 'venta'}</b> de {ui.esc(raw['last_size'])} BTC a "
+                # `side` se muestra crudo: su sentido (lado del taker o del maker) no se verificó.
+                f"Una operación con <code>side={ui.esc(raw['side'])}</code> de {ui.esc(raw['last_size'])} BTC a "
                 f"<b>{ui.esc(ui.fmt_price(raw['price']))}</b> cerró la barra de las {ui.esc(gold['bar_start'][11:])} UTC. "
-                f"Esa barra agrupó {ui.esc(gold['n_ticks'])} ticks con cobertura {ui.esc(gold['coverage'])} (sin huecos de trade_id) "
+                f"Esa barra agrupó {ui.esc(gold['n_ticks'])} ticks con cobertura {ui.esc(gold['coverage'])}{no_gaps} "
                 f"y cerró {ret_bps:+.2f} bps frente a la anterior.<br><br>"
                 f"Ese retorno aporta el {metrics['share_var_pct']:.2f} % de la varianza con que se calcula la volatilidad de BTC (Q1), "
                 f"y en ese momento la SMA6 ({metrics['sma_fast']:,.2f}) estaba por debajo de la SMA18 ({metrics['sma_slow']:,.2f}): "
                 "régimen bajista en Q5.<br><br>"
                 "El mismo texto de Coinbase (<code>raw</code>) está en el diario y en Cassandra carácter por carácter; "
-                "silver solo tipa y enriquece, y gold agrega sin rellenar.</div></div>"
+                f"silver tipa, deduplica, marca banderas y enriquece (en esta captura: "
+                f"{counts['duplicates_removed']} duplicados, {counts['quarantine']} en cuarentena), "
+                "y gold agrega sin rellenar.</div></div>"
             )
         with right:
             ui.banner(
@@ -184,7 +189,7 @@ def _explorer() -> None:
         "<b>Calculado por el tablero</b> a partir del diario local, Cassandra (lectura puntual "
         "con la clave primaria completa) y los archivos de <code>results/</code>. No forma parte de "
         "la evidencia verificada; la referencia es la traza de <code>docs/TRACE.md</code>. Solo "
-        "eventos de la captura <code>collect-20261123T184518Z</code>.",
+        f"eventos de la captura <code>{ui.esc(runtime.capture().run_id)}</code>.",
         "warn",
     )
     cap = runtime.capture()
@@ -201,7 +206,9 @@ def _explorer() -> None:
                 st.session_state["tr_product"], st.session_state["tr_tid"] = product, tid
                 st.session_state["tr_last"] = (product, tid)
     st.session_state.setdefault("tr_product", "BTC-USD")
-    st.session_state.setdefault("tr_tid", 1144508450)
+    st.session_state.setdefault(
+        "tr_tid", int(json.loads(runtime.trace_sections()[1].code)["trade_id"])
+    )
     with st.form("trace_form", border=False):
         c1, c2, c3 = st.columns([1, 1.4, 0.8])
         product = c1.selectbox("Producto", data.PRODUCTS, key="tr_product")

@@ -11,8 +11,8 @@ from datetime import UTC, datetime
 import plotly.graph_objects as go
 import streamlit as st
 
+from dashboard import claims, data, live, runtime
 from dashboard import components as ui
-from dashboard import data, live, runtime
 
 STATE_STYLE = {
     # estado: (relleno, borde, texto, guion del borde)
@@ -25,6 +25,9 @@ STATE_STYLE = {
     "tcp-only": ("none", ui.WARN, live.NODE_TEXT["tcp-only"], "2 2"),
     "no-tcp": ("none", ui.CRIT, live.NODE_TEXT["no-tcp"], "4 3"),
 }
+
+
+RF_TEXT = f"RF={data.REPLICATION_FACTOR} · LOCAL_QUORUM necesita {data.QUORUM} de {data.REPLICATION_FACTOR}"
 
 
 def ring_svg(
@@ -82,13 +85,9 @@ def ring_svg(
             "✓ hay quórum, se escribe" if ok else "✗ sin quórum, las escrituras fallan"
         )
         color = "var(--good-ink)" if ok else "var(--crit-ink)"
-        meter = "RF=3 · LOCAL_QUORUM necesita 2 de 3"
+        meter = RF_TEXT
     else:
-        verdict, color, meter = (
-            "quórum sin verificar",
-            "var(--muted)",
-            "RF=3 · LOCAL_QUORUM necesita 2 de 3",
-        )
+        verdict, color, meter = "quórum sin verificar", "var(--muted)", RF_TEXT
     bars = "".join(
         f'<span class="{"on" if known and i < up else ""}"></span>'
         for i in range(data.REPLICATION_FACTOR)
@@ -128,9 +127,10 @@ def _cluster_now() -> None:
         with right:
             ui.banner(
                 "<b>Estado actual no consultado.</b> En modo grabado el tablero no toca la red. "
-                "La topología es la de <code>compose.yaml</code>: 3 nodos Cassandra 5.0.9 en "
-                "<code>dc1</code>, keyspace <code>crypto</code> con NetworkTopologyStrategy "
-                "<code>dc1:3</code>.",
+                "Topología: 3 nodos en <code>dc1</code> (<code>compose.yaml</code>), keyspace "
+                "<code>crypto</code> con NetworkTopologyStrategy <code>dc1:3</code> "
+                "(<code>cql/schema.cql</code>), Cassandra 5.0.9 según "
+                "<code>evidence/cassandra_distribution.txt</code>.",
                 "hist",
             )
         return
@@ -186,6 +186,13 @@ def _cluster_now() -> None:
         )
 
 
+def _exp2_pending() -> int | None:
+    """Pendientes del último contador registrado en el experimento de dos nodos caídos."""
+    exp = next((e for k, e in runtime.experiments().items() if "dos nodos" in k), None)
+    last = next((s for s in reversed(exp.steps) if s.counters), None) if exp else None
+    return last.counters["pending"] if last else None
+
+
 def _flow(cap: data.Capture) -> None:
     st.markdown("### Flujo de ingesta: el diario va primero")
     _, snap = runtime.current()
@@ -203,13 +210,14 @@ def _flow(cap: data.Capture) -> None:
         if row
         else ""
     )
+    replay_text = claims.reconcile_claims(runtime.reconcile(), _exp2_pending())["flow"]
     steps = [
         ("Coinbase Exchange", "WebSocket ticker + heartbeat", f"{cap.events_per_second:.1f} ev/s · {cap.reconnects} reconexiones", False),
         ("Colector", "valida decimales, tiempo y trade_id", f"{cap.gaps} huecos · {cap.duplicates} duplicados", False),
-        ("Diario NDJSON", "append + fsync ~1 s, antes de encolar", f"{ui.fmt_int(cap.journal_lines)} líneas", True),
+        ("Diario NDJSON", "append antes de encolar · fsync cada ~1 s", f"{ui.fmt_int(cap.journal_lines)} líneas", True),
         ("Cola acotada", "límite 10 000", f"máx. observada {cap.max_queue_depth}", False),
         ("Cassandra ×3", "INSERT idempotente · LOCAL_QUORUM", f"p50 {cap.write_latency_ms['p50']:.1f} ms · p99 {cap.write_latency_ms['p99']:.1f} ms", False),
-        ("cb reconcile / replay", "diario vs Cassandra", f"{cap.pending_for_replay} recuperados por replay", True),
+        ("cb reconcile / replay", "diario vs Cassandra", replay_text, True),
     ]  # fmt: skip
     cells = []
     for i, (t, d, m, hl) in enumerate(steps):
@@ -220,37 +228,42 @@ def _flow(cap: data.Capture) -> None:
             f'<div class="d">{ui.esc(d)}</div><div class="m">{ui.esc(m)}</div></div>'
         )
     ui.html_block(f'<div class="cc-flow">{"".join(cells)}</div>')
-    note = ui.source_note(data.rel(data.CAPTURE_REPORT))
+    note = ui.source_note(
+        f"{data.rel(data.CAPTURE_REPORT)} · evidence/reconcile_capture_before_replay.json → "
+        "evidence/reconcile_capture.json"
+    )
     if live_m:
         note += f" · <b>collector_status</b>: {ui.esc(live_m)} · run {ui.esc(row.get('run_id'))}"
     ui.html_block(f'<div class="cc-src">{note}</div>')
 
 
 NARRATIVE = {
-    ("Experimento 1 · un nodo caído", "baseline"): "Tres nodos arriba. La ingesta escribe a LOCAL_QUORUM sin pendientes.",
+    ("Experimento 1 · un nodo caído", "baseline"): "Antes de la falla. El contador muestra la ingesta al día, sin pendientes.",
     ("Experimento 1 · un nodo caído", "stop"): "Se detiene un nodo. `nodetool status` lo marca DN; quedan 2 de 3 réplicas.",
     ("Experimento 1 · un nodo caído", "during"): "Con 2 de 3 nodos el quórum (2) se alcanza: las escrituras siguen, 0 pendientes y 0 reintentos.",
     ("Experimento 1 · un nodo caído", "start"): "Se arranca de nuevo el nodo detenido; la ingesta sigue sin pendientes.",
     ("Experimento 1 · un nodo caído", "healthy"): "El nodo regresa a UN.",
     ("Experimento 1 · un nodo caído", "repair"): "`nodetool repair --full` sincroniza las réplicas. La ingesta nunca se detuvo.",
-    ("Experimento 2 · dos nodos caídos", "baseline"): "Tres nodos arriba, 0 pendientes.",
+    ("Experimento 2 · dos nodos caídos", "baseline"): "Antes de la falla: el contador muestra 0 pendientes.",
     ("Experimento 2 · dos nodos caídos", "stop"): "Se detienen dos nodos: queda 1 réplica y LOCAL_QUORUM (2) es inalcanzable.",
     ("Experimento 2 · dos nodos caídos", "during"): "Las escrituras fallan tras reintentos. El lector no se bloquea: sigue recibiendo y anotando en el diario.",
     ("Experimento 2 · dos nodos caídos", "start"): "Se arrancan los dos nodos.",
-    ("Experimento 2 · dos nodos caídos", "healthy"): "Nodos sanos de nuevo. 960 tickers quedaron pendientes: están en el diario, no en Cassandra.",
-    ("Experimento 2 · dos nodos caídos", "repair"): "Repair de anti-entropía. Los 960 pendientes se recuperan después con `cb replay` (ver abajo).",
+    ("Experimento 2 · dos nodos caídos", "healthy"): "Nodos sanos de nuevo. Los pendientes del contador están en el diario, no en Cassandra.",
+    ("Experimento 2 · dos nodos caídos", "repair"): "Repair de anti-entropía. Los pendientes se recuperan después con `cb replay` (ver la reconciliación).",
 }  # fmt: skip
 
 
 def _walkthrough() -> None:
     st.markdown("### Experimentos de falla controlada")
+    experiments = runtime.experiments()
+    first = next((s.at for e in experiments.values() for s in e.steps if s.at), None)
+    day = f"{first:%Y-%m-%d}, " if first else ""
     ui.banner(
-        "<b>HISTÓRICO · 2026-11-23, durante la captura real.</b> Estos pasos reproducen el registro "
+        f"<b>HISTÓRICO · {day}durante la captura real.</b> Estos pasos reproducen el registro "
         "de <code>evidence/</code>; no está ocurriendo una falla ahora. Los tres nodos comparten un "
         "solo host Docker: se prueba el comportamiento del quórum, no la tolerancia a fallas de hardware.",
         "hist",
     )
-    experiments = runtime.experiments()
     name = st.segmented_control(
         "Experimento", list(experiments), default=next(iter(experiments)), key="exp_name"
     ) or next(iter(experiments))
@@ -282,7 +295,8 @@ def _walkthrough() -> None:
             if step.at
             else "sin marca de tiempo en el registro"
         )
-        ui.html_block(ring_svg(step.node_state, caption=f"HISTÓRICO · {when}"))
+        basis = claims.step_basis(step.nodetool, step.kind)
+        ui.html_block(ring_svg(step.node_state, caption=f"HISTÓRICO · {when} · nodos: {basis}"))
     with mid:
         # Contador vigente en este paso: el último registrado hasta aquí.
         last = next((s for s in reversed(exp.steps[: i + 1]) if s.counters), None)
@@ -345,29 +359,15 @@ def _walkthrough() -> None:
 def _reconcile() -> None:
     st.markdown("### Reconciliación: diario vs Cassandra")
     rec = runtime.reconcile()
-    total_before = int(rec["missing_before"].sum())
-    total_after = int(rec["missing_after"].sum())
+    k = claims.reconcile_claims(rec, _exp2_pending())
     c1, c2, c3 = st.columns(3)
-    c1.markdown(
-        ui.kpi("Tickers únicos en el diario", ui.fmt_int(rec["journal"].sum())),
-        unsafe_allow_html=True,
-    )
+    c1.markdown(ui.kpi("Tickers únicos en el diario", k["journal"]), unsafe_allow_html=True)
     c2.markdown(
-        ui.kpi(
-            "Faltantes antes del replay",
-            ui.fmt_int(total_before),
-            "= pendientes del experimento 2",
-            value_class="cc-down",
-        ),
+        ui.kpi("Faltantes antes del replay", k["before"], k["before_sub"], value_class="cc-down"),
         unsafe_allow_html=True,
     )
     c3.markdown(
-        ui.kpi(
-            "Faltantes después de cb replay",
-            ui.fmt_int(total_after),
-            "16 266 = 16 266 por producto",
-            value_class="cc-up",
-        ),
+        ui.kpi("Faltantes después de cb replay", k["after"], k["after_sub"], value_class="cc-up"),
         unsafe_allow_html=True,
     )
     fig = go.Figure()

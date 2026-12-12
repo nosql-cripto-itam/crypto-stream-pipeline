@@ -63,20 +63,24 @@ def header() -> None:
 
 
 def sidebar() -> None:
+    try:
+        capture_day = f" del {runtime.capture().start:%Y-%m-%d}"
+    except Exception:  # la leyenda no depende de que la evidencia cargue
+        capture_day = ""
     with st.sidebar:
         st.toggle(
             "Forzar modo grabado",
             key=runtime.FORCE_KEY,
-            help="Ignora Cassandra y muestra solo evidencia histórica versionada. "
-            "Útil si la infraestructura falla antes de presentar.",
+            help="No consulta Cassandra ni la red: usa la evidencia versionada y, si existe, el "
+            "diario local. Útil si la infraestructura falla antes de presentar.",
         )
         ui.html_block(
             '<div class="cc-label" style="margin-top:14px">Cómo leer las etiquetas</div>'
             '<div class="cc-legend">'
-            f'<div>{ui.pill("live", "EN VIVO")}<div class="d">estado del colector ≤15 s y ticks ≤30 s</div></div>'
-            f'<div>{ui.pill("connected", "CONECTADO")}<div class="d">Cassandra responde, el colector no escribe</div></div>'
-            f'<div>{ui.pill("recorded", "HISTÓRICO / GRABADO")}<div class="d">evidencia de la captura del 2026-11-23</div></div>'
-            f'<div>{ui.pill("verified", "VERIFICADO")}<div class="d">docs/VERIFICATION.md y docs/TRACE.md</div></div>'
+            f'<div>{ui.pill("live", "EN VIVO")}<div class="d">colector ≤15 s, ticks ≤30 s de esa corrida y lectura actual correcta</div></div>'
+            f'<div>{ui.pill("connected", "CONECTADO")}<div class="d">Cassandra responde, pero falta una señal de EN VIVO (colector, ticks o lectura actual)</div></div>'
+            f'<div>{ui.pill("recorded", "HISTÓRICO / GRABADO")}<div class="d">evidencia versionada de la captura{capture_day}</div></div>'
+            f'<div>{ui.pill("verified", "VERIFICADO")}<div class="d">traza de docs/TRACE.md</div></div>'
             "</div>"
         )
         ui.html_block(

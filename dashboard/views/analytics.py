@@ -9,13 +9,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from dashboard import claims, data, runtime
 from dashboard import components as ui
-from dashboard import data, runtime
-
-LIMIT = (
-    "Ventana de 12 min de un solo día (barras de 10 s): las cifras describen esta captura, "
-    "no un régimen de mercado."
-)
 
 
 def _caption(path: str, extra: str = "") -> None:
@@ -50,8 +45,7 @@ def _layers() -> None:
     ui.html_block(
         '<div class="cc-sub2" style="margin-top:8px">Banderas de calidad en silver: '
         + " · ".join(f"<code>{ui.esc(k)}</code> = {v}" for k, v in flags.items())
-        + f". Fuera del análisis: {counts['bronze_all_runs'] - counts['bronze']} filas de otras corridas "
-        "(humo y la fila de prueba <code>ZZTEST-USD</code>).</div>"
+        + f". {ui.esc(claims.outside_rows(etl))}</div>"
     )
     by = counts["silver_by_product"]
     fig = go.Figure(
@@ -103,11 +97,8 @@ def _q1() -> None:
     fig.update_traces(cliponaxis=False, textfont=dict(color=ui.INK_2))
     fig.update_yaxes(title=dict(text="σ de retornos de 10 s (bps)", font=dict(size=11)))
     ui.chart(fig)
-    ui.banner(
-        "La columna anualizada (√(segundos por año / 10) × σ) es <b>solo ilustrativa</b>: extrapola "
-        "minutos a un año suponiendo retornos i.i.d. DOGE tiene n=29 porque cotiza poco.",
-        "warn",
-    )
+    meta = data.load_json(data.RESULTS / "analytics_meta.json")
+    ui.banner(ui.esc(claims.q1_note(q1, meta)), "warn")
     _caption("results/q1_volatility.csv")
 
 
@@ -152,12 +143,7 @@ def _q2() -> None:
     with left:
         ui.chart(fig)
     with right:
-        ui.banner(
-            "BTC–ETH es el par más correlacionado (0.83). Los pares con DOGE usan solo n=29 barras: "
-            "su error es amplio. A 10 s aparece el <b>efecto Epps</b> (correlación subestimada en "
-            "frecuencias altas).",
-            "gold",
-        )
+        ui.banner(ui.esc(claims.q2_note(corr, pair_n)), "gold")
         _caption("results/q2_correlation.csv · results/q2_pair_n.csv")
 
 
@@ -186,25 +172,21 @@ def _q3() -> None:
         )  # fmt: skip
     ui.style_fig(fig, height=360, legend=True)
     fig.update_xaxes(tickformat="%H:%M", hoverformat="%H:%M:%S UTC")
-    fig.update_yaxes(range=[-3.6, 3.6], title=dict(text="z", font=dict(size=11)))
+    fig.update_yaxes(
+        range=claims.q3_range(z["z"].dropna(), meta["threshold"]),
+        title=dict(text="z", font=dict(size=11)),
+    )
     ui.chart(fig)
-    worst = by.loc[by["max_abs_z"].idxmax()]
-    total = int(by["n_abs_z_gt_3"].sum())
+    k = claims.q3_kpis(by, meta)
     c1, c2, c3 = st.columns(3)
-    c1.markdown(ui.kpi("Eventos |z| > 3", str(total), "en los 5 activos"), unsafe_allow_html=True)
-    c2.markdown(
-        ui.kpi("Máximo |z|", f"{worst['max_abs_z']:.2f}", worst["product_id"]),
-        unsafe_allow_html=True,
+    c1.markdown(
+        ui.kpi(k["events_label"], k["events_value"], k["events_sub"]), unsafe_allow_html=True
     )
+    c2.markdown(ui.kpi("Máximo |z|", k["max_value"], k["max_sub"]), unsafe_allow_html=True)
     c3.markdown(
-        ui.kpi("Retornos evaluados", ui.fmt_int(by["n_scored"].sum()), "DOGE: 9 (pocos datos)"),
-        unsafe_allow_html=True,
+        ui.kpi("Retornos evaluados", k["scored_value"], k["scored_sub"]), unsafe_allow_html=True
     )
-    ui.banner(
-        "Resultado negativo legítimo: en esta ventana tranquila no hubo movimientos abruptos. "
-        "El detector evaluó cada retorno con al menos 20 previos; no se inventan alertas.",
-        "hist",
-    )
+    ui.banner(ui.esc(claims.q3_note(by, meta)), "hist")
     _caption("results/q3_zscore_series.csv · results/q3_abrupt_by_product.csv")
 
 
@@ -247,16 +229,9 @@ def _q4() -> None:
         fig.update_xaxes(title=dict(text="σ de retornos de 10 s (bps)", font=dict(size=11)))
         fig.update_yaxes(title=dict(text="spread mediano (bps)", font=dict(size=11)))
         ui.chart(fig)
-    btc = q4.set_index("product_id").loc["BTC-USD"]
-    btc_close = runtime.bars().query("product_id == 'BTC-USD'")["close"].dropna().iloc[-1]
-    usd = btc["median_bps"] * 1e-4 * float(btc_close)
-    ui.banner(
-        f"BTC tiene el spread más ajustado: mediana {btc['median_bps']:.4f} bps, unos "
-        f"{usd:.2f} USD sobre un precio de ~{float(btc_close):,.0f} USD. "
-        "La relación spread–volatilidad entre activos es descriptiva: n = 5.",
-        "gold",
-    )
-    _caption("results/q4_spread_vs_vol.csv")
+    closes = data.market_summary(runtime.bars()).set_index("product_id")["last_close"].to_dict()
+    ui.banner(ui.esc(claims.q4_note(q4, closes)), "gold")
+    _caption("results/q4_spread_vs_vol.csv", "equivalente en USD: results/bars_10s.csv")
 
 
 def regime_runs(regime, meta_bar_s: int = 10) -> list[tuple]:
@@ -275,7 +250,8 @@ def regime_runs(regime, meta_bar_s: int = 10) -> list[tuple]:
 def _q5() -> None:
     ma = runtime.series("q5_ma_series.csv")
     cross = runtime.csv("q5_crossovers.csv").set_index("product_id")
-    meta = data.load_json(data.RESULTS / "analytics_meta.json")["q5"]
+    full_meta = data.load_json(data.RESULTS / "analytics_meta.json")
+    meta = full_meta["q5"]
     st.markdown(
         f"**Regímenes por medias móviles.** SMA{meta['fast']} vs SMA{meta['slow']} sobre cierres de 10 s: "
         "rápida sobre lenta = régimen alcista; cada cruce es un cambio de régimen."
@@ -290,7 +266,7 @@ def _q5() -> None:
     regime = sub.dropna(subset=["regime_sma"])
     # Bandas de régimen: cada tramo va del inicio de su primera barra al inicio del siguiente
     # tramo (o al fin de la última barra), así un régimen de una sola barra también se ve.
-    for x0, x1, sign in regime_runs(regime, meta_bar_s=10):
+    for x0, x1, sign in regime_runs(regime, meta_bar_s=int(full_meta["bar_seconds"])):
         fig.add_vrect(
             x0=x0, x1=x1, line_width=0, layer="below",
             fillcolor="rgba(12,163,12,0.08)" if sign > 0 else "rgba(208,59,59,0.08)",
@@ -341,11 +317,13 @@ def _q5() -> None:
 
 def render() -> None:
     st.markdown("## Analítica Spark")
-    ui.banner(
-        f"<b>HISTÓRICO.</b> Resultados de Spark 3.5.8 sobre la captura del 2026-11-23, leídos tal cual "
-        f"de <code>results/</code>. {LIMIT}",
-        "hist",
-    )
+    with ui.guard("Resumen ETL"):
+        etl = runtime.etl_summary()
+        ui.banner(
+            f"<b>HISTÓRICO.</b> {ui.esc(claims.analytics_banner(etl))} "
+            f"{ui.esc(claims.analytics_limit(etl))}",
+            "hist",
+        )
     tabs = st.tabs(
         [
             "Capas",

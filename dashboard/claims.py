@@ -1,0 +1,192 @@
+"""Frases con cifras que el tablero afirma, derivadas de `results/` y `evidence/`.
+
+Cada función recibe los datos ya cargados y devuelve texto plano (sin HTML): las vistas solo lo
+colocan. Así una cifra no puede quedar escrita a mano y desfasada de su fuente, y las pruebas fijan
+qué se afirma con qué dato (`tests/dashboard/test_claims.py`).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import pandas as pd
+
+
+def short(product: str) -> str:
+    return product.split("-")[0]
+
+
+def fmt_int(value: int | float) -> str:
+    return f"{int(value):,}".replace(",", " ")
+
+
+def span_text(seconds: float) -> str:
+    """Duración legible: «12 min», «11 min 40 s», «45 s»."""
+    total = round(seconds)
+    minutes, secs = divmod(total, 60)
+    if not minutes:
+        return f"{secs} s"
+    return f"{minutes} min" if not secs else f"{minutes} min {secs} s"
+
+
+# --- Analítica (results/) ---------------------------------------------------------------------
+
+
+def window_text(etl: dict) -> tuple[datetime, float]:
+    """Inicio y duración (s) de la ventana de eventos que leyó Spark."""
+    window = etl["event_time_window_utc"]
+    start = datetime.fromisoformat(window["min"])
+    end = datetime.fromisoformat(window["max"])
+    return start, (end - start).total_seconds()
+
+
+def analytics_banner(etl: dict) -> str:
+    start, _ = window_text(etl)
+    return (
+        f"Resultados de Spark {etl['spark_version']} sobre la captura del {start:%Y-%m-%d}, "
+        "leídos tal cual de results/."
+    )
+
+
+def analytics_limit(etl: dict) -> str:
+    _, seconds = window_text(etl)
+    return (
+        f"Ventana de {span_text(seconds)} de un solo día (barras de {etl['bar_seconds']} s): "
+        "las cifras describen esta captura, no un régimen de mercado."
+    )
+
+
+def outside_rows(etl: dict) -> str:
+    """Filas leídas de Cassandra que no son de la captura analizada, por corrida."""
+    others = {
+        run: n
+        for run, n in etl["rows_by_ingest_run_in_source"].items()
+        if run != etl["ingest_run_id"]
+    }
+    if not others:
+        return "Todas las filas leídas son de la captura analizada."
+    parts = [f"{fmt_int(n)} de {run}" for run, n in sorted(others.items(), key=lambda kv: -kv[1])]
+    return f"Fuera del análisis: {fmt_int(sum(others.values()))} filas de otras corridas ({', '.join(parts)})."
+
+
+def thinnest(frame: pd.DataFrame, column: str) -> tuple[str, int]:
+    row = frame.loc[frame[column].idxmin()]
+    return str(row["product_id"]), int(row[column])
+
+
+def q1_note(q1: pd.DataFrame, meta: dict) -> str:
+    product, n = thinnest(q1, "n_returns")
+    return (
+        f"La columna anualizada (√(segundos por año / {meta['bar_seconds']}) × σ) es solo "
+        f"ilustrativa: extrapola minutos a un año suponiendo retornos i.i.d. {short(product)} "
+        f"tiene n = {n} retornos porque cotiza poco."
+    )
+
+
+def q2_note(corr: pd.DataFrame, pair_n: pd.DataFrame) -> str:
+    """Par más correlacionado (fuera de la diagonal) y el par con menos observaciones."""
+    order = list(corr.index)
+    pairs = [(a, b) for i, a in enumerate(order) for b in order[i + 1 :]]
+    best = max(pairs, key=lambda ab: corr.loc[ab[0], ab[1]])
+    worst_n = min(pairs, key=lambda ab: pair_n.loc[ab[0], ab[1]])
+    n_min = int(pair_n.loc[worst_n[0], worst_n[1]])
+    n_max = int(max(pair_n.loc[a, b] for a, b in pairs))
+    thin = [p for p in order if all(pair_n.loc[p, q] == n_min for q in order if q != p)]
+    who = f"Los pares con {short(thin[0])}" if thin else "El par con menos datos"
+    return (
+        f"{short(best[0])}–{short(best[1])} es el par más correlacionado "
+        f"({corr.loc[best[0], best[1]]:.2f}, n = {int(pair_n.loc[best[0], best[1]])}). "
+        f"{who} usan solo n = {n_min} barras (frente a {n_max}): su error es amplio. "
+        "A 10 s el efecto Epps tiende a subestimar la correlación; no se midió a otras frecuencias."
+    )
+
+
+def q3_kpis(by: pd.DataFrame, meta: dict) -> dict[str, str]:
+    threshold = f"{meta['threshold']:g}"
+    total = int(by["n_abs_z_gt_3"].sum())
+    worst = by.loc[by["max_abs_z"].idxmax()]
+    product, n = thinnest(by, "n_scored")
+    return {
+        "events_label": f"Eventos |z| > {threshold}",
+        "events_value": str(total),
+        "events_sub": f"en los {len(by)} activos",
+        "max_value": f"{worst['max_abs_z']:.2f}",
+        "max_sub": str(worst["product_id"]),
+        "scored_value": fmt_int(by["n_scored"].sum()),
+        "scored_sub": f"{short(product)}: {n} (pocos datos)",
+    }
+
+
+def q3_note(by: pd.DataFrame, meta: dict) -> str:
+    total = int(by["n_abs_z_gt_3"].sum())
+    threshold = f"{meta['threshold']:g}"
+    if total == 0:
+        return (
+            f"Resultado negativo legítimo: ningún retorno superó |z| > {threshold} frente a sus "
+            f"{meta['window_rows']} retornos previos en esta ventana. Cada retorno se evaluó con al "
+            f"menos {meta['min_obs']} previos; no se inventan alertas."
+        )
+    return (
+        f"{total} retornos superaron |z| > {threshold} frente a sus {meta['window_rows']} retornos "
+        f"previos (mínimo {meta['min_obs']} previos por evaluación)."
+    )
+
+
+def q3_range(z: pd.Series, threshold: float) -> tuple[float, float]:
+    """Rango simétrico del eje: siempre muestra el umbral y nunca recorta un z observado."""
+    top = max(threshold * 1.2, 1.1 * float(z.abs().max()) if len(z) else 0.0)
+    return -top, top
+
+
+def q4_note(q4: pd.DataFrame, last_close: dict[str, float]) -> str:
+    row = q4.loc[q4["median_bps"].idxmin()]
+    product = str(row["product_id"])
+    text = f"{short(product)} tiene el spread más ajustado: mediana {row['median_bps']:.4f} bps."
+    close = last_close.get(product)
+    if close:
+        usd = row["median_bps"] * 1e-4 * close
+        text += (
+            f" Sobre su último cierre (~{close:,.0f} USD) equivale a unos {usd:.2f} USD "
+            "(aproximación calculada por el tablero)."
+        )
+    return text + f" La relación spread–volatilidad entre activos es descriptiva: n = {len(q4)}."
+
+
+# --- Resiliencia (evidence/) ------------------------------------------------------------------
+
+
+def reconcile_claims(rec: pd.DataFrame, exp2_pending: int | None) -> dict[str, str]:
+    """Subtítulos de la reconciliación: cada igualdad se afirma solo si los datos la cumplen."""
+    before = int(rec["missing_before"].sum())
+    after = int(rec["missing_after"].sum())
+    journal = int(rec["journal"].sum())
+    cassandra_after = int(rec["cassandra_after"].sum())
+    if exp2_pending is None:
+        before_sub = "pendientes registrados en el diario"
+    elif exp2_pending == before:
+        before_sub = "= pendientes al final del experimento 2"
+    else:
+        before_sub = f"el experimento 2 terminó con {fmt_int(exp2_pending)} pendientes"
+    matches = bool((rec["cassandra_after"] == rec["journal"]).all())
+    after_sub = (
+        f"diario {fmt_int(journal)} = Cassandra {fmt_int(cassandra_after)} en los {len(rec)} productos"
+        if matches
+        else f"diario {fmt_int(journal)} · Cassandra {fmt_int(cassandra_after)}"
+    )
+    return {
+        "before": fmt_int(before),
+        "before_sub": before_sub,
+        "after": fmt_int(after),
+        "after_sub": after_sub,
+        "journal": fmt_int(journal),
+        "flow": f"{fmt_int(before)} pendientes → {fmt_int(after)} tras replay",
+    }
+
+
+def step_basis(nodetool: list, kind: str) -> str:
+    """De dónde sale el estado de los nodos en un paso del experimento."""
+    if nodetool:
+        return "nodetool status en este paso"
+    if kind in ("stop", "start"):
+        return "según el comando docker de este paso"
+    return "sin nodetool en este paso: estado supuesto a partir del paso anterior"

@@ -251,6 +251,7 @@ class Capture:
     events_per_second: float
     by_product: dict[str, int]
     trade_id_range: dict[str, tuple[int, int]]
+    gaps_by_product: dict[str, int]
     gaps: int
     duplicates: int
     reconnects: int
@@ -264,6 +265,12 @@ def load_capture() -> Capture:
     """Resumen de la captura real de 12 min (colector + ETL), desde la evidencia versionada."""
     report = load_json(CAPTURE_REPORT)
     etl = load_json(RESULTS / "etl_summary.json")
+    # El resumen junta dos fuentes: solo tiene sentido si ambas hablan de la misma corrida.
+    if report.get("run_id") != etl.get("ingest_run_id"):
+        raise SourceMissing(
+            f"{rel(CAPTURE_REPORT)} es de {report.get('run_id')!r} pero etl_summary.json "
+            f"analizó {etl.get('ingest_run_id')!r}"
+        )
     window = etl["event_time_window_utc"]
     continuity = report["stream"]["continuity_by_product"]
     ingestion = report["ingestion"]
@@ -279,6 +286,7 @@ def load_capture() -> Capture:
         trade_id_range={
             p: (c["first_trade_id"], c["last_trade_id"]) for p, c in continuity.items()
         },
+        gaps_by_product={p: c["gaps"] for p, c in continuity.items()},
         gaps=sum(c["gaps"] for c in continuity.values()),
         duplicates=sum(c["duplicates"] for c in continuity.values()),
         reconnects=report["connection"]["reconnects"],
@@ -290,7 +298,7 @@ def load_capture() -> Capture:
 
 
 def market_summary(bars: pd.DataFrame) -> pd.DataFrame:
-    """Por activo: último cierre, cambio en la ventana, spread mediano por barra y n de ticks.
+    """Por activo: primer y último cierre, cambio en la ventana, tramo cubierto y n de ticks.
 
     Es lectura directa de las barras gold: primer y último `close` no nulo, sin rellenar.
     """
@@ -305,6 +313,7 @@ def market_summary(bars: pd.DataFrame) -> pd.DataFrame:
                 "product_id": product,
                 "last_close": float(last["close"]),
                 "last_bar": last["bar_start"],
+                "first_bar": first["bar_start"],
                 "first_close": float(first["close"]),
                 "change_pct": (float(last["close"]) / float(first["close"]) - 1) * 100,
                 "n_ticks": int(sub["n_ticks"].sum()),
