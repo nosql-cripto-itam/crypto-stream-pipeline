@@ -1,0 +1,7 @@
+PASSED tests/integration/test_cassandra.py::test_roundtrip_preserva_decimales_y_es_idempotente
+PASSED tests/integration/test_cassandra.py::test_analytics_no_puede_escribir_ni_borrar
+PASSED tests/integration/test_cassandra.py::test_monitor_solo_lee_collector_status
+PASSED tests/integration/test_cassandra.py::test_ingest_no_puede_leer_ticks
+PASSED tests/integration/test_cassandra.py::test_sin_credenciales_o_superusuario_por_defecto_rechazado
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+5 passed, 1 skipped, 325 deselected in 2.89s

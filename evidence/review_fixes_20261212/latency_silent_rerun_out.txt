@@ -1,0 +1,8 @@
+# Re-medición a 036785a con el mismo script y las mismas condiciones que evidence/dashboard_latency_20261212/
+# CB_MONITOR_PASSWORD=solo-pruebas CB_ANALYTICS_PASSWORD=solo-pruebas uv run --locked --group dashboard python evidence/dashboard_latency_20261212/latency_silent.py "$PWD" old_data.py
+refresco 0: anterior 12.01 s · nuevo 1.00 s (conectando)
+refresco 1: anterior 12.01 s · nuevo 0.00 s (conectando)
+refresco 2: anterior 12.01 s · nuevo 0.00 s (conectando)
+refresco 3: anterior 12.01 s · nuevo 0.00 s (conectando)
+refresco 4: anterior 12.01 s · nuevo 0.00 s (conectando)
+refresco 5: anterior 12.01 s · nuevo 0.00 s (conectando)

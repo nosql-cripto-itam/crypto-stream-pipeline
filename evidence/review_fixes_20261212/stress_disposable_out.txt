@@ -1,0 +1,7 @@
+# env -u PYTHONPATH uv run --locked --group dashboard python evidence/review_fixes_20261212/stress_disposable.py 200   (clúster desechable, 2026-12-12 ~06:41 UTC)
+ciclos: 200 (reset cada 10)
+observe s: p50 0.014 · p95 0.180 · máx 0.211
+recent_ticks s: p50 0.008 · p95 0.011 · máx 0.026
+hilos: base 2 · máx durante 10 · mediana 10 · tras close 2
+close(wait_s=5) → True
+   200 × ok / filas
