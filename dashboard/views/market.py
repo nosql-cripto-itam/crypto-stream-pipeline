@@ -29,6 +29,22 @@ def _read_when(read_at: datetime | None, snap: live.LiveSnapshot, now: datetime)
     return when
 
 
+GAP_BREAK_S = 60.0
+
+
+def gap_broken(times: pd.Series, values: pd.Series) -> tuple[list, list]:
+    """Corta la línea donde no hubo ticks por más de GAP_BREAK_S: un hueco no es un precio plano."""
+    xs, ys, prev = [], [], None
+    for t, v in zip(times, values, strict=True):
+        if prev is not None and (t - prev).total_seconds() > GAP_BREAK_S:
+            xs.append(None)
+            ys.append(None)
+        xs.append(t)
+        ys.append(v)
+        prev = t
+    return xs, ys
+
+
 def _hex_rgba(color: str, alpha: float) -> str:
     r, g, b = (int(color[i : i + 2], 16) for i in (1, 3, 5))
     return f"rgba({r},{g},{b},{alpha})"
@@ -248,10 +264,11 @@ def _live_panel(product: str) -> None:
             if ticks.empty:
                 ui.unavailable("Ticks recientes", f"sin ticks de {product} en los últimos 15 min")
             else:
+                x, y = gap_broken(ticks["event_time"], ticks["price"].astype(float))
                 fig = go.Figure(
                     go.Scatter(
-                        x=ticks["event_time"],
-                        y=ticks["price"].astype(float),
+                        x=x,
+                        y=y,
                         mode="lines",
                         line=dict(color=ui.ASSET_COLORS[product], width=2, shape="hv"),
                         hovertemplate="%{y:$,.5~f}<extra></extra>",
@@ -278,7 +295,12 @@ def _live_panel(product: str) -> None:
 
 def render() -> None:
     st.markdown("## Mercado")
-    product = data.PRODUCTS[0]
+    product = st.session_state.get(SYMBOL_KEY) or data.PRODUCTS[0]
+    mode, _ = runtime.current()
+    live_first = mode.kind is not data.ModeKind.RECORDED
+    if live_first:  # con Cassandra respondiendo, lo actual abre la vista; la captura va después
+        _live_panel(product)
+        st.markdown("### Captura histórica")
     with ui.guard("Barras de la captura"):
         bars = runtime.bars()
         cap = runtime.capture()
@@ -313,7 +335,8 @@ def render() -> None:
             )
         with side:
             _asset_panel(bars, product, cap)
-    _live_panel(product)
+    if not live_first:
+        _live_panel(product)
 
 
 if __name__ == "__main__":  # Streamlit ejecuta cada página como script

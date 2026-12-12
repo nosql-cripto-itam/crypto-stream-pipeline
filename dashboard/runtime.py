@@ -165,7 +165,7 @@ def _live_snapshot() -> live.LiveSnapshot:
         return live.LiveSnapshot(
             fetched_at=datetime.now(UTC),
             probe=probe,
-            status_error="ningún puerto CQL responde en 127.0.0.1:19041–19043",
+            status_error=live.no_cql_text(),
             latest_error="ningún puerto CQL responde",
         )
     snap = live_client().observe(probe)

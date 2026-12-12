@@ -341,3 +341,20 @@ def test_ring_never_claims_impossible_quorum_from_client_signals():
     svg = ring_svg(states, live_verdict=("quórum sin verificar · x", None))
     assert "imposible" not in svg and "sin quórum" not in svg
     assert "1 de 3 nodos responden CQL a este tablero" in svg
+
+
+def test_unreachable_message_names_the_configured_hosts(monkeypatch):
+    monkeypatch.setenv("CB_CASSANDRA_HOSTS", "127.0.0.1:19041,127.0.0.1:19042,127.0.0.1:19043")
+    assert live.no_cql_text() == "ningún puerto CQL responde en 127.0.0.1:19041–19043"
+    monkeypatch.setenv("CB_CASSANDRA_HOSTS", "127.0.0.1:19141")
+    assert live.no_cql_text().endswith("127.0.0.1:19141")
+
+
+def test_recent_ticks_line_breaks_across_collector_gaps():
+    import pandas as pd
+    from dashboard.views.market import gap_broken
+
+    t0 = datetime(2026, 12, 12, 4, 44, tzinfo=UTC)
+    times = pd.Series([t0, t0 + timedelta(seconds=5), t0 + timedelta(minutes=10)])
+    xs, ys = gap_broken(times, pd.Series([1.0, 2.0, 3.0]))
+    assert ys == [1.0, 2.0, None, 3.0] and xs[2] is None

@@ -244,7 +244,7 @@ def snapshot_mode(snap: LiveSnapshot | None, now: datetime, *, forced: bool) -> 
         reason = (
             "abriendo sesión con Cassandra en segundo plano"
             if snap.connecting
-            else snap.status_error or "ningún puerto CQL responde en 127.0.0.1:19041–19043"
+            else snap.status_error or no_cql_text()
         )
     else:
         reason = ""
@@ -268,6 +268,20 @@ def snapshot_mode(snap: LiveSnapshot | None, now: datetime, *, forced: bool) -> 
 # ---------------------------------------------------------------------------------------------
 # Sondeo TCP (sin credenciales)
 # ---------------------------------------------------------------------------------------------
+
+
+def hosts_text() -> str:
+    """Los puntos de contacto configurados, para mensajes: «127.0.0.1:19041–19043»."""
+    hosts = config.hosts()
+    names = {h for h, _ in hosts}
+    ports = sorted(p for _, p in hosts)
+    if len(names) == 1 and len(ports) > 1 and ports == list(range(ports[0], ports[-1] + 1)):
+        return f"{next(iter(names))}:{ports[0]}–{ports[-1]}"
+    return ", ".join(f"{h}:{p}" for h, p in hosts)
+
+
+def no_cql_text() -> str:
+    return f"ningún puerto CQL responde en {hosts_text()}"
 
 
 def probe_nodes(timeout: float = PROBE_TIMEOUT_S) -> list[NodeProbe]:
