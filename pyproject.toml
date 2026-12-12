@@ -48,7 +48,10 @@ pythonpath = ["tests", "."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-    "integration: requiere el clúster Cassandra del proyecto levantado (docker compose)",
+    "integration: escribe y prueba permisos; SOLO contra el clúster desechable (compose.test.yaml)",
+    "live_readonly: lecturas de solo lectura contra el clúster académico (compose.yaml), si está arriba",
     "spark: se ejecuta dentro del contenedor Spark 3.5, no en el host",
 ]
-addopts = "-ra"
+# Por omisión, nada que dependa de un clúster: `-m integration` o `-m live_readonly` lo pide
+# explícitamente (el último `-m` de la línea de comandos sustituye a este).
+addopts = "-ra -m 'not integration and not live_readonly and not spark'"

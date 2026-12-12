@@ -77,3 +77,21 @@ def test_cola_llena_cuenta_pendiente_y_el_diario_conserva_todo(tmp_path: Path) -
     assert collector.overflow == 2 and collector.pending == 2  # nada se descarta en silencio
     lines = (tmp_path).glob("*.ndjson")
     assert sum(len(p.read_text().splitlines()) for p in lines) == 3
+
+
+def test_schema_replication_factor_is_three_unless_the_test_cluster_asks():
+    from coinbase_pipeline.ops import schema_statements
+
+    keyspace = next(s for s in schema_statements() if s.startswith("CREATE KEYSPACE"))
+    assert "'dc1': 3}" in keyspace
+    one = next(s for s in schema_statements("crypto", rf=1) if s.startswith("CREATE KEYSPACE"))
+    assert "'dc1': 1}" in one and "'dc1': 3" not in one
+
+
+def test_replication_and_node_defaults_are_the_academic_cluster(monkeypatch):
+    from coinbase_pipeline import config
+
+    monkeypatch.delenv("CB_REPLICATION_FACTOR", raising=False)
+    monkeypatch.delenv("CB_NODE_CONTAINERS", raising=False)
+    assert config.replication_factor() == 3
+    assert config.node_containers() == ["cb-cassandra-1", "cb-cassandra-2", "cb-cassandra-3"]

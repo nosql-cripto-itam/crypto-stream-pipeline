@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 DEFAULT_HOSTS = "127.0.0.1:19041,127.0.0.1:19042,127.0.0.1:19043"
+DEFAULT_NODE_CONTAINERS = "cb-cassandra-1,cb-cassandra-2,cb-cassandra-3"
 KEYSPACE = "crypto"
 LOAD_KEYSPACE = "crypto_load"
 
@@ -38,3 +39,20 @@ def credentials(role: str) -> tuple[str, str]:
     if not password:
         raise SystemExit(f"Falta {variable} (ver .env.example)")
     return f"cb_{role}", password
+
+
+def replication_factor() -> int:
+    """RF de `system_auth` y de los keyspaces del proyecto en dc1 (3 en el clúster propio).
+
+    Solo el clúster de pruebas aislado (un nodo, `compose.test.yaml`) usa otro valor.
+    """
+    value = int(os.environ.get("CB_REPLICATION_FACTOR", "3"))
+    if value < 1:
+        raise ValueError("CB_REPLICATION_FACTOR debe ser ≥ 1")
+    return value
+
+
+def node_containers() -> list[str]:
+    """Contenedores donde `setup-db` ejecuta `nodetool repair` durante el bootstrap."""
+    raw = os.environ.get("CB_NODE_CONTAINERS", DEFAULT_NODE_CONTAINERS)
+    return [name.strip() for name in raw.split(",") if name.strip()]
