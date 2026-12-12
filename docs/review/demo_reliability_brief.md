@@ -39,7 +39,7 @@ uv run python scripts/disposable_cluster.py up && uv run python scripts/disposab
 Dónde mirar con más cuidado:
 - `scripts/disposable_cluster.py`: `check_docker_env`, `verify_endpoint`, `container_problems`, `integration_verdict`, y el orden de `main`.
 - `dashboard/live.py`: el bucle de `recent_ticks`, `_start` con `_opening_at` y `_disposing`, y `close()` con la gráfica cancelada.
-- `tests/conftest.py`: la política por prueba y su límite declarado (un hilo tardío se juzga por la prueba en curso).
+- `tests/conftest.py`: la política por prueba y su límite declarado (un hilo tardío se juzga por la prueba en curso: falla si es simulada; si es `real_driver`, pasa hacia 127.0.0.1 fuera de los puertos prohibidos). Comandos viejos que mezclan pruebas reales y simuladas (`pytest -m "not integration"`) ahora salen con 4, a propósito.
 
 Sin verificar: el rechazo frente a un daemon remoto real; un `Cluster.shutdown()` real colgado. `evidence/review_fixes_20261212/identity_wait.py` corresponde a `1bb96bf` y no corre con la firma nueva (no se modificó). Incidente sin escritura: ver el README de la evidencia.
 

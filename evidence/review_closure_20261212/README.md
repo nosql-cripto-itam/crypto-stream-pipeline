@@ -19,6 +19,7 @@ Las salidas de `evidence/review_fixes_20261212/` (revisadas en `012b075`) no se 
 | `stress_out.txt` | `evidence/review_fixes_20261212/stress_disposable.py 200` sin cambios, dos corridas con el escritor sintético: 400 de 400 ciclos correctos; observe p95 0.177–0.190 s; `recent_ticks` p95 0.015 s; hilos máx. 11 (uno más que antes: el de la gráfica) → 2 tras `close`; `close(wait_s=5)` True. |
 | `browser_out.txt`, `na_count.py` | Chromium real con `bash scripts/dashboard.sh vivo` contra el clúster desechable: 11 de 11 muestras con cabecera = panel, EN VIVO; tarjetas con procedencia (BTC EN VIVO, ETH «corrida sin estado reciente (seed-B)», SOL «sin corrida registrada»); la gráfica «BTC-USD · últimos 15 min … EN VIVO»; Mercado y Analítica sin ningún panel «no disponible» (2 y 7 gráficas). |
 | `streamlit_stall/` | Qué termina un Streamlit con un hilo no daemon retenido: SIGINT ×2, SIGTERM y SIGQUIT no; SIGHUP (cerrar la terminal) sí. De ahí el texto de reinicio de R05. |
+| `preflight_out.txt` | `bash scripts/dashboard.sh revisar` sobre el código final: todas las fuentes OK, exit 0. |
 | `live_readonly_out.txt` | `pytest -m live_readonly` → 1 passed (lee el clúster académico; la saltada es el módulo de Spark). |
 | `academic_containers.txt` | Id y `StartedAt` de `cb-cassandra-1..3` antes de la ronda, antes de `up` y después de `down`: iguales (01:47:29Z). |
 
@@ -31,5 +32,8 @@ Una versión intermedia de `tests/unit/test_connection_guard.py` probaba que la 
 - El rechazo de un daemon remoto real no se probó (no se contacta un daemon no aprobado): solo con dobles y con variables heredadas que se rechazan antes de cualquier llamada a Docker.
 - Un `Cluster.shutdown()` real colgado no se pudo provocar: R05 se probó con dobles y la instrucción de reinicio con una app de Streamlit con un hilo retenido.
 - `evidence/review_fixes_20261212/identity_wait.py` corresponde a `1bb96bf` y ya no corre con la firma nueva de `_attempt_identity` / `wait_for_identity` (R03). No se modificó: es evidencia de esa ronda.
-- La barrera de R08 decide por la prueba en curso, no por el código que creó el hilo: un intento tardío durante otra prueba simulada se le atribuye a esa otra (y la hace fallar).
+- La barrera de R08 decide por la prueba en curso, no por el código que creó el hilo: un intento tardío durante otra prueba simulada se le atribuye a esa otra (y la hace fallar); durante una prueba `real_driver` pasa si va a 127.0.0.1 fuera de los puertos prohibidos (un puerto que nada atiende, en la práctica).
+- Comandos históricos que mezclan pruebas reales y simuladas (p. ej. `pytest -m "not integration"` de `docs/PLAN.md`, que incluye `live_readonly`) ahora se abortan con exit 4, a propósito.
+- El modo grabado en el navegador no se repitió en esta ronda (las vistas no cambiaron); `preflight_out.txt`: `dashboard.sh revisar` sobre el código final → «el modo grabado está listo», exit 0.
+- `git diff --check` suma 18 líneas con espacios finales en salidas crudas nuevas (`infra_out.txt` 17, de Docker Compose; `wrapper_old_vs_new_out.txt` 1); se conservan tal como salieron.
 - Las duraciones son del reloj monotónico de esta VM WSL2 (L15): relativas.

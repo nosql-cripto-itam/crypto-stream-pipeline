@@ -2,7 +2,7 @@
 
 `app.py` (en esta carpeta) deja un trabajador NO daemon de `ThreadPoolExecutor` esperando un evento que nunca llega, como un `Cluster.shutdown()` colgado en `LiveClient`.
 
-Corrida del 2026-12-12 (Streamlit 1.x del grupo `dashboard`, Python 3.12, WSL2):
+Corrida del 2026-12-12 (Streamlit 1.67.0 del grupo `dashboard`, Python 3.12, WSL2):
 
 ```
 env -u PYTHONPATH .venv/bin/python -m streamlit run <scratch>/app.py --server.address 127.0.0.1 --server.port 18599 --server.headless true &
