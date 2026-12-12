@@ -148,3 +148,79 @@ def test_unreachable_cluster_only_skips_outside_the_wrapper(monkeypatch):
     monkeypatch.delenv(STRICT_ENV, raising=False)
     with pytest.raises(pytest.skip.Exception):
         on_unreachable()
+
+
+# --- Un intento usa solo el tiempo que le queda (R03, dentro de `_attempt_identity`) -----------
+
+import types  # noqa: E402
+from typing import ClassVar  # noqa: E402
+
+from integration import conftest as guard  # noqa: E402
+
+
+class _ClusterDouble:
+    """`Cluster` del driver sin red: cada `connect()` consume tiempo del reloj falso."""
+
+    made: ClassVar[list[_ClusterDouble]] = []
+    plan: ClassVar[list[tuple[float, str]]] = []  # (segundos, "auth" | "ok") por credencial
+    clock: _Clock
+
+    def __init__(self, **kwargs):
+        self.kwargs, self.timeouts = kwargs, []
+        _ClusterDouble.made.append(self)
+
+    def connect(self):
+        from cassandra import AuthenticationFailed
+        from cassandra.cluster import NoHostAvailable
+
+        cost, outcome = _ClusterDouble.plan.pop(0)
+        self.clock.t += cost
+        if outcome == "auth":
+            raise NoHostAvailable("x", {"127.0.0.1:19141": AuthenticationFailed("credenciales")})
+        cluster = self
+
+        class _Session:
+            def execute(self, cql, timeout=None):
+                cluster.timeouts.append(timeout)
+                return types.SimpleNamespace(
+                    one=lambda: types.SimpleNamespace(cluster_name="cb-test-cluster")
+                )
+
+        return _Session()
+
+    def shutdown(self):
+        pass
+
+
+@pytest.fixture
+def driver_double(monkeypatch):
+    pytest.importorskip("cassandra")
+    import cassandra.cluster
+
+    clock = _Clock()
+    _ClusterDouble.made, _ClusterDouble.clock = [], clock
+    monkeypatch.setattr(cassandra.cluster, "Cluster", _ClusterDouble)
+    monkeypatch.setattr(guard, "time", types.SimpleNamespace(monotonic=clock))
+    return _ClusterDouble
+
+
+def test_each_connection_gets_only_the_remaining_time(driver_double):
+    driver_double.plan = [(3.0, "auth"), (0.5, "ok")]  # cb_admin aún no existe; cassandra sí
+    assert guard._attempt_identity(4.0) == "cb-test-cluster"
+    first, second = driver_double.made
+    assert first.kwargs["connect_timeout"] == first.kwargs["control_connection_timeout"] == 4.0
+    assert second.kwargs["connect_timeout"] == second.kwargs["control_connection_timeout"] == 1.0
+    assert second.timeouts == [pytest.approx(0.5)]  # la consulta, con lo que queda del plazo
+
+
+def test_connection_timeouts_never_exceed_the_driver_cap(driver_double):
+    driver_double.plan = [(0.1, "ok")]
+    guard._attempt_identity(30.0)
+    assert driver_double.made[0].kwargs["connect_timeout"] == 10.0
+
+
+def test_no_second_credential_once_the_time_is_spent(driver_double):
+    driver_double.plan = [(5.0, "auth"), (0.1, "ok")]
+    with pytest.raises(NotReady, match="se agotó el plazo"):
+        guard._attempt_identity(4.0)
+    assert len(driver_double.made) == 1  # no se construyó un segundo Cluster
