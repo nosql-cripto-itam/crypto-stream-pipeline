@@ -297,7 +297,6 @@ def test_credentials_are_checked_before_any_network_wait(monkeypatch):
     monkeypatch.setenv("CB_MONITOR_PASSWORD", "x")
     with silent_nodes() as hosts:
         monkeypatch.setenv("CB_CASSANDRA_HOSTS", hosts)
-        fake_credentials(monkeypatch)
         client = live.LiveClient(connect_timeout=0.3)
         try:
             snap = client.observe([], budget_s=0.5, connect_wait_s=0.3)
