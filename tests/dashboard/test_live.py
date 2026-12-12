@@ -390,7 +390,9 @@ def test_recent_ticks_line_breaks_across_collector_gaps():
 
 
 class NoHostAvailable(Exception):
-    pass
+    def __init__(self, message: str = "", errors: dict | None = None):
+        super().__init__(message)
+        self.errors = errors or {}
 
 
 class OperationTimedOut(Exception):
@@ -443,9 +445,11 @@ class FakeFuture:
 class FakeCluster:
     def __init__(self, shutdown_gate: threading.Event | None = None):
         self.gate, self.shutdowns = shutdown_gate, 0
+        self.entered = threading.Event()  # shutdown() empezó (aunque siga retenido por `gate`)
         self.metadata = type("M", (), {"all_hosts": staticmethod(lambda: [])})()
 
     def shutdown(self):
+        self.entered.set()
         if self.gate is not None:
             assert self.gate.wait(10)
         self.shutdowns += 1
@@ -533,6 +537,31 @@ def test_connection_opened_after_close_is_shut_down_not_published(monkeypatch):
     client.reset("analytics")
 
 
+def test_close_is_not_done_while_a_late_connection_is_still_shutting_down(monkeypatch):
+    """`close()` no informa «todo cerrado» mientras el driver de una apertura tardía sigue cerrando."""
+    fake_credentials(monkeypatch)
+    started, release, gate = threading.Event(), threading.Event(), threading.Event()
+    cluster = FakeCluster(shutdown_gate=gate)
+
+    def slow_connect(user, password):
+        started.set()
+        assert release.wait(5)
+        return cluster, FakeSession(cluster, {})
+
+    client = live.LiveClient(cooldown_s=0)
+    monkeypatch.setattr(client, "_connect", slow_connect)
+    opening = client._start("monitor")
+    assert started.wait(5)
+    assert client.close() is False
+    release.set()  # la apertura termina tarde y empieza a cerrar; su shutdown queda retenido
+    assert cluster.entered.wait(5)
+    assert client.close(wait_s=0.2) is False and cluster.shutdowns == 0
+    gate.set()
+    with contextlib.suppress(data.SourceMissing):
+        opening.result(timeout=5)
+    assert cluster.shutdowns == 1 and client.close(wait_s=1) is True
+
+
 def test_failed_read_does_not_wait_for_driver_shutdown(monkeypatch):
     """F04: el refresco no paga el shutdown del driver, y los cierres pendientes están acotados."""
     gate = threading.Event()
@@ -605,7 +634,8 @@ def test_repeated_refresh_stress_keeps_work_bounded(monkeypatch):
         time.sleep(0.2)
         threads, fds = _resources()
         assert threads <= baseline[0] + 1 and fds <= baseline[1] + 2
-        assert sum(t.name.startswith("cb-open") for t in threading.enumerate()) <= 2
+        # Los hilos de ESTE cliente (otros clientes de pruebas previas pueden seguir terminando).
+        assert len(client._executor._threads) <= len(client.ROLES)
     finally:
         assert client.close(wait_s=2) is True
     alive = [c for c in clusters if c.shutdowns == 0]
@@ -777,12 +807,42 @@ def test_quorum_read_survives_a_later_metadata_failure(monkeypatch, failing, err
         client.close(wait_s=1)
 
 
-def test_unavailable_on_the_replicated_read_is_a_negative_quorum_verdict(monkeypatch):
+@pytest.mark.parametrize(
+    ("error", "negative", "retired"),
+    [
+        (Unavailable(), True, False),
+        # Lo que entrega el driver real: la política por omisión reintenta un Unavailable en el
+        # siguiente host y, sin más hosts, lanza NoHostAvailable({host: Unavailable}).
+        (NoHostAvailable("sin hosts", {"h1": Unavailable()}), True, False),
+        (NoHostAvailable("sin hosts", {"h1": ConnectionShutdown()}), False, True),
+    ],
+    ids=["Unavailable", "NoHostAvailable(Unavailable)", "NoHostAvailable(ConnectionShutdown)"],
+)
+def test_unavailable_on_the_replicated_read_is_a_negative_quorum_verdict(
+    monkeypatch, error, negative, retired
+):
     cluster = FakeCluster()
-    session = FakeSession(cluster, {**_healthy_answers(), "collector_status": Unavailable()})
+    session = FakeSession(cluster, {**_healthy_answers(), "collector_status": error})
     client = _client_with(monkeypatch, {"monitor": (cluster, session)})
     try:
         snap = client.observe([], budget_s=1.0)
-        assert snap.status is None and snap.quorum.ok is False
+        assert snap.status is None
+        assert snap.quorum.ok is (False if negative else None)
+        # Quórum insuficiente no es una sesión rota: no se retira (sí con ConnectionShutdown).
+        assert (client._sessions.get("monitor") is not session) is retired
     finally:
         client.close(wait_s=1)
+
+
+def test_releasing_the_cached_client_closes_it(monkeypatch):
+    """F04: limpiar la caché de recursos cierra el cliente (on_release)."""
+    from dashboard import runtime
+
+    fake_credentials(monkeypatch)
+    runtime.live_client.clear()
+    client = runtime.live_client()
+    assert client._closed is False
+    runtime.live_client.clear()
+    assert client._closed is True
+    assert runtime.live_client() is not client  # el siguiente uso abre un cliente nuevo
+    runtime.live_client.clear()

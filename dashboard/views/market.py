@@ -272,7 +272,7 @@ def _live_panel(product: str, obs: runtime.Observation) -> None:
                         "reconexiones": row.get("reconnects"),
                     }
                 )
-                + f'</div><div class="cc-src">{ui.source_note("crypto.collector_status · cb_monitor", kind="live" if fresh else "stale", when=_read_when(snap.status_at, snap, now))}</div></div>'
+                + f'</div><div class="cc-src">{ui.source_note("crypto.collector_status · cb_monitor", kind=("live" if mode.kind is data.ModeKind.LIVE else "current") if fresh else "stale", when=_read_when(snap.status_at, snap, now))}</div></div>'
             )
     with right:
         latest = snap.latest
@@ -316,7 +316,8 @@ def _live_panel(product: str, obs: runtime.Observation) -> None:
         )
         note = ui.source_note(
             "≤2 lecturas puntuales por activo (patrón de cb latest) · LOCAL_QUORUM · cb_analytics",
-            kind="live" if mode.kind is data.ModeKind.LIVE else "stale",
+            # Lectura de este ciclo, no un rótulo de los precios: cada tarjeta dice si es EN VIVO.
+            kind="current" if mode.kind is data.ModeKind.LIVE else "stale",
             when=_read_when(snap.latest_at, snap, now),
         )
         ui.html_block(f'<div class="cc-src">{note}</div>')

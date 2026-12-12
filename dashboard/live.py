@@ -450,9 +450,15 @@ class LiveClient:
             if not late:
                 self._clusters[role], self._sessions[role] = cluster, session
                 self._failed.pop(role, None)
-            self._opening.pop(role, None)
+                self._opening.pop(role, None)
         if late:
-            _shutdown_quietly(cluster)  # en este mismo hilo de fondo: no es una tarea más
+            # En este mismo hilo de fondo (no es una tarea más). El rol sigue en `_opening` hasta
+            # que el driver termina de cerrar: `close()` no informa «todo cerrado» antes de tiempo.
+            try:
+                _shutdown_quietly(cluster)
+            finally:
+                with self._lock:
+                    self._opening.pop(role, None)
             raise SourceMissing("cliente en vivo cerrado")
 
     def session(self, role: str, wait: float = CONNECT_WAIT_S):
@@ -564,6 +570,7 @@ class LiveClient:
 
     def _note_failure(self, role: str, exc: BaseException, session: Any = None) -> str:
         log.warning("lectura en vivo como cb_%s falló: %r", role, exc)
+        exc = _unwrap_unavailable(exc)  # quórum insuficiente: la sesión sirve, no se retira
         if type(exc).__name__ in self._RESET_ON:
             self._retire(role, session)
         return describe_error(exc)
@@ -687,7 +694,7 @@ class LiveClient:
         except Exception as exc:
             quorum = (
                 QuorumRead(False, "el coordinador respondió Unavailable: menos de 2 réplicas vivas")
-                if type(exc).__name__ == "Unavailable"
+                if type(_unwrap_unavailable(exc)).__name__ == "Unavailable"
                 else QuorumRead(None, f"sin verificar: {describe_error(exc)}")
             )
             return None, self._note_failure("monitor", exc, session), quorum, None
@@ -771,7 +778,7 @@ class LiveClient:
                 row = future.result().one()
                 out[product] = dict(row._asdict(), bucket_start=previous) if row else None
         except Exception as exc:
-            if type(exc).__name__ == "Unavailable":
+            if type(_unwrap_unavailable(exc)).__name__ == "Unavailable":
                 quorum = QuorumRead(
                     False, "el coordinador respondió Unavailable: menos de 2 réplicas vivas"
                 )
@@ -870,6 +877,21 @@ class LiveClient:
 
 class _OverBudget(Exception):
     """Se agotó el plazo de punta a punta de una lectura bajo demanda."""
+
+
+def _unwrap_unavailable(exc: BaseException) -> BaseException:
+    """El `Unavailable` que el driver envuelve en `NoHostAvailable`, si es lo único que hay.
+
+    Con la política de reintento por omisión, un `Unavailable` se reintenta en el siguiente host;
+    si no queda ninguno, el driver lanza `NoHostAvailable({host: Unavailable})`. Es la misma
+    respuesta negativa de quórum, no una sesión rota: se trata como `Unavailable`.
+    """
+    errors = getattr(exc, "errors", None)
+    if type(exc).__name__ == "NoHostAvailable" and isinstance(errors, dict) and errors:
+        inner = list(errors.values())
+        if all(type(e).__name__ == "Unavailable" for e in inner):
+            return inner[0]
+    return exc
 
 
 def _shutdown_quietly(cluster: Any) -> None:

@@ -126,8 +126,9 @@ def journal_index():
 
 @st.cache_resource(show_spinner=False, on_release=lambda client: client.close())
 def live_client() -> live.LiveClient:
-    """Un cliente por proceso. Al liberarse el recurso (caché limpiada o servidor que se apaga) se
-    cierra: no acepta más aperturas y sus sesiones se cierran en segundo plano."""
+    """Un cliente por proceso. Al liberarse el recurso (caché limpiada) se cierra: no acepta más
+    aperturas y sus sesiones se cierran en segundo plano. Streamlit no garantiza `on_release` al
+    apagar el servidor; ahí el proceso termina y el sistema libera sockets e hilos."""
     return live.LiveClient()
 
 

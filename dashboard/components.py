@@ -194,7 +194,8 @@ def source_note(path: str, *, kind: str = "recorded", when: str = "") -> str:
     """Pie de procedencia: archivo o consulta, más la marca HISTÓRICO / EN VIVO / VERIFICADO.
 
     `probe` es un diagnóstico de infraestructura de este ciclo (TCP, CQL): no es dato de mercado
-    y nunca se rotula EN VIVO.
+    y nunca se rotula EN VIVO. `current` es una lectura correcta de este ciclo cuando la página no
+    está EN VIVO (la cabecera manda: un pie nunca dice EN VIVO si ella no lo dice).
     """
     tag = {
         "recorded": "HISTÓRICO",
@@ -202,6 +203,7 @@ def source_note(path: str, *, kind: str = "recorded", when: str = "") -> str:
         "verified": "VERIFICADO",
         "stale": "ÚLTIMO CONOCIDO",
         "probe": "SONDEO ACTUAL",
+        "current": "LECTURA ACTUAL",
     }[kind]
     when_html = f" · {esc(when)}" if when else ""
     return f"<b>{tag}</b> · <code>{esc(path)}</code>{when_html}"

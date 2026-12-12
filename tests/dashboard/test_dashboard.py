@@ -640,3 +640,49 @@ def test_recorded_launcher_starts_each_session_in_forced_recorded_mode(monkeypat
     assert not at.exception
     assert at.toggle(key=runtime.FORCE_KEY).value is True
     assert "GRABADO" in _header(at) and "decidido" not in _header(at)
+
+
+def test_live_footers_never_say_en_vivo_when_the_header_does_not(monkeypatch):
+    """Colector con estado reciente pero sin ticks recientes de su corrida: la cabecera dice
+    CONECTADO y ningún pie del panel puede decir EN VIVO (revisión: pie del colector)."""
+    from dashboard import runtime
+
+    def snapshot():
+        snap = _live_snap(datetime.now(UTC))
+        snap.latest["BTC-USD"]["event_time"] -= timedelta(seconds=120)
+        return snap
+
+    monkeypatch.setattr(runtime, "live_snapshot", snapshot)
+    at = _run(PAGES[0], forced=False)
+    assert not at.exception
+    assert _header(at).count("CONECTADO") >= 1 and ">EN VIVO<" not in _header(at)
+    text = _all_text(at)
+    assert "<b>EN VIVO</b>" not in text
+    assert "<b>LECTURA ACTUAL</b> · <code>crypto.collector_status" in text
+
+
+def test_cluster_panel_does_not_claim_recorded_mode_when_the_probe_failed(monkeypatch):
+    """Sin forzar grabado, una observación sin sondeo es una falla, no «modo grabado»."""
+    from dashboard import runtime
+
+    monkeypatch.setattr(
+        runtime,
+        "live_snapshot",
+        lambda: live.LiveSnapshot(fetched_at=datetime.now(UTC), status_error="error del cliente"),
+    )
+    at = _run(PAGES[1], forced=False)
+    assert not at.exception
+    text = _all_text(at)
+    assert "sondeo no disponible" in text and "error del cliente" in text
+    assert "En modo grabado el tablero no toca la red" not in text
+
+
+def test_flow_note_uses_absolute_time_not_a_relative_age(monkeypatch):
+    """El pie del flujo queda fuera del fragmento que se refresca: nunca «hace N s»."""
+    from dashboard import runtime
+
+    monkeypatch.setattr(runtime, "live_snapshot", lambda: _live_snap(datetime.now(UTC)))
+    at = _run(PAGES[1], forced=False)
+    note = next(m.value for m in at.markdown if "<b>collector_status</b>" in m.value)
+    assert re.search(r"estado del colector \(publicado \d\d:\d\d:\d\d UTC\)", note)
+    assert "hace" not in note.split("<b>collector_status</b>")[1]

@@ -284,6 +284,14 @@ def _cluster_now(obs: runtime.Observation) -> None:
     snap = obs.snap
     st.markdown("### Clúster ahora")
     left, right = st.columns([1, 1.25])
+    if not obs.forced and snap is not None and not snap.probe:
+        # Se intentó observar y no hubo sondeo (error del cliente o sin destinos): no es grabado.
+        with left:
+            ring = dict.fromkeys(data.NODES, "unknown")
+            ui.html_block(ring_svg(ring, caption="sondeo no disponible en este ciclo"))
+        with right:
+            ui.unavailable("Sondeo de nodos", snap.status_error or "sin destinos configurados")
+        return
     if snap is None or not snap.probe:
         with left:
             ui.html_block(
@@ -375,17 +383,21 @@ def _exp2_pending() -> int | None:
 def _flow(cap: data.Capture, obs: runtime.Observation) -> None:
     st.markdown("### Flujo de ingesta: el diario va primero")
     snap = obs.snap
-    c_state, age, row = (
+    c_state, _, row = (
         live.collector_freshness(snap, obs.now)
         if snap is not None and snap.status
         else (None, None, None)
     )
     if snap is not None and not snap.observation_ok:
         c_state = None  # dato reutilizado: «último estado conocido», nunca «estado reciente»
-    prefix = "estado reciente" if c_state is data.Freshness.LIVE else "último estado conocido"
+    # Esta parte se dibuja fuera del fragmento que se refresca: hora absoluta, nunca «hace N s»,
+    # para que un texto congelado no pase por actual.
+    updated = row.get("updated_at") if row else None
+    when = f"publicado {data.as_utc(updated):%H:%M:%S} UTC" if updated else "sin hora"
+    prefix = "estado del colector" if c_state is data.Freshness.LIVE else "último estado conocido"
     live_m = (
-        f"{prefix}: {row.get('received')} recibidos · {row.get('written')} escritos · {row.get('pending')} pendientes "
-        f"({data.human_age(age)})"
+        f"{prefix} ({when}): {row.get('received')} recibidos · {row.get('written')} escritos · "
+        f"{row.get('pending')} pendientes"
         if row
         else ""
     )
