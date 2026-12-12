@@ -93,7 +93,7 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 - **5 análisis** (`results/analytics_summary.md`, `results/q*.csv`, `docs/img/q*.png`):
   1. **Volatilidad realizada:** desviación estándar de los retornos logarítmicos de 10 s. BTC 2.31 bps, ETH 3.01, XRP 3.62, SOL 3.91 (n=72), DOGE 4.88 (n=29).
   2. **Correlación por pares** sobre barras alineadas, sin forward-fill: BTC–ETH 0.83 y el resto entre 0.68 y 0.74 (n=72). Los pares con DOGE dan 0.47–0.60 con n=29.
-  3. **Movimientos abruptos** (z contra hasta 30 retornos previos, mínimo 20; umbral |z|>3): **ninguno** en la ventana. El máximo fue |z|=2.58 (XRP).
+  3. **Movimientos abruptos** (z contra hasta 30 retornos previos, mínimo 20; umbral |z|>3): **ninguno** entre los 217 retornos evaluados de 317 (los otros 100 no tenían 20 previos y no se evaluaron). El máximo fue |z|=2.58 (XRP).
   4. **Spread relativo (bps), mediana:** BTC 0.0033 (la mitad de las cotizaciones con spread de un tick), ETH 0.69, XRP 1.05, SOL 1.37, DOGE 3.50. Correlación entre spread y volatilidad de 0.984 entre los 5 activos: descriptiva, con n=5.
   5. **Cruces SMA 6/18:** BTC 7, ETH 5, SOL 3, DOGE 3, XRP 2.
 - **Traza** (`docs/TRACE.md`): BTC-USD `trade_id` 1144508450.

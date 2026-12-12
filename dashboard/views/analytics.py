@@ -152,8 +152,9 @@ def _q3() -> None:
     by = runtime.csv("q3_abrupt_by_product.csv")
     meta = data.load_json(data.RESULTS / "analytics_meta.json")["q3"]
     st.markdown(
-        f"**Movimientos abruptos.** z de cada retorno contra hasta {meta['window_rows']} retornos previos "
-        f"(mínimo {meta['min_obs']}). Abrupto = |z| > {meta['threshold']:g}."
+        f"**Movimientos abruptos.** z de los retornos con al menos {meta['min_obs']} previos, contra "
+        f"hasta {meta['window_rows']} retornos previos; los primeros de cada activo no se evalúan. "
+        f"Abrupto = |z| > {meta['threshold']:g}."
     )
     fig = go.Figure()
     for p in data.PRODUCTS:

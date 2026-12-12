@@ -69,7 +69,18 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
             frames["q2_correlation.csv"].set_index("product_id"),
             frames["q2_pair_n.csv"].set_index("product_id"),
         )
+        per_product = ("q1_volatility.csv", "q2_correlation.csv", "q2_pair_n.csv",
+                       "q3_abrupt_by_product.csv", "q4_spread_vs_vol.csv", "q5_crossovers.csv")  # fmt: skip
+        for name in per_product:
+            missing = set(data.PRODUCTS) - set(frames[name]["product_id"])
+            if missing:
+                raise data.InvalidSource(f"results/{name} sin {sorted(missing)}")
         q3 = claims.q3_counts(frames["q3_abrupt_by_product.csv"], frames["q1_volatility.csv"])
+        if q3["scored"] and frames["q3_abrupt_moves.csv"].empty:
+            # Spark escribe los |z| más altos siempre que evaluó algo: vacío aquí es un archivo roto.
+            raise data.InvalidSource(
+                f"results/q3_abrupt_moves.csv sin filas aunque Q3 evaluó {q3['scored']} retornos"
+            )
         claims.q3_note(frames["q3_abrupt_by_product.csv"], meta["q3"], frames["q1_volatility.csv"])
         claims.q4_note(frames["q4_spread_vs_vol.csv"], {})
         verdict = (

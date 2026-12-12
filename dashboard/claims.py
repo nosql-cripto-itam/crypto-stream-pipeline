@@ -11,6 +11,8 @@ from datetime import datetime
 
 import pandas as pd
 
+from dashboard.data import InvalidSource
+
 
 def short(product: str) -> str:
     return product.split("-")[0]
@@ -102,7 +104,26 @@ def q2_note(corr: pd.DataFrame, pair_n: pd.DataFrame) -> str:
 
 
 def q3_counts(by: pd.DataFrame, q1: pd.DataFrame | None = None) -> dict[str, int | None]:
-    """Retornos evaluados por Q3 frente al total de Q1 (los demás no tenían historia suficiente)."""
+    """Retornos evaluados por Q3 frente al total de Q1 (los demás no tenían historia suficiente).
+
+    Con Q1, cada activo debe tener a lo más tantos evaluados como retornos: si no, Q3 y Q1 no
+    vienen de la misma corrida y la frase no se arma (`InvalidSource`).
+    """
+    if q1 is not None:
+        both = (
+            by.set_index("product_id")["n_scored"]
+            .to_frame()
+            .join(q1.set_index("product_id")["n_returns"], how="outer")
+        )
+        bad = both[
+            both["n_scored"].isna()
+            | both["n_returns"].isna()
+            | (both["n_scored"] > both["n_returns"])
+        ]
+        if not bad.empty:
+            raise InvalidSource(
+                f"Q3 y Q1 no cuadran por activo (evaluados > retornos o activo faltante): {sorted(bad.index)}"
+            )
     scored = int(by["n_scored"].sum())
     total = int(q1["n_returns"].sum()) if q1 is not None else None
     return {

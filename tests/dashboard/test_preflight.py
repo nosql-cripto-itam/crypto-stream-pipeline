@@ -8,6 +8,7 @@ import shutil
 import socket
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 pytest.importorskip("pandas")
@@ -146,14 +147,59 @@ def test_missing_mandatory_file_is_reported_as_missing(monkeypatch, tmp_path):
     )
 
 
-def test_q3_rows_without_rows_or_with_zero_hits_are_valid_results(monkeypatch, tmp_path):
-    """Cero retornos sobre el umbral es un resultado; un archivo de |z| altos sin filas también."""
+def test_zero_hits_over_the_threshold_is_a_valid_result(monkeypatch, tmp_path):
+    """Los datos versionados: 0 de 217 sobre el umbral es un resultado, no falta de datos."""
+    _use_results(monkeypatch, tmp_path)
+    code, text = _run()
+    assert code == 0
+    assert "Q3: 0 de 217 evaluados superan |z| > 3 (resultado válido, no falta de datos)" in text
+
+
+def test_empty_q3_moves_are_valid_only_without_evaluated_returns(monkeypatch, tmp_path):
+    """Spark escribe los |z| más altos siempre que evaluó algo: vacío con 217 evaluados es roto;
+    vacío con 0 evaluados es legítimo."""
     results = _use_results(monkeypatch, tmp_path)
     moves = results / "q3_abrupt_moves.csv"
     moves.write_text(moves.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
     code, text = _run()
-    assert code == 0
-    assert "Q3: 0 de 217 evaluados superan |z| > 3 (resultado válido, no falta de datos)" in text
+    assert code == 1 and "q3_abrupt_moves.csv sin filas aunque Q3 evaluó 217" in text
+    by = pd.read_csv(results / "q3_abrupt_by_product.csv")
+    by["n_scored"], by["n_abs_z_gt_3"] = 0, 0
+    by.to_csv(results / "q3_abrupt_by_product.csv", index=False)
+    code, text = _run()
+    assert code == 0 and "Q3: 0 de 0 evaluados" in text
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate", "expected"),
+    [
+        ("q1_volatility.csv", lambda f: f.drop(columns="annualized_illustrative"),
+         "faltan columnas"),
+        ("q5_crossovers.csv", lambda f: f.drop(columns=["sma_up", "sma_down"]), "faltan columnas"),
+        ("q5_crossovers.csv", lambda f: f[f["product_id"] != "DOGE-USD"], "sin ['DOGE-USD']"),
+        ("bars_10s.csv", lambda f: f.drop(columns="first_trade_id"), "faltan columnas"),
+        ("q3_abrupt_by_product.csv", lambda f: f.assign(n_scored=f["n_scored"] + 30),
+         "Q3 y Q1 no cuadran"),
+    ],
+    ids=["q1-anualizada", "q5-columnas", "q5-sin-DOGE", "barras-columna", "q3-mayor-que-q1"],
+)  # fmt: skip
+def test_contract_covers_what_the_views_read(monkeypatch, tmp_path, name, mutate, expected):
+    """Revisión: cada uno de estos daños rompía un panel y la revisión previa daba OK."""
+    results = _use_results(monkeypatch, tmp_path)
+    frame = pd.read_csv(results / name)
+    mutate(frame).to_csv(results / name, index=False)
+    code, text = _run()
+    assert code == 1 and expected in text and "(inválida)" in text
+
+
+def test_capture_from_another_run_is_reported_as_invalid_not_missing(monkeypatch, tmp_path):
+    evidence = _use_evidence(monkeypatch, tmp_path)
+    report = json.loads(data.CAPTURE_REPORT.read_text(encoding="utf-8"))
+    report["run_id"] = "collect-otra"
+    data.CAPTURE_REPORT.write_text(json.dumps(report), encoding="utf-8")
+    assert evidence.exists()
+    code, text = _run()
+    assert code == 1 and "FALLA captura (colector + ETL) (inválida)" in text
 
 
 def test_required_rows_cannot_be_empty(monkeypatch, tmp_path):

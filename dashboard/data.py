@@ -242,19 +242,23 @@ def load_json(path: Path) -> dict[str, Any]:
 CSV_CONTRACT: dict[str, tuple[tuple[str, ...], bool]] = {
     "bars_10s.csv": (
         ("product_id", "bar_start", "open", "high_sampled", "low_sampled", "close", "n_ticks",
-         "last_trade_id", "mean_rel_spread_bps"),
+         "first_trade_id", "last_trade_id", "coverage", "mean_rel_spread_bps", "log_return"),
         False,
     ),
-    "q1_volatility.csv": (("product_id", "n_returns", "std_10s"), False),
+    "q1_volatility.csv": (
+        ("product_id", "n_returns", "std_10s", "annualized_illustrative"), False
+    ),
     "q2_correlation.csv": (("product_id", *PRODUCTS), False),
     "q2_pair_n.csv": (("product_id", *PRODUCTS), False),
     "q3_abrupt_by_product.csv": (("product_id", "n_scored", "n_abs_z_gt_3", "max_abs_z"), False),
     # Los |z| más altos; sin filas solo si no hubo retornos evaluados. No es una lista de alertas.
+    # Que no esté vacío cuando sí hubo evaluados lo comprueba la revisión previa (preflight).
     "q3_abrupt_moves.csv": (("product_id", "bar_start", "z"), True),
     "q3_zscore_series.csv": (("product_id", "bar_start", "log_return", "z"), False),
     "q4_spread_vs_vol.csv": (("product_id", "n_quotes", "median_bps", "p95_bps", "std_10s"), False),
     "q5_crossovers.csv": (
-        ("product_id", "sma_crossovers", "ema_crossovers", "bull_bars", "bear_bars"),
+        ("product_id", "n_bars", "n_regime_bars", "sma_crossovers", "sma_up", "sma_down",
+         "ema_crossovers", "bull_bars", "bear_bars"),
         False,
     ),
     "q5_ma_series.csv": (
@@ -323,10 +327,19 @@ def load_capture() -> Capture:
     etl = load_json(RESULTS / "etl_summary.json")
     # El resumen junta dos fuentes: solo tiene sentido si ambas hablan de la misma corrida.
     if report.get("run_id") != etl.get("ingest_run_id"):
-        raise SourceMissing(
+        raise InvalidSource(
             f"{rel(CAPTURE_REPORT)} es de {report.get('run_id')!r} pero etl_summary.json "
             f"analizó {etl.get('ingest_run_id')!r}"
         )
+    try:
+        return _capture(report, etl)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise InvalidSource(
+            f"{rel(CAPTURE_REPORT)} o etl_summary.json sin la forma esperada: {exc!r}"
+        ) from None
+
+
+def _capture(report: dict, etl: dict) -> Capture:
     window = etl["event_time_window_utc"]
     continuity = report["stream"]["continuity_by_product"]
     ingestion = report["ingestion"]
