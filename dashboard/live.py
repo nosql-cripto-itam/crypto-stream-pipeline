@@ -66,6 +66,13 @@ GRACE_S = 30.0  # edad máxima de una lectura válida que se puede reutilizar (m
 PROBE_TIMEOUT_S = 0.5
 RECENT_BUDGET_S = 2.0  # ticks recientes de la gráfica: abrir, consultar y armar la tabla, en total
 POINT_READ_S = 2.0  # lectura puntual del explorador de trazas (una fila, clave completa)
+# Un `Cluster.shutdown()` normal tarda menos de un segundo (unos pocos con nodos mudos). Pasado
+# esto, el cierre se informa como BLOQUEADO y no como algo que se resuelve en el próximo ciclo.
+DISPOSE_STALL_S = 15.0
+RESTART_TEXT = (
+    "reinicia el tablero (Ctrl+C en su terminal, un segundo Ctrl+C si no termina, y vuelve a "
+    "lanzar `bash scripts/dashboard.sh`)"
+)
 
 
 class Connecting(SourceMissing):
@@ -380,8 +387,16 @@ class LiveClient:
       Como mucho UNA tarea de fondo por rol (abrir o cerrar): mientras la sesión retirada se
       cierra, ese rol no abre otra. Así los fallos repetidos no acumulan cierres pendientes y el
       refresco nunca espera a un cierre.
+    - **Cierre bloqueado**: Python no puede interrumpir un `shutdown()` del driver que ya empezó.
+      Si tarda más de `dispose_stall_s`, el rol queda DESHABILITADO (lo dice el error, con la
+      instrucción de reinicio) en vez de anunciar que se reabre en el próximo ciclo. No se abre otra
+      sesión encima: el trabajo de fondo sigue acotado (como mucho un hilo retenido por rol). Si el
+      cierre termina al fin, el rol se recupera solo. El modo grabado no depende de nada de esto.
+    - **Gráfica** (`recent_ticks`): en su propio hilo, una sola a la vez; la página espera como
+      mucho el presupuesto y un resultado tardío se descarta.
     - **Cierre del cliente** (`close`): marca el cliente como cerrado, retira todo y no acepta más
-      aperturas. Una apertura que termina después no se publica: se cierra ahí mismo.
+      aperturas. Una apertura encolada que empieza después ni siquiera conecta; una que termina
+      después no se publica: se cierra ahí mismo.
     """
 
     ROLES = ("monitor", "analytics")
@@ -393,18 +408,23 @@ class LiveClient:
         *,
         connect_timeout: float = CONNECT_TIMEOUT_S,
         cooldown_s: float = RETRY_COOLDOWN_S,
+        dispose_stall_s: float = DISPOSE_STALL_S,
     ) -> None:
         self.connect_timeout = connect_timeout
         self.cooldown_s = cooldown_s
+        self.dispose_stall_s = dispose_stall_s
         self._lock = threading.Lock()
         # Un trabajador por rol: alcanza porque cada rol tiene como mucho una tarea de fondo.
         self._executor = ThreadPoolExecutor(
             max_workers=len(self.ROLES), thread_name_prefix="cb-open"
         )
+        # La gráfica va aparte (no rompe «una tarea por rol» de arriba) y de a una.
+        self._chart_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cb-chart")
+        self._chart_job: Future | None = None
         self._clusters: dict[str, Any] = {}
         self._sessions: dict[str, Any] = {}
         self._opening: dict[str, Future] = {}
-        self._disposing: dict[str, Future] = {}
+        self._disposing: dict[str, tuple[Future, float]] = {}  # rol → (cierre, inicio monotónico)
         self._failed: dict[str, tuple[float, str]] = {}
         self._closed = False
         config.load_dotenv(ROOT / ".env")
@@ -423,7 +443,7 @@ class LiveClient:
             if role in self._opening:
                 return self._opening[role]
             if role in self._disposing:
-                raise SourceMissing("cerrando la sesión anterior; se reabre en el próximo ciclo")
+                raise SourceMissing(self._disposing_text(role))
             failed = self._failed.get(role)
             if failed and time.monotonic() - failed[0] < self.cooldown_s:
                 raise SourceMissing(failed[1])
@@ -435,7 +455,25 @@ class LiveClient:
             self._opening[role] = future
             return future
 
+    def _disposing_text(self, role: str) -> str:
+        """Por qué el rol no abre mientras su sesión anterior se cierra (se llama con `_lock`)."""
+        elapsed = time.monotonic() - self._disposing[role][1]
+        if elapsed < self.dispose_stall_s:
+            return (
+                f"cerrando la sesión anterior de cb_{role} (hace {elapsed:.0f} s); se reabre "
+                "cuando el driver termine de cerrarla"
+            )
+        return (
+            f"el cierre de la sesión anterior de cb_{role} lleva {elapsed:.0f} s bloqueado en el "
+            "driver: la lectura en vivo de este rol queda deshabilitada (el modo grabado no "
+            f"cambia). Se recupera sola si el cierre termina; si no, {RESTART_TEXT}"
+        )
+
     def _open(self, role: str, user: str, password: str) -> None:
+        with self._lock:
+            if self._closed:  # encolada antes de close() y empezada después: ni se intenta
+                self._opening.pop(role, None)
+                raise SourceMissing("cliente en vivo cerrado")
         try:
             cluster, session = self._connect(user, password)
         except Exception as exc:
@@ -535,7 +573,8 @@ class LiveClient:
             if cluster is None or role in self._disposing:
                 return
             try:
-                self._disposing[role] = self._executor.submit(self._dispose, role, cluster)
+                future = self._executor.submit(self._dispose, role, cluster)
+                self._disposing[role] = (future, time.monotonic())
             except RuntimeError:  # ejecutor ya apagado: no debería pasar (close retira antes)
                 threading.Thread(target=_shutdown_quietly, args=(cluster,), daemon=True).start()
 
@@ -561,12 +600,16 @@ class LiveClient:
             self._closed = True
         self.reset()
         with self._lock:
-            pending = list(self._opening.values()) + list(self._disposing.values())
+            pending = list(self._opening.values()) + [f for f, _ in self._disposing.values()]
+            if self._chart_job is not None:
+                pending.append(self._chart_job)
         self._executor.shutdown(wait=False, cancel_futures=False)
+        self._chart_pool.shutdown(wait=False, cancel_futures=True)
         if wait_s > 0 and pending:
             wait(pending, timeout=wait_s)
         with self._lock:
-            return not (self._opening or self._disposing or self._clusters)
+            chart_busy = self._chart_job is not None and not self._chart_job.done()
+            return not (self._opening or self._disposing or self._clusters or chart_busy)
 
     def _note_failure(self, role: str, exc: BaseException, session: Any = None) -> str:
         log.warning("lectura en vivo como cb_%s falló: %r", role, exc)
@@ -800,17 +843,39 @@ class LiveClient:
         Rango por `event_time` en ≤2 particiones (cubeta actual y anterior), las dos a la vez.
         `limit` es solo un tope de seguridad (~30 min de BTC a 15 ev/s); devuelve si se alcanzó.
 
-        Plazo de punta a punta: esperar la sesión, consultar y armar la tabla. Sin paginación
-        (`fetch_size=None`): con páginas, el driver reinicia el plazo completo en cada una, así que
-        un `timeout` por consulta no acotaba el total. Si el plazo se agota se lanza
-        `SourceMissing` y la vista degrada solo la gráfica; no queda ningún hilo trabajando.
+        Plazo de punta a punta para TODO (esperar la sesión, consultar, armar la tabla, convertir
+        las horas y ordenar): el trabajo corre en el hilo de la gráfica y la página espera como
+        mucho `budget_s`. Si se agota se lanza `SourceMissing` y la vista degrada solo la gráfica;
+        el trabajo tardío se abandona en el siguiente control de plazo y su resultado se descarta.
+        Una sola gráfica a la vez: si la anterior sigue, esta falla de inmediato sin encolar otra.
         """
-        from cassandra.query import SimpleStatement
-
         deadline = time.monotonic() + budget_s
+        over = f"la lectura de ticks recientes superó su presupuesto de {budget_s:.0f} s"
+        with self._lock:
+            if self._closed:
+                raise SourceMissing("cliente en vivo cerrado")
+            if self._chart_job is not None and not self._chart_job.done():
+                raise SourceMissing(over + "; la anterior sigue terminando en segundo plano")
+            job = self._chart_pool.submit(self._recent_ticks, product, minutes, limit, deadline)
+            self._chart_job = job
+        try:
+            return job.result(timeout=max(0.0, deadline - time.monotonic()))
+        except FutureTimeout:
+            raise SourceMissing(over) from None
+        except _OverBudget:
+            raise SourceMissing(over) from None
+
+    def _recent_ticks(
+        self, product: str, minutes: int, limit: int, deadline: float
+    ) -> tuple[pd.DataFrame, bool]:
+        from cassandra.query import SimpleStatement
 
         def remaining() -> float:
             return max(0.05, deadline - time.monotonic())
+
+        def check() -> None:
+            if time.monotonic() > deadline:
+                raise _OverBudget
 
         now = datetime.now(UTC)
         since = now - timedelta(minutes=minutes)
@@ -834,24 +899,24 @@ class LiveClient:
                 for i, r in enumerate(future.result()):
                     # Cada 100 filas: el costo de mirar el reloj es despreciable y, aun con una
                     # materialización patológicamente lenta, el exceso queda en décimas de segundo.
-                    if i % 100 == 0 and time.monotonic() > deadline:
-                        raise _OverBudget
+                    if i % 100 == 0:
+                        check()
                     part.append(r._asdict())
                 capped |= len(part) >= limit
                 rows += part
+            check()
             frame = pd.DataFrame(rows)
-            if time.monotonic() > deadline:
-                raise _OverBudget
+            check()
+            if not frame.empty:
+                frame["event_time"] = pd.to_datetime(frame["event_time"]).dt.tz_localize("UTC")
+                check()
+                frame = frame.sort_values("event_time")
+            check()  # una tabla lista pero tardía tampoco se entrega
         except _OverBudget:
-            raise SourceMissing(
-                f"la lectura de ticks recientes superó su presupuesto de {budget_s:.0f} s"
-            ) from None
+            raise
         except Exception as exc:
             raise SourceMissing(self._note_failure("analytics", exc, session)) from None
-        if frame.empty:
-            return frame, capped
-        frame["event_time"] = pd.to_datetime(frame["event_time"]).dt.tz_localize("UTC")
-        return frame.sort_values("event_time"), capped
+        return frame, capped
 
     def tick(self, product: str, trade_id: int, event_time_iso: str) -> dict[str, Any] | None:
         """Lectura puntual con la clave primaria completa (requiere conocer `event_time`)."""

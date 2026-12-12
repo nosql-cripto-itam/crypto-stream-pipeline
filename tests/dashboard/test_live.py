@@ -241,6 +241,7 @@ def _resources() -> tuple[int, int]:
     return threads, len(os.listdir("/proc/self/fd"))
 
 
+@pytest.mark.real_driver
 def test_observation_respects_its_budget_when_cql_never_answers(monkeypatch):
     with silent_nodes() as hosts:
         monkeypatch.setenv("CB_CASSANDRA_HOSTS", hosts)
@@ -273,6 +274,7 @@ def test_observation_respects_its_budget_when_cql_never_answers(monkeypatch):
             client.close()
 
 
+@pytest.mark.real_driver
 @pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="requiere /proc (Linux)")
 def test_repeated_failed_connections_keep_resources_bounded(monkeypatch):
     with silent_nodes() as hosts:
@@ -294,6 +296,7 @@ def test_repeated_failed_connections_keep_resources_bounded(monkeypatch):
             client.close()
 
 
+@pytest.mark.real_driver
 def test_credentials_are_checked_before_any_network_wait(monkeypatch):
     monkeypatch.setattr(live.config, "load_dotenv", lambda *_: None)
     monkeypatch.delenv("CB_ANALYTICS_PASSWORD", raising=False)
@@ -685,7 +688,11 @@ def test_recent_ticks_respects_one_end_to_end_deadline(
         assert elapsed < live.RECENT_BUDGET_S + 0.35, (label, elapsed)
         # Sin paginación (el driver reinicia el plazo por página) y cada envío con el plazo restante.
         assert all(fetch is None and t <= live.RECENT_BUDGET_S for _, t, fetch in session.sent)
-        assert threading.active_count() <= before  # nada quedó trabajando en segundo plano
+        # A lo sumo el hilo de la gráfica, y el trabajo tardío se abandona en el siguiente control.
+        assert len(client._chart_pool._threads) <= 1
+        with contextlib.suppress(Exception):
+            client._chart_job.result(timeout=1.0)
+        assert client._chart_job.done() and threading.active_count() <= before + 1
         assert client._sessions.get("analytics") is session  # un plazo agotado no retira la sesión
     finally:
         client.close(wait_s=1)
@@ -701,6 +708,158 @@ def test_recent_ticks_carry_their_run_and_stay_within_budget(monkeypatch):
         assert any("ingest_run_id" in text for text, _, _ in session.sent)
     finally:
         client.close(wait_s=1)
+
+
+# --- R06: la conversión y el orden de la gráfica también están dentro del plazo -----------------
+
+
+def test_slow_chart_transformation_is_cut_at_the_deadline_without_duplicate_work(monkeypatch):
+    """Repro de Codex: horas y orden después del último control devolvían la tabla fuera de plazo."""
+    import pandas as pd
+
+    release, calls = threading.Event(), []
+    real = pd.to_datetime
+
+    def held_to_datetime(*args, **kwargs):  # transformación que la página no puede interrumpir
+        calls.append(1)
+        release.wait(5)
+        return real(*args, **kwargs)
+
+    session = _ticks_session(50)
+    client = _client_with(monkeypatch, {"analytics": (session.cluster, session)})
+    monkeypatch.setattr(pd, "to_datetime", held_to_datetime)
+    try:
+        started = time.monotonic()
+        with pytest.raises(data.SourceMissing, match="presupuesto"):
+            client.recent_ticks("BTC-USD", budget_s=0.3)
+        assert time.monotonic() - started < 0.5  # la página no espera a la transformación
+        # Refrescos mientras sigue retenida: fallan al instante y no se acumula otro cálculo.
+        for _ in range(5):
+            started = time.monotonic()
+            with pytest.raises(data.SourceMissing, match="sigue terminando"):
+                client.recent_ticks("BTC-USD", budget_s=0.3)
+            assert time.monotonic() - started < 0.05
+        assert len(calls) == 1 and len(client._chart_pool._threads) == 1
+        release.set()
+        # El resultado tardío se descarta (el trabajo lo detecta en su propio control de plazo)...
+        with pytest.raises(live._OverBudget):
+            client._chart_job.result(timeout=2)
+        # ...y el siguiente ciclo calcula de nuevo, dentro del plazo.
+        frame, _ = client.recent_ticks("BTC-USD", budget_s=1.0)
+        assert len(frame) == 100 and frame["event_time"].is_monotonic_increasing
+        assert client._sessions.get("analytics") is session
+    finally:
+        release.set()
+        assert client.close(wait_s=2) is True
+
+
+# --- R04 y R05: aperturas encoladas y cierres del driver retenidos -------------------------------
+
+
+class ManualExecutor:
+    """Ejecutor controlado: las tareas quedan encoladas hasta `run_all()`."""
+
+    def __init__(self):
+        self.queue = []
+
+    def submit(self, fn, *args):
+        from concurrent.futures import Future
+
+        future = Future()
+        self.queue.append((future, fn, args))
+        return future
+
+    def run_all(self):
+        while self.queue:
+            future, fn, args = self.queue.pop(0)
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                future.set_result(fn(*args))
+            except BaseException as exc:  # se entrega por el Future, como el ejecutor real
+                future.set_exception(exc)
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        pass
+
+
+def test_open_queued_before_close_never_connects_after_it(monkeypatch):
+    """Repro de Codex: la apertura encolada empezaba después de close() y se autenticaba."""
+    fake_credentials(monkeypatch)
+    connects = []
+    client = live.LiveClient(cooldown_s=0)
+    client._executor = ManualExecutor()
+    monkeypatch.setattr(client, "_connect", lambda u, p: connects.append(u) or (None, None))
+    opening = client._start("monitor")  # encolada, todavía sin hilo
+    assert client.close() is False
+    client._executor.run_all()  # ahora empieza: el cliente ya está cerrado
+    assert connects == [] and not client._opening and not client._sessions
+    with pytest.raises(data.SourceMissing, match="cerrado"):
+        opening.result(timeout=0)
+    assert client.close() is True
+
+
+def test_held_driver_shutdown_keeps_refreshes_fast_and_recovers_when_it_finishes(monkeypatch):
+    """R05, cierre finito pero lento: refrescos acotados y sin trabajo nuevo; al terminar, reabre."""
+    gate = threading.Event()
+    broken = {k: (c := FakeCluster(gate), FakeSession(c, {"": ConnectionShutdown()})) for k in ("monitor", "analytics")}  # fmt: skip
+    client = _client_with(monkeypatch, broken)
+    try:
+        client.observe([], budget_s=0.5)  # retira las dos sesiones; sus shutdown quedan retenidos
+        held = {role: client._disposing[role][0] for role in client.ROLES}
+        for _ in range(30):
+            started = time.monotonic()
+            snap = client.observe([], budget_s=0.5)
+            assert time.monotonic() - started < 0.1
+            assert "se reabre cuando el driver termine" in snap.status_error
+            assert "reinicia" not in snap.status_error  # todavía no es un bloqueo
+        # Nada se acumuló: los mismos dos cierres, ninguna apertura, a lo sumo un hilo por rol.
+        assert {r: f for r, (f, _) in client._disposing.items()} == held and not client._opening
+        assert len(client._executor._threads) <= len(client.ROLES)
+        healthy = FakeCluster()
+        monkeypatch.setattr(
+            client, "_connect", lambda u, p: (healthy, FakeSession(healthy, _healthy_answers()))
+        )
+        gate.set()
+        for future in held.values():
+            future.result(timeout=2)
+        snap = client.observe([], budget_s=1.0, connect_wait_s=0.8)
+        assert snap.status is not None and snap.status_error is None
+    finally:
+        gate.set()
+        assert client.close(wait_s=2) is True
+
+
+def test_stalled_driver_shutdown_disables_the_role_and_says_how_to_recover(monkeypatch):
+    """R05, cierre que no termina: no se presenta como temporal; el resto sigue funcionando."""
+    gate = threading.Event()
+    stuck = FakeCluster(gate)
+    sessions = {
+        "monitor": (stuck, FakeSession(stuck, {"": ConnectionShutdown()})),
+        "analytics": (ok := FakeCluster(), FakeSession(ok, {})),
+    }
+    client = _client_with(monkeypatch, sessions)
+    client.dispose_stall_s = 0.05
+    try:
+        client.observe([], budget_s=0.5)
+        assert stuck.entered.wait(2)
+        time.sleep(0.1)  # más que `dispose_stall_s`
+        for _ in range(10):
+            started = time.monotonic()
+            snap = client.observe([], budget_s=0.5)
+            assert time.monotonic() - started < 0.1
+            assert "bloqueado en el driver" in snap.status_error
+            assert (
+                "deshabilitada" in snap.status_error and "reinicia el tablero" in snap.status_error
+            )
+            assert "próximo ciclo" not in snap.status_error
+        # El otro rol no se ve afectado y no se abrió nada encima del cierre retenido.
+        assert snap.latest_error is None and client._sessions.get("analytics") is not None
+        assert list(client._disposing) == ["monitor"] and not client._opening
+        assert client.close(wait_s=0.1) is False  # honesto: queda un cierre sin terminar
+    finally:
+        gate.set()
+    assert client.close(wait_s=2) is True and stuck.shutdowns == 1
 
 
 # --- Procedencia por evento (F06) ----------------------------------------------------------------
