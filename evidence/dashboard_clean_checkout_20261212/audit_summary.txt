@@ -3,7 +3,7 @@
 # sockets (connect/bind):
       1 socket.bind	('127.0.0.1', 8520)
 # aperturas fuera del clon, de .venv y del sistema (/usr /proc /sys /dev /etc):
-     10 /home/fvillalobos/.streamlit/secrets.toml
+     10 ~/.streamlit/secrets.toml
       4 <scratchpad>/audithook/sitecustomize.py
 # archivos del clon leídos (sin .venv ni __pycache__):
       2 .streamlit/config.toml
