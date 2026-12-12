@@ -416,7 +416,10 @@ def test_mode_label_names_the_failing_signal():
     live, stale, none = data.Freshness.LIVE, data.Freshness.STALE, data.Freshness.NONE
     mode = data.overall_mode
     common = {"forced_recorded": False, "cassandra_ok": True}
-    assert "COLECTOR DETENIDO" in mode(**common, collector=stale, newest_tick=live).label
+    assert (
+        "SIN ESTADO RECIENTE DEL COLECTOR"
+        in mode(**common, collector=stale, newest_tick=live).label
+    )
     assert "SIN TICKS RECIENTES" in mode(**common, collector=live, newest_tick=stale).label
     assert (
         "PRECIOS FALLÓ"
@@ -515,3 +518,105 @@ def test_trace_explorer_works_without_the_verified_trace(monkeypatch, tmp_path):
     assert not at.exception
     text = _all_text(at)
     assert "Etapa 1" in text and "Traza</b> · no disponible" not in text
+
+
+# --- Una observación por ciclo: cabecera y paneles vivos dicen lo mismo (F06, F07, F08) ----------
+
+
+def _live_snap(now: datetime, *, ok: bool = True) -> live.LiveSnapshot:
+    probe = [live.NodeProbe(n, "127.0.0.1", 19041 + i, True, 0.2) for i, n in enumerate(data.NODES)]
+    if not ok:
+        return live.LiveSnapshot(fetched_at=now, probe=probe, status_error="t", latest_error="t")
+    tick = lambda age, run: {  # noqa: E731
+        "event_time": now - timedelta(seconds=age), "price": 100.0, "ingest_run_id": run,
+    }  # fmt: skip
+    latest = dict.fromkeys(data.PRODUCTS)
+    latest.update({"BTC-USD": tick(3, "collect-A"), "ETH-USD": tick(1, "collect-B"),
+                   "SOL-USD": tick(2, None)})  # fmt: skip
+    return live.LiveSnapshot(
+        fetched_at=now, probe=probe,
+        status={"collectors": [{"run_id": "collect-A", "updated_at": now - timedelta(seconds=2),
+                                "pending": 0}], "release_version": "5.0.9", "data_center": "dc1"},
+        status_at=now, latest=latest, latest_at=now,
+        quorum=live.QuorumRead(True, "lectura de collector_status a LOCAL_QUORUM", "puerto 19041", now),
+        nodes=[live.NodeCheck(p.name, p.port, True, 0.2, 1, 3.0) for p in probe],
+    )  # fmt: skip
+
+
+def test_observation_is_reused_within_a_cycle_even_if_the_cache_or_clock_moves(monkeypatch):
+    """F07: dentro del ciclo, la segunda lectura no vuelve a observar: misma foto y misma hora."""
+    from dashboard import runtime
+
+    t0 = datetime.now(UTC)
+    snaps = iter([_live_snap(t0), _live_snap(t0, ok=False), _live_snap(t0)])
+    monkeypatch.setattr(runtime, "live_snapshot", lambda: next(snaps))
+    monkeypatch.setattr(runtime, "forced_recorded", lambda: False)
+    store: dict = {}
+    first = runtime.observation(refresh=True, store=store)  # el fragmento de cabecera
+    assert first.mode.kind is data.ModeKind.LIVE and first.runs == {"collect-A"}
+    # La caché de 5 s ya devolvería otra foto (fallida) y el reloj avanzó más allá del umbral de
+    # 30 s de un tick: los paneles del mismo ciclo siguen viendo exactamente lo mismo.
+    later = t0 + timedelta(seconds=40)
+    monkeypatch.setattr(
+        runtime, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: later)})
+    )
+    assert runtime.observation(store=store) is first
+    nxt = runtime.observation(refresh=True, store=store)  # siguiente ciclo: foto nueva
+    assert nxt is not first and nxt.mode.kind is data.ModeKind.RECORDED
+    # Cambiar «Forzar modo grabado» invalida la observación guardada.
+    monkeypatch.setattr(runtime, "forced_recorded", lambda: True)
+    assert runtime.observation(store=store).forced is True
+
+
+def test_header_and_market_panel_share_one_observation(monkeypatch):
+    """F06 + F07 en la app: una sola observación por ejecución; cada tarjeta, su propia procedencia."""
+    from dashboard import runtime
+
+    calls = []
+
+    def snapshot():
+        calls.append(1)  # si un panel observara por su cuenta, la 2.ª foto sería la fallida
+        return _live_snap(datetime.now(UTC), ok=len(calls) == 1)
+
+    now = datetime.now(UTC)
+    ticks = pd.DataFrame({
+        "event_time": [now - timedelta(seconds=s) for s in (40, 30, 5, 2)],
+        "price": [1.0, 2.0, 3.0, 4.0],
+        "ingest_run_id": ["collect-B", None, "collect-A", "collect-A"],
+    })  # fmt: skip
+    monkeypatch.setattr(runtime, "live_snapshot", snapshot)
+    monkeypatch.setattr(runtime, "recent_ticks", lambda product: (ticks, False))
+    at = _run(PAGES[0], forced=False)
+    assert not at.exception and len(calls) == 1
+    header, text = _header(at), _all_text(at)
+    assert "EN VIVO" in header and "decidido" in header
+    cards = re.findall(r'<div class="cc-card tight">.*?</div></div>', text, re.S)
+    by = {p: next(c for c in cards if p.split("-")[0] in c and "evento" in c) for p in ("BTC-USD", "ETH-USD", "SOL-USD")}  # fmt: skip
+    assert ">EN VIVO" in by["BTC-USD"]
+    assert (
+        "ALMACENADO" in by["ETH-USD"] and "corrida sin estado reciente (collect-B)" in by["ETH-USD"]
+    )
+    assert "ALMACENADO" in by["SOL-USD"] and "sin corrida registrada" in by["SOL-USD"]
+    assert "ESTADO RECIENTE" in text and "COLECTOR ACTIVO" not in text
+    assert "(2 de otra corrida o sin corrida, en gris) · EN VIVO" in text
+
+
+def test_infrastructure_probe_without_cql_is_never_labeled_live(monkeypatch):
+    """F08: sin sesión CQL autenticada, el diagnóstico dice SONDEO ACTUAL y CQL SIN VERIFICAR."""
+    from dashboard import runtime
+
+    def snapshot():
+        snap = _live_snap(datetime.now(UTC), ok=False)
+        snap.connecting, snap.nodes = True, []
+        return snap
+
+    monkeypatch.setattr(runtime, "live_snapshot", snapshot)
+    at = _run(PAGES[1], forced=False)
+    assert not at.exception
+    assert "GRABADO" in _header(at)
+    card = next(m.value for m in at.markdown if "SONDEO ACTUAL" in m.value)
+    assert "TCP DISPONIBLE en 3 de 3 nodos · CQL SIN VERIFICAR" in card
+    assert "EN VIVO" not in card and "CQL sin verificar (sin sesión autenticada" in card
+    ring = next(m.value for m in at.markdown if "Anillo Cassandra" in m.value)
+    assert ">TCP disponible</tspan>" in ring and ">CQL sin verificar</tspan>" in ring
+    assert "lectura CQL confirmada" not in ring

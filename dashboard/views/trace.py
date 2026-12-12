@@ -13,7 +13,7 @@ import pandas as pd
 import streamlit as st
 
 from dashboard import components as ui
-from dashboard import data, runtime
+from dashboard import data, runtime, shell
 
 STAGES = [
     ("raw", "Coinbase · JSON crudo"),
@@ -273,7 +273,7 @@ def _explorer() -> None:
 
 
 def render() -> None:
-    st.markdown("## Traza de un evento")
+    shell.page_top("Traza de un evento")
     view = st.segmented_control(
         "Vista", ["Evento verificado", "Rastrear otro evento"], default="Evento verificado", key="trace_view"
     ) or "Evento verificado"  # fmt: skip

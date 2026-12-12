@@ -3,12 +3,16 @@
 - Archivos versionados: `cache_data` con la fecha de modificación en la clave, sin TTL.
 - Cassandra: una observación (`live.LiveClient.observe`) con TTL de 5 s, compartida por todas las
   vistas; el sondeo TCP, 3 s. El colector publica su estado cada 5 s.
-- Una sola instancia de `LiveClient` por proceso (`cache_resource`), con roles de solo lectura.
+- Una sola instancia de `LiveClient` por proceso (`cache_resource`), con roles de solo lectura;
+  `on_release` la cierra.
+- Por sesión del navegador, una `Observation` por ciclo (`observation`): la cabecera y los paneles
+  vivos de la página la comparten, con una sola hora de decisión.
 """
 
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -120,8 +124,10 @@ def journal_index():
         return None, str(exc)
 
 
-@st.cache_resource(show_spinner=False)
+@st.cache_resource(show_spinner=False, on_release=lambda client: client.close())
 def live_client() -> live.LiveClient:
+    """Un cliente por proceso. Al liberarse el recurso (caché limpiada o servidor que se apaga) se
+    cierra: no acepta más aperturas y sus sesiones se cierran en segundo plano."""
     return live.LiveClient()
 
 
@@ -179,9 +185,53 @@ def forced_recorded() -> bool:
     return bool(st.session_state.get(FORCE_KEY, False))
 
 
-def current() -> tuple[data.Mode, live.LiveSnapshot | None]:
-    """Modo global y la observación que lo justifica (None en modo forzado: no se toca la red)."""
+REFRESH_S = 5  # cada cuánto se refresca la parte viva de una página (cabecera + paneles vivos)
+OBSERVATION_KEY = "_cb_observation"
+
+
+@dataclass(frozen=True)
+class Observation:
+    """Lo que una página afirma en un ciclo: modo, la observación que lo justifica y la hora de decisión.
+
+    `now` es la ÚNICA hora contra la que se mide la frescura en ese ciclo (cabecera, tarjetas,
+    gráfica, flujo): así un umbral no se cruza entre la cabecera y un panel de la misma página.
+    """
+
+    mode: data.Mode
+    snap: live.LiveSnapshot | None  # None en modo grabado forzado: no se toca la red
+    now: datetime
+    runs: frozenset[str]  # corridas con estado reciente (`live.live_runs`)
+    forced: bool
+
+
+def observe_now() -> Observation:
+    """Una observación nueva (la foto viva sale de la caché de 5 s compartida, si está vigente)."""
     if forced_recorded():
-        return live.snapshot_mode(None, datetime.now(UTC), forced=True), None
+        now = datetime.now(UTC)
+        return Observation(live.snapshot_mode(None, now, forced=True), None, now, frozenset(), True)
     snap = live_snapshot()
-    return live.snapshot_mode(snap, datetime.now(UTC), forced=False), snap
+    now = datetime.now(UTC)  # después de obtener la foto: su edad se mide desde aquí
+    mode = live.snapshot_mode(snap, now, forced=False)
+    return Observation(mode, snap, now, frozenset(live.live_runs(snap, now)), False)
+
+
+def observation(*, refresh: bool = False, store: Any = None) -> Observation:
+    """La observación vigente de ESTA sesión del navegador.
+
+    Solo el fragmento de cabecera de cada página (`shell.page_top`) pide `refresh=True`, una vez
+    por ciclo; los paneles vivos se dibujan dentro de ese mismo fragmento con el mismo objeto, y
+    el resto de la página (que solo se dibuja en una ejecución completa, después de la cabecera)
+    lee el guardado. No depende de que la caché de 5 s devuelva lo mismo a dos llamadas.
+    """
+    store = st.session_state if store is None else store
+    obs = store.get(OBSERVATION_KEY)
+    if refresh or obs is None or obs.forced != forced_recorded():
+        obs = observe_now()
+        store[OBSERVATION_KEY] = obs
+    return obs
+
+
+def current() -> tuple[data.Mode, live.LiveSnapshot | None]:
+    """Modo global y la observación que lo justifica, del ciclo vigente de la sesión."""
+    obs = observation()
+    return obs.mode, obs.snap

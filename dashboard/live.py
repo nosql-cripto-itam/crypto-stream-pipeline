@@ -27,7 +27,7 @@ import logging
 import socket
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -64,6 +64,8 @@ SPECULATIVE_DELAY_S = 0.3  # tras 300 ms sin respuesta, la misma lectura va a ot
 RETRY_COOLDOWN_S = 5.0  # tras una apertura fallida, no se reintenta antes de esto
 GRACE_S = 30.0  # edad máxima de una lectura válida que se puede reutilizar (marcada)
 PROBE_TIMEOUT_S = 0.5
+RECENT_BUDGET_S = 2.0  # ticks recientes de la gráfica: abrir, consultar y armar la tabla, en total
+POINT_READ_S = 2.0  # lectura puntual del explorador de trazas (una fila, clave completa)
 
 
 class Connecting(SourceMissing):
@@ -98,19 +100,26 @@ class NodeCheck:
 
     @property
     def verdict(self) -> str:
-        """`cql` | `tcp-only` | `no-tcp` | `unknown`. Ver `NODE_TEXT`."""
+        """`cql` | `tcp-only` | `tcp` | `no-tcp` | `unknown`. Ver `NODE_TEXT`.
+
+        `tcp`: el puerto acepta conexiones pero el tablero no tiene sesión CQL autenticada, así que
+        no se intentó ninguna lectura (no es lo mismo que `tcp-only`, donde la lectura falló).
+        """
         if self.query_ms is not None:
             return "cql"
         if self.tcp is False:
             return "no-tcp"
         if self.tcp and self.pool is not None:
             return "tcp-only"
+        if self.tcp:
+            return "tcp"
         return "unknown"
 
 
 NODE_TEXT = {
-    "cql": "responde CQL",
-    "tcp-only": "TCP sí · CQL no desde el tablero",
+    "cql": "lectura CQL confirmada",
+    "tcp-only": "TCP sí · lectura CQL falló",
+    "tcp": "TCP disponible · CQL sin verificar",
     "no-tcp": "sin respuesta TCP",
     "unknown": "sin verificar",
 }
@@ -128,6 +137,7 @@ class QuorumRead:
     ok: bool | None
     detail: str
     coordinator: str | None = None
+    at: datetime | None = None  # cuándo respondió (solo si hubo respuesta)
 
 
 @dataclass
@@ -143,6 +153,8 @@ class LiveSnapshot:
     latest_at: datetime | None = None
     latest_error: str | None = None
     connecting: bool = False
+    # Metadatos auxiliares (system.local, peers): su fallo no anula la lectura de estado ni el quórum.
+    meta_error: str | None = None
     nodes: list[NodeCheck] = field(default_factory=list)
     quorum: QuorumRead | None = None
     elapsed_ms: float = 0.0
@@ -208,9 +220,26 @@ def collector_freshness(snap: LiveSnapshot, now: datetime):
     return state, age, row
 
 
-def newest_tick(snap: LiveSnapshot, now: datetime):
-    """(frescura, edad, fila) del tick más reciente entre los activos."""
+def live_runs(snap: LiveSnapshot, now: datetime) -> set[str]:
+    """Corridas con estado reciente (≤15 s) en `collector_status`: las únicas que valen como «vivas»."""
+    return {
+        r["run_id"]
+        for r in (snap.status or {}).get("collectors") or []
+        if r.get("run_id") and classify_freshness(r.get("updated_at"), now)[0] is Freshness.LIVE
+    }
+
+
+def from_live_run(row: dict[str, Any] | None, runs: set[str]) -> bool:
+    """¿El evento declara una corrida y es una de las vivas? Sin `ingest_run_id` no hay prueba."""
+    run = (row or {}).get("ingest_run_id")
+    return bool(run) and run in runs
+
+
+def newest_tick(snap: LiveSnapshot, now: datetime, runs: set[str] | None = None):
+    """(frescura, edad, fila) del tick más reciente; con `runs`, solo entre los de esas corridas."""
     rows = [r for r in (snap.latest or {}).values() if r and r.get("event_time")]
+    if runs is not None:
+        rows = [r for r in rows if from_live_run(r, runs)]
     if not rows:
         return Freshness.NONE, None, None
     row = max(rows, key=lambda r: as_utc(r["event_time"]))
@@ -218,12 +247,23 @@ def newest_tick(snap: LiveSnapshot, now: datetime):
     return state, age, row
 
 
-def _live_runs(snap: LiveSnapshot, now: datetime) -> set[str]:
-    return {
-        r["run_id"]
-        for r in (snap.status or {}).get("collectors") or []
-        if r.get("run_id") and classify_freshness(r.get("updated_at"), now)[0] is Freshness.LIVE
-    }
+def tick_status(row: dict[str, Any] | None, runs: set[str], now: datetime) -> tuple[bool, str]:
+    """(¿puede rotularse EN VIVO?, motivo si no) para UN evento: reciente Y de una corrida viva.
+
+    Es la misma regla que usa el modo global para el tick más reciente; la vista la aplica a cada
+    tarjeta y a cada punto de la gráfica (y además exige que el modo global sea EN VIVO).
+    """
+    if not row or row.get("event_time") is None:
+        return False, "sin dato"
+    state, age = classify_freshness(row["event_time"], now, TICK_MAX_AGE_S)
+    run = row.get("ingest_run_id")
+    if not run:
+        return False, "sin corrida registrada"
+    if run not in runs:
+        return False, f"corrida sin estado reciente ({run})"  # otra corrida o la que paró
+    if state is not Freshness.LIVE:
+        return False, human_age(age)
+    return True, ""
 
 
 def snapshot_mode(snap: LiveSnapshot | None, now: datetime, *, forced: bool) -> Mode:
@@ -236,10 +276,14 @@ def snapshot_mode(snap: LiveSnapshot | None, now: datetime, *, forced: bool) -> 
             newest_tick=Freshness.NONE,
         )
     collector, c_age, _ = collector_freshness(snap, now)
-    tick, t_age, tick_row = newest_tick(snap, now)
-    provenance_ok = True
-    if tick is Freshness.LIVE and tick_row and tick_row.get("ingest_run_id"):
-        provenance_ok = tick_row["ingest_run_id"] in _live_runs(snap, now)
+    # EN VIVO necesita un tick reciente QUE DECLARE una corrida con estado reciente. Uno reciente
+    # de otra corrida (o sin `ingest_run_id`) se nombra como tal; uno viejo, por su edad.
+    own, own_age, _ = newest_tick(snap, now, live_runs(snap, now))
+    any_tick, any_age, _ = newest_tick(snap, now)
+    if own is Freshness.LIVE:
+        tick, t_age, provenance_ok = own, own_age, True
+    else:
+        tick, t_age, provenance_ok = any_tick, any_age, any_tick is not Freshness.LIVE
     if snap.status is None:
         reason = (
             "abriendo sesión con Cassandra en segundo plano"
@@ -326,14 +370,22 @@ _LATEST_CQL = (
 class LiveClient:
     """Sesiones de solo lectura reutilizables (una por rol). Nunca usa `cb_admin`.
 
-    Las sesiones se abren en un hilo de fondo; quien las pide espera como mucho lo que le quede de
-    presupuesto. Una apertura fallida no deja hilos ni sockets (prueba en tests/dashboard) y
-    bloquea reintentos durante `RETRY_COOLDOWN_S`, para que el refresco de 5 s no martille al
-    clúster con intentos de varios segundos.
+    Ciclo de vida (todo el estado se cambia bajo `_lock`):
+
+    - **Apertura** en un hilo de fondo; quien la pide espera como mucho lo que le quede de
+      presupuesto. Una apertura fallida no deja hilos ni sockets y bloquea reintentos durante
+      `cooldown_s`, para que el refresco de 5 s no martille al clúster.
+    - **Retiro** de una sesión rota: sale de servicio de inmediato (ninguna lectura la vuelve a
+      recibir) y su `Cluster.shutdown()`, que puede tardar, corre en ese mismo ejecutor de fondo.
+      Como mucho UNA tarea de fondo por rol (abrir o cerrar): mientras la sesión retirada se
+      cierra, ese rol no abre otra. Así los fallos repetidos no acumulan cierres pendientes y el
+      refresco nunca espera a un cierre.
+    - **Cierre del cliente** (`close`): marca el cliente como cerrado, retira todo y no acepta más
+      aperturas. Una apertura que termina después no se publica: se cierra ahí mismo.
     """
 
     ROLES = ("monitor", "analytics")
-    # Errores que invalidan la sesión: se descarta y se vuelve a abrir (con enfriamiento).
+    # Errores que invalidan la sesión: se retira y se vuelve a abrir (con enfriamiento).
     _RESET_ON = frozenset({"NoHostAvailable", "AuthenticationFailed", "ConnectionShutdown"})
 
     def __init__(
@@ -345,13 +397,16 @@ class LiveClient:
         self.connect_timeout = connect_timeout
         self.cooldown_s = cooldown_s
         self._lock = threading.Lock()
+        # Un trabajador por rol: alcanza porque cada rol tiene como mucho una tarea de fondo.
         self._executor = ThreadPoolExecutor(
             max_workers=len(self.ROLES), thread_name_prefix="cb-open"
         )
         self._clusters: dict[str, Any] = {}
         self._sessions: dict[str, Any] = {}
         self._opening: dict[str, Future] = {}
+        self._disposing: dict[str, Future] = {}
         self._failed: dict[str, tuple[float, str]] = {}
+        self._closed = False
         config.load_dotenv(ROOT / ".env")
 
     # --- ciclo de vida de las sesiones ----------------------------------------------------------
@@ -361,10 +416,14 @@ class LiveClient:
         if role not in self.ROLES:
             raise ValueError(f"rol no permitido en el dashboard: {role}")
         with self._lock:
+            if self._closed:
+                raise SourceMissing("cliente en vivo cerrado")
             if role in self._sessions:
                 return None
             if role in self._opening:
                 return self._opening[role]
+            if role in self._disposing:
+                raise SourceMissing("cerrando la sesión anterior; se reabre en el próximo ciclo")
             failed = self._failed.get(role)
             if failed and time.monotonic() - failed[0] < self.cooldown_s:
                 raise SourceMissing(failed[1])
@@ -387,9 +446,14 @@ class LiveClient:
                 self._opening.pop(role, None)
             raise SourceMissing(message) from None
         with self._lock:
-            self._clusters[role], self._sessions[role] = cluster, session
-            self._failed.pop(role, None)
+            late = self._closed  # se cerró el cliente mientras se abría: no se publica
+            if not late:
+                self._clusters[role], self._sessions[role] = cluster, session
+                self._failed.pop(role, None)
             self._opening.pop(role, None)
+        if late:
+            _shutdown_quietly(cluster)  # en este mismo hilo de fondo: no es una tarea más
+            raise SourceMissing("cliente en vivo cerrado")
 
     def session(self, role: str, wait: float = CONNECT_WAIT_S):
         """Sesión del rol, esperando como mucho `wait` s. `Connecting` si aún se está abriendo."""
@@ -399,6 +463,8 @@ class LiveClient:
                 future.result(timeout=max(0.0, wait))
             except FutureTimeout:
                 raise Connecting("abriendo sesión con Cassandra (en segundo plano)") from None
+            except SourceMissing:
+                pass  # el motivo queda en _failed y se informa abajo
         with self._lock:
             if role in self._sessions:
                 return self._sessions[role]
@@ -449,25 +515,57 @@ class LiveClient:
                 cluster.shutdown()
             raise
 
-    def reset(self, role: str | None = None) -> None:
+    def _retire(self, role: str, session: Any = None) -> None:
+        """Saca la sesión de servicio YA y la cierra en segundo plano. Nunca bloquea.
+
+        Con `session`, solo si sigue siendo la publicada: un fallo tardío de una sesión ya retirada
+        no tumba a la que la reemplazó.
+        """
         with self._lock:
-            names = [role] if role else list(self._clusters)
-            clusters = [self._clusters.pop(n, None) for n in names]
-            for n in names:
-                self._sessions.pop(n, None)
-        for cluster in clusters:
-            if cluster is not None:
-                with contextlib.suppress(Exception):  # cerrar una sesión rota no debe fallar
-                    cluster.shutdown()
+            if session is not None and self._sessions.get(role) is not session:
+                return
+            cluster = self._clusters.pop(role, None)
+            self._sessions.pop(role, None)
+            if cluster is None or role in self._disposing:
+                return
+            try:
+                self._disposing[role] = self._executor.submit(self._dispose, role, cluster)
+            except RuntimeError:  # ejecutor ya apagado: no debería pasar (close retira antes)
+                threading.Thread(target=_shutdown_quietly, args=(cluster,), daemon=True).start()
 
-    def close(self) -> None:
+    def _dispose(self, role: str, cluster: Any) -> None:
+        try:
+            _shutdown_quietly(cluster)
+        finally:
+            with self._lock:
+                self._disposing.pop(role, None)
+
+    def reset(self, role: str | None = None) -> None:
+        """Retira la sesión de un rol (o todas). El cierre del driver va en segundo plano."""
+        for name in [role] if role else list(self.ROLES):
+            self._retire(name)
+
+    def close(self, wait_s: float = 0.0) -> bool:
+        """Cierre definitivo, idempotente. Espera como mucho `wait_s` a los cierres pendientes.
+
+        Devuelve si quedó todo cerrado. No cancela tareas encoladas: una apertura en curso termina
+        y se cierra sola (ve `_closed`), y un cierre pendiente no se pierde.
+        """
+        with self._lock:
+            self._closed = True
         self.reset()
-        self._executor.shutdown(wait=False, cancel_futures=True)
+        with self._lock:
+            pending = list(self._opening.values()) + list(self._disposing.values())
+        self._executor.shutdown(wait=False, cancel_futures=False)
+        if wait_s > 0 and pending:
+            wait(pending, timeout=wait_s)
+        with self._lock:
+            return not (self._opening or self._disposing or self._clusters)
 
-    def _note_failure(self, role: str, exc: BaseException) -> str:
+    def _note_failure(self, role: str, exc: BaseException, session: Any = None) -> str:
         log.warning("lectura en vivo como cb_%s falló: %r", role, exc)
         if type(exc).__name__ in self._RESET_ON:
-            self.reset(role)
+            self._retire(role, session)
         return describe_error(exc)
 
     # --- la observación ---------------------------------------------------------------------------
@@ -555,7 +653,9 @@ class LiveClient:
 
         # 3. Recoger. Cada futuro trae su propio plazo, así que esto no excede el presupuesto.
         if mon is not None:
-            snap.status, snap.status_error, snap.quorum = self._collect_status(pending, mon)
+            snap.status, snap.status_error, snap.quorum, snap.meta_error = self._collect_status(
+                pending, mon
+            )
             if snap.status is not None:
                 snap.status_at = snap.fetched_at
             snap.nodes = self._collect_nodes(node_futures, mon, snap.probe)
@@ -575,34 +675,55 @@ class LiveClient:
         return snap
 
     def _collect_status(self, pending, session):
+        """(estado, error, quórum, error de metadatos).
+
+        La lectura replicada (`collector_status` a LOCAL_QUORUM) decide el estado y el veredicto
+        de quórum. `system.local` y `peers` son auxiliares (tablas locales del coordinador): si
+        fallan después, el estado y el quórum ya observados se conservan y el fallo se informa
+        aparte; nunca se convierten en «quórum sin verificar» ni en «Unavailable».
+        """
         try:
-            result = pending["status"].result()
-            rows = [r._asdict() for r in result]
-            coordinator = _host_label(pending["status"])
-            quorum = QuorumRead(True, "lectura de collector_status a LOCAL_QUORUM", coordinator)
-            local = pending["local"].result().one()
-            peers = list(pending["peers"].result())
+            rows = [r._asdict() for r in pending["status"].result()]
         except Exception as exc:
-            name = type(exc).__name__
             quorum = (
                 QuorumRead(False, "el coordinador respondió Unavailable: menos de 2 réplicas vivas")
-                if name == "Unavailable"
+                if type(exc).__name__ == "Unavailable"
                 else QuorumRead(None, f"sin verificar: {describe_error(exc)}")
             )
-            return None, self._note_failure("monitor", exc), quorum
-        pools = session.get_pool_state()
-        status = {
+            return None, self._note_failure("monitor", exc, session), quorum, None
+        quorum = QuorumRead(
+            True,
+            "lectura de collector_status a LOCAL_QUORUM",
+            _host_label(pending["status"]),
+            at=datetime.now(UTC),
+        )
+        status: dict[str, Any] = {
             "collectors": rows,
-            "release_version": local.release_version,
-            "data_center": local.data_center,
-            "cluster_name": local.cluster_name,
-            "peers": len(peers),
-            "driver_hosts": [
-                (str(h.endpoint), bool(h.is_up), int((pools.get(h) or {}).get("open_count", 0)))
-                for h in session.cluster.metadata.all_hosts()
-            ],
+            "release_version": None,  # None = no se supo en esta observación (no «vacío»)
+            "data_center": None,
+            "cluster_name": None,
+            "peers": None,
         }
-        return status, None, quorum
+        meta_errors = []
+        try:
+            local = pending["local"].result().one()
+            status.update(
+                release_version=local.release_version,
+                data_center=local.data_center,
+                cluster_name=local.cluster_name,
+            )
+        except Exception as exc:
+            meta_errors.append(f"system.local: {self._note_failure('monitor', exc, session)}")
+        try:
+            status["peers"] = len(list(pending["peers"].result()))
+        except Exception as exc:
+            meta_errors.append(f"system.peers_v2: {self._note_failure('monitor', exc, session)}")
+        pools = session.get_pool_state()
+        status["driver_hosts"] = [
+            (str(h.endpoint), bool(h.is_up), int((pools.get(h) or {}).get("open_count", 0)))
+            for h in session.cluster.metadata.all_hosts()
+        ]
+        return status, None, quorum, "; ".join(meta_errors) or None
 
     def _collect_nodes(self, node_futures, session, probe: list[NodeProbe]) -> list[NodeCheck]:
         pools = session.get_pool_state()
@@ -630,7 +751,10 @@ class LiveClient:
                 row = future.result().one()
                 if quorum is None:
                     quorum = QuorumRead(
-                        True, "lectura de ticks a LOCAL_QUORUM", _host_label(future)
+                        True,
+                        "lectura de ticks a LOCAL_QUORUM",
+                        _host_label(future),
+                        at=datetime.now(UTC),
                     )
                 if row is not None:
                     out[product] = dict(row._asdict(), bucket_start=current)
@@ -651,43 +775,72 @@ class LiveClient:
                 quorum = QuorumRead(
                     False, "el coordinador respondió Unavailable: menos de 2 réplicas vivas"
                 )
-            return None, self._note_failure("analytics", exc), quorum
+            return None, self._note_failure("analytics", exc, session), quorum
         return out, None, quorum
 
     # --- lecturas bajo demanda (solo en modo EN VIVO / explorador) ------------------------------
 
     def recent_ticks(
-        self, product: str, minutes: int = 15, limit: int = 30000
+        self,
+        product: str,
+        minutes: int = 15,
+        limit: int = 30000,
+        *,
+        budget_s: float = RECENT_BUDGET_S,
     ) -> tuple[pd.DataFrame, bool]:
-        """Ticks de UN producto en los últimos `minutes`: rango por `event_time` en ≤2 particiones.
+        """Ticks de UN producto en los últimos `minutes`, con su `ingest_run_id`, en ≤ `budget_s`.
 
-        El rango se acota por tiempo (no por número de filas), así la ventana es completa. `limit`
-        es solo un tope de seguridad (~30 min de BTC a 15 ev/s); devuelve si se alcanzó.
+        Rango por `event_time` en ≤2 particiones (cubeta actual y anterior), las dos a la vez.
+        `limit` es solo un tope de seguridad (~30 min de BTC a 15 ev/s); devuelve si se alcanzó.
+
+        Plazo de punta a punta: esperar la sesión, consultar y armar la tabla. Sin paginación
+        (`fetch_size=None`): con páginas, el driver reinicia el plazo completo en cada una, así que
+        un `timeout` por consulta no acotaba el total. Si el plazo se agota se lanza
+        `SourceMissing` y la vista degrada solo la gráfica; no queda ningún hilo trabajando.
         """
         from cassandra.query import SimpleStatement
+
+        deadline = time.monotonic() + budget_s
+
+        def remaining() -> float:
+            return max(0.05, deadline - time.monotonic())
 
         now = datetime.now(UTC)
         since = now - timedelta(minutes=minutes)
         current = bucket_start(now)
-        session = self.session("analytics")
+        session = self.session("analytics", wait=min(CONNECT_WAIT_S, remaining()))
         cql = SimpleStatement(
-            "SELECT event_time, trade_id, price, best_bid, best_ask "
+            "SELECT event_time, trade_id, price, best_bid, best_ask, ingest_run_id "
             f"FROM {config.KEYSPACE}.ticks_by_product_bucket "
             "WHERE product_id = %s AND bucket_start = %s AND event_time >= %s LIMIT %s",
             is_idempotent=True,
+            fetch_size=None,
         )
         rows, capped = [], False
         try:
-            for bucket in (current, current - timedelta(minutes=15)):
-                part = [
-                    r._asdict()
-                    for r in session.execute(cql, (product, bucket, since, limit), timeout=3.0)
-                ]
+            futures = [
+                session.execute_async(cql, (product, b, since, limit), timeout=remaining())
+                for b in (current, current - timedelta(minutes=15))
+            ]
+            for future in futures:
+                part = []
+                for i, r in enumerate(future.result()):
+                    # Cada 100 filas: el costo de mirar el reloj es despreciable y, aun con una
+                    # materialización patológicamente lenta, el exceso queda en décimas de segundo.
+                    if i % 100 == 0 and time.monotonic() > deadline:
+                        raise _OverBudget
+                    part.append(r._asdict())
                 capped |= len(part) >= limit
                 rows += part
+            frame = pd.DataFrame(rows)
+            if time.monotonic() > deadline:
+                raise _OverBudget
+        except _OverBudget:
+            raise SourceMissing(
+                f"la lectura de ticks recientes superó su presupuesto de {budget_s:.0f} s"
+            ) from None
         except Exception as exc:
-            raise SourceMissing(self._note_failure("analytics", exc)) from None
-        frame = pd.DataFrame(rows)
+            raise SourceMissing(self._note_failure("analytics", exc, session)) from None
         if frame.empty:
             return frame, capped
         frame["event_time"] = pd.to_datetime(frame["event_time"]).dt.tz_localize("UTC")
@@ -708,11 +861,20 @@ class LiveClient:
         )
         try:
             row = session.execute(
-                cql, (product, bucket_start(event_time), event_time, trade_id), timeout=3.0
+                cql, (product, bucket_start(event_time), event_time, trade_id), timeout=POINT_READ_S
             ).one()
         except Exception as exc:
-            raise SourceMissing(self._note_failure("analytics", exc)) from None
+            raise SourceMissing(self._note_failure("analytics", exc, session)) from None
         return row._asdict() if row else None
+
+
+class _OverBudget(Exception):
+    """Se agotó el plazo de punta a punta de una lectura bajo demanda."""
+
+
+def _shutdown_quietly(cluster: Any) -> None:
+    with contextlib.suppress(Exception):  # cerrar una sesión rota no debe fallar
+        cluster.shutdown()
 
 
 def _host_label(future) -> str | None:
@@ -741,9 +903,12 @@ __all__ = [
     "NodeProbe",
     "QuorumRead",
     "collector_freshness",
+    "from_live_run",
     "human_age",
+    "live_runs",
     "merge_last_good",
     "newest_tick",
     "probe_nodes",
     "snapshot_mode",
+    "tick_status",
 ]

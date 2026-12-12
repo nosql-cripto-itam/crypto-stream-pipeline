@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from dashboard import claims, data, live, runtime
+from dashboard import claims, data, live, runtime, shell
 from dashboard import components as ui
 
 SYMBOL_KEY = "market_symbol"
@@ -173,9 +173,61 @@ def _asset_panel(bars: pd.DataFrame, product: str, cap: data.Capture) -> None:
     )
 
 
-@st.fragment(run_every=None if runtime.forced_recorded() else 5)
-def _live_panel(product: str) -> None:
-    mode, snap = runtime.current()
+def split_by_run(
+    frame: pd.DataFrame, runs: set[str] | frozenset[str]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(ticks de una corrida con estado reciente, el resto). Sin `ingest_run_id` va al resto."""
+    own = frame["ingest_run_id"].isin(runs) & frame["ingest_run_id"].notna()
+    return frame[own], frame[~own]
+
+
+def _recent_chart(product: str, obs: runtime.Observation) -> None:
+    """Ticks recientes: solo los de la corrida activa se dibujan como serie viva; el resto, aparte."""
+    ticks, capped = runtime.recent_ticks(product)
+    if ticks.empty:
+        ui.unavailable("Ticks recientes", f"sin ticks de {product} en los últimos 15 min")
+        return
+    own, other = split_by_run(ticks, obs.runs)
+    fig = go.Figure()
+    if not other.empty:
+        x, y = gap_broken(other["event_time"], other["price"].astype(float))
+        fig.add_trace(go.Scatter(
+            x=x, y=y, mode="lines", name="otra corrida o sin corrida (almacenado)",
+            line=dict(color=ui.MUTED, width=1.4, shape="hv", dash="dot"),
+            hovertemplate="%{y:$,.5~f}<extra>otra corrida</extra>",
+        ))  # fmt: skip
+    if not own.empty:
+        x, y = gap_broken(own["event_time"], own["price"].astype(float))
+        fig.add_trace(go.Scatter(
+            x=x, y=y, mode="lines", name="corrida con estado reciente",
+            line=dict(color=ui.ASSET_COLORS[product], width=2, shape="hv"),
+            hovertemplate="%{y:$,.5~f}<extra></extra>",
+        ))  # fmt: skip
+    ui.style_fig(fig, height=260, legend=not other.empty)
+    fig.update_xaxes(tickformat="%H:%M:%S", hoverformat="%H:%M:%S.%L UTC")
+    span = (
+        f"últimos {len(ticks)} ticks (tope de lectura alcanzado)"
+        if capped
+        else f"últimos 15 min, {len(ticks)} ticks"
+    )
+    if own.empty:
+        tag = "ninguno de la corrida con estado reciente"
+    else:
+        t_state, t_age = data.classify_freshness(
+            own["event_time"].max(), obs.now, data.TICK_MAX_AGE_S
+        )
+        tag = (
+            "EN VIVO" if t_state is data.Freshness.LIVE else f"último tick {data.human_age(t_age)}"
+        )
+    if not other.empty:
+        span += f" ({len(other)} de otra corrida o sin corrida, en gris)"
+    st.markdown(f"#### {product} · {span} · {tag}")
+    ui.chart(fig)
+
+
+def _live_panel(product: str, obs: runtime.Observation) -> None:
+    """Estado vivo; se dibuja dentro del fragmento de cabecera (`shell.page_top`): misma observación."""
+    mode, snap, now = obs.mode, obs.snap, obs.now
     st.markdown("### Estado vivo del sistema")
     if mode.kind is data.ModeKind.RECORDED:
         try:
@@ -188,7 +240,6 @@ def _live_panel(product: str) -> None:
             "hist",
         )
         return
-    now = datetime.now(UTC)
     c_state, c_age, row = live.collector_freshness(snap, now)
     # Datos reutilizados de una lectura anterior (la de este ciclo falló): se rotulan como tales.
     status_reused = snap.status_at is not None and snap.status_at < snap.fetched_at
@@ -198,14 +249,15 @@ def _live_panel(product: str) -> None:
             ui.unavailable("Colector", "collector_status está vacío")
         else:
             fresh = c_state is data.Freshness.LIVE and not status_reused
-            # «Activo» = publicó estado hace ≤15 s; si acaba de terminar, puede durar hasta 15 s.
-            # Sin estado reciente no se sabe si el colector se detuvo o solo no publica.
-            label = "COLECTOR ACTIVO" if fresh else "COLECTOR SIN ESTADO RECIENTE"
+            # Lo observable es cuándo publicó estado, no si el proceso sigue vivo: ≤15 s es
+            # «estado reciente»; más viejo no prueba que se haya detenido.
+            label = "ESTADO RECIENTE" if fresh else "SIN ESTADO RECIENTE"
             if status_reused:
                 label = "ÚLTIMO ESTADO CONOCIDO"
             updated = row.get("updated_at")
             ui.html_block(
-                f'<div class="cc-card">{ui.pill("live" if fresh else "connected", label, data.human_age(c_age))}'
+                f'<div class="cc-card"><div class="cc-label">Colector</div>'
+                f"{ui.pill('live' if fresh else 'connected', label, data.human_age(c_age))}"
                 '<div style="margin-top:10px">'
                 + ui.kv_table(
                     {
@@ -236,22 +288,29 @@ def _live_panel(product: str) -> None:
                     '<div class="cc-src">sin ticks en las dos últimas cubetas de 15 min</div></div>'
                 )
                 continue
-            state, age = data.classify_freshness(tick["event_time"], now, data.TICK_MAX_AGE_S)
-            # Una tarjeta solo dice EN VIVO si el tablero entero lo está (colector, ticks y lectura
-            # actual exitosa) y su propio tick es reciente.
-            tag = (
-                ui.pill("live", "EN VIVO", data.human_age(age))
-                if state is data.Freshness.LIVE and mode.kind is data.ModeKind.LIVE
-                else ui.pill("connected", "ALMACENADO", data.human_age(age))
+            # EN VIVO por tarjeta: el modo global lo es Y este evento es reciente y declara una
+            # corrida con estado reciente (`live.tick_status`). Si no, «almacenado» y el motivo.
+            ok, why = live.tick_status(tick, obs.runs, now)
+            _, age = data.classify_freshness(tick["event_time"], now, data.TICK_MAX_AGE_S)
+            shown = ok and mode.kind is data.ModeKind.LIVE
+            tag = ui.pill(
+                "live" if shown else "connected",
+                "EN VIVO" if shown else "ALMACENADO",
+                data.human_age(age),
             )
+            # El motivo va en su propia línea (en la píldora se cortaba): corrida ajena o ausente.
+            reason = "" if shown or why == data.human_age(age) else why
+            run = tick.get("ingest_run_id") or "sin corrida"
             cells.append(
                 f'<div class="cc-card tight">{ui.asset_label(p)}'
                 f'<div class="cc-value sm">{ui.esc(ui.fmt_price(tick["price"]))}</div>'
                 f'<div style="margin-top:6px">{tag}</div>'
-                f'<div class="cc-src">evento {_ms(tick["event_time"])} UTC</div></div>'
+                + (f'<div class="cc-sub2" data-reason="1">{ui.esc(reason)}</div>' if reason else "")
+                + f'<div class="cc-src">evento {_ms(tick["event_time"])} UTC · {ui.esc(run)}</div></div>'
             )
         ui.html_block(
-            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">'
+            # data-cycle: la misma hora de decisión que la cabecera (verificable en el navegador).
+            f'<div data-cycle="{now.isoformat()}" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">'
             + "".join(cells)
             + "</div>"
         )
@@ -262,47 +321,21 @@ def _live_panel(product: str) -> None:
         )
         ui.html_block(f'<div class="cc-src">{note}</div>')
     if mode.kind is data.ModeKind.LIVE:
-        with ui.guard("Ticks recientes"):
-            ticks, capped = runtime.recent_ticks(product)
-            if ticks.empty:
-                ui.unavailable("Ticks recientes", f"sin ticks de {product} en los últimos 15 min")
-            else:
-                x, y = gap_broken(ticks["event_time"], ticks["price"].astype(float))
-                fig = go.Figure(
-                    go.Scatter(
-                        x=x,
-                        y=y,
-                        mode="lines",
-                        line=dict(color=ui.ASSET_COLORS[product], width=2, shape="hv"),
-                        hovertemplate="%{y:$,.5~f}<extra></extra>",
-                    )
-                )
-                ui.style_fig(fig, height=260)
-                fig.update_xaxes(tickformat="%H:%M:%S", hoverformat="%H:%M:%S.%L UTC")
-                span = (
-                    f"últimos {len(ticks)} ticks (tope de lectura alcanzado)"
-                    if capped
-                    else f"últimos 15 min, {len(ticks)} ticks"
-                )
-                t_state, t_age = data.classify_freshness(
-                    ticks["event_time"].max(), datetime.now(UTC), data.TICK_MAX_AGE_S
-                )
-                tag = (
-                    "EN VIVO"
-                    if t_state is data.Freshness.LIVE
-                    else f"último tick {data.human_age(t_age)}"
-                )
-                st.markdown(f"#### {product} · {span} · {tag}")
-                ui.chart(fig)
+        with ui.guard("Ticks recientes"):  # si falla o agota su plazo, solo cae la gráfica
+            _recent_chart(product, obs)
 
 
 def render() -> None:
-    st.markdown("## Mercado")
     product = st.session_state.get(SYMBOL_KEY) or data.PRODUCTS[0]
-    mode, _ = runtime.current()
-    live_first = mode.kind is not data.ModeKind.RECORDED
-    if live_first:  # con Cassandra respondiendo, lo actual abre la vista; la captura va después
-        _live_panel(product)
+
+    def live_part(obs: runtime.Observation) -> None:
+        if not obs.forced:  # lo que puede cambiar entre refrescos va junto a la cabecera
+            _live_panel(product, obs)
+
+    # Cabecera, título y estado vivo en un mismo fragmento: comparten observación y hora.
+    shell.page_top("Mercado", live_part)
+    obs = runtime.observation()
+    if not obs.forced:
         st.markdown("### Captura histórica")
     with ui.guard("Barras de la captura"):
         bars = runtime.bars()
@@ -338,8 +371,10 @@ def render() -> None:
             )
         with side:
             _asset_panel(bars, product, cap)
-    if not live_first:
-        _live_panel(product)
+    if (
+        obs.forced
+    ):  # grabado forzado: no cambia sin una ejecución completa; la captura abre la vista
+        _live_panel(product, obs)
 
 
 if __name__ == "__main__":  # Streamlit ejecuta cada página como script

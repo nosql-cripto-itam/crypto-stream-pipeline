@@ -191,12 +191,17 @@ def kpi(label: str, value: str, sub: str = "", source: str = "", value_class: st
 
 
 def source_note(path: str, *, kind: str = "recorded", when: str = "") -> str:
-    """Pie de procedencia: archivo o consulta, más la marca HISTÓRICO / EN VIVO / VERIFICADO."""
+    """Pie de procedencia: archivo o consulta, más la marca HISTÓRICO / EN VIVO / VERIFICADO.
+
+    `probe` es un diagnóstico de infraestructura de este ciclo (TCP, CQL): no es dato de mercado
+    y nunca se rotula EN VIVO.
+    """
     tag = {
         "recorded": "HISTÓRICO",
         "live": "EN VIVO",
         "verified": "VERIFICADO",
         "stale": "ÚLTIMO CONOCIDO",
+        "probe": "SONDEO ACTUAL",
     }[kind]
     when_html = f" · {esc(when)}" if when else ""
     return f"<b>{tag}</b> · <code>{esc(path)}</code>{when_html}"

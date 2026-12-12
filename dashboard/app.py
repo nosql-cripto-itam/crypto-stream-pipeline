@@ -17,7 +17,6 @@ import streamlit as st  # noqa: E402
 
 from dashboard import components as ui  # noqa: E402
 from dashboard import runtime  # noqa: E402
-from dashboard.data import ModeKind  # noqa: E402
 
 st.set_page_config(
     page_title="Monitor de mercado cripto",
@@ -33,32 +32,6 @@ if st.get_option("server.address") not in ("127.0.0.1", "localhost", "::1"):
         "<b>Aviso:</b> el servidor no está limitado a 127.0.0.1. Arráncalo con "
         "<code>bash scripts/dashboard.sh</code>.",
         "warn",
-    )
-
-MODE_PILL = {ModeKind.LIVE: "live", ModeKind.CONNECTED: "connected", ModeKind.RECORDED: "recorded"}
-
-
-def _live_every():
-    """Refresco automático solo cuando hay algo vivo que refrescar."""
-    return None if runtime.forced_recorded() else 5
-
-
-@st.fragment(run_every=_live_every())
-def header() -> None:
-    mode, _ = runtime.current()
-    try:
-        cap = runtime.capture()
-        window = f"Captura {cap.start:%Y-%m-%d %H:%M}–{cap.end:%H:%M} UTC · {cap.run_id}"
-    except Exception:
-        window = "Captura no disponible"
-    ui.html_block(
-        f"""<div class="cc-top"><div class="l">
-        <div class="cc-brand">Proyecto final de Bases de Datos No Relacionales, ITAM</div>
-        <div class="cc-title">Monitor de mercado cripto</div>
-        <div class="cc-sub">Coinbase WebSocket → colector → Cassandra (3 nodos, RF=3) → Spark 3.5 → Parquet → Q1–Q5</div>
-        </div><div class="r">{ui.pill(MODE_PILL[mode.kind], mode.label)}
-        <div class="cc-sub">{ui.esc(mode.detail)}</div>
-        <div class="cc-sub">{ui.esc(window)}</div></div></div>"""
     )
 
 
@@ -77,8 +50,8 @@ def sidebar() -> None:
         ui.html_block(
             '<div class="cc-label" style="margin-top:14px">Cómo leer las etiquetas</div>'
             '<div class="cc-legend">'
-            f'<div>{ui.pill("live", "EN VIVO")}<div class="d">colector ≤15 s, ticks ≤30 s de esa corrida y lectura actual correcta</div></div>'
-            f'<div>{ui.pill("connected", "CONECTADO")}<div class="d">Cassandra responde, pero falta una señal de EN VIVO (colector, ticks o lectura actual)</div></div>'
+            f'<div>{ui.pill("live", "EN VIVO")}<div class="d">estado del colector ≤15 s, ticks ≤30 s que declaran esa corrida y lectura actual correcta</div></div>'
+            f'<div>{ui.pill("connected", "CONECTADO")}<div class="d">Cassandra responde, pero falta una señal de EN VIVO (estado del colector, ticks de su corrida o lectura actual)</div></div>'
             f'<div>{ui.pill("recorded", "HISTÓRICO / GRABADO")}<div class="d">evidencia versionada de la captura{capture_day}</div></div>'
             f'<div>{ui.pill("verified", "VERIFICADO")}<div class="d">traza de docs/TRACE.md</div></div>'
             "</div>"
@@ -98,5 +71,4 @@ pages = [
 ]  # fmt: skip
 navigation = st.navigation(pages, position="sidebar")
 sidebar()
-header()
-navigation.run()
+navigation.run()  # cada página abre con `shell.page_top` (cabecera y paneles vivos juntos)

@@ -9,7 +9,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from dashboard import claims, data, runtime
+from dashboard import claims, data, runtime, shell
 from dashboard import components as ui
 
 
@@ -320,7 +320,7 @@ def _q5() -> None:
 
 
 def render() -> None:
-    st.markdown("## Analítica Spark")
+    shell.page_top("Analítica Spark")
     with ui.guard("Resumen ETL"):
         etl = runtime.etl_summary()
         ui.banner(

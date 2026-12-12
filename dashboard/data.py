@@ -70,7 +70,7 @@ class InvalidSource(SourceMissing):
 
 class Freshness(StrEnum):
     LIVE = "EN VIVO"
-    STALE = "DETENIDO"
+    STALE = "NO RECIENTE"  # más viejo que el umbral: no prueba que algo se haya detenido
     NONE = "SIN DATOS"
 
 
@@ -122,11 +122,11 @@ def overall_mode(
     """Modo global: el más conservador. Regla única de lo que puede llamarse «EN VIVO».
 
     «EN VIVO» exige, a la vez: que la observación ACTUAL haya leído estado y precios con éxito,
-    colector fresco (≤15 s), tick más reciente fresco (≤30 s) y que ese tick sea de una corrida
-    con colector activo. Datos recientes reutilizados de una lectura anterior nunca bastan.
+    estado del colector reciente (≤15 s) y un tick reciente (≤30 s) que declare una corrida con
+    estado reciente (`live.snapshot_mode`). Datos reutilizados de una lectura anterior nunca bastan.
 
-    Fuera de «en vivo», la etiqueta nombra la señal que falló; no se afirma que el colector se
-    detuvo si lo que falta son los ticks o la lectura de precios.
+    Fuera de «en vivo», la etiqueta nombra la señal que falló. Del colector solo se observa cuándo
+    publicó estado: se dice «sin estado reciente», nunca que el proceso se detuvo.
     """
     if forced_recorded:
         return Mode(
@@ -156,34 +156,40 @@ def overall_mode(
             return Mode(
                 ModeKind.CONNECTED,
                 "CONECTADO · TICKS DE OTRA CORRIDA",
-                "El tick más reciente no lo escribió ningún colector activo (¿replay o prueba?)",
+                "Ningún tick reciente declara una corrida con estado reciente del colector "
+                "(¿replay, prueba o corrida anterior?)",
             )
-        return Mode(ModeKind.LIVE, "EN VIVO", "Colector activo y ticks recientes en Cassandra")
+        return Mode(
+            ModeKind.LIVE,
+            "EN VIVO",
+            "Estado reciente del colector y ticks recientes de esa corrida en Cassandra",
+        )
     if collector is Freshness.NONE:
         return Mode(ModeKind.CONNECTED, "CONECTADO · SIN COLECTOR", "collector_status está vacío")
     if collector is not Freshness.LIVE:
         return Mode(
             ModeKind.CONNECTED,
-            "CONECTADO · COLECTOR DETENIDO",
-            "Cassandra responde; el último estado del colector es de "
-            f"{human_age(collector_age_s)} (en vivo exige ≤{LIVE_MAX_AGE_S:.0f} s)",
+            "CONECTADO · SIN ESTADO RECIENTE DEL COLECTOR",
+            "Cassandra responde; el último estado que publicó el colector es de "
+            f"{human_age(collector_age_s)} (en vivo exige ≤{LIVE_MAX_AGE_S:.0f} s). Eso no prueba "
+            "que el proceso se haya detenido",
         )
     if prices_failed:
         return Mode(
             ModeKind.CONNECTED,
             "CONECTADO · LECTURA DE PRECIOS FALLÓ",
-            "El colector publica estado, pero no se pudo leer el último tick",
+            "Hay estado reciente del colector, pero no se pudo leer el último tick",
         )
     if newest_tick is Freshness.NONE:
         return Mode(
             ModeKind.CONNECTED,
             "CONECTADO · SIN TICKS RECIENTES",
-            "El colector publica estado, pero no hay ticks en las dos últimas cubetas de 15 min",
+            "Hay estado reciente del colector, pero no hay ticks en las dos últimas cubetas de 15 min",
         )
     return Mode(
         ModeKind.CONNECTED,
         "CONECTADO · SIN TICKS RECIENTES",
-        f"El colector publica estado, pero el tick más reciente es de {human_age(tick_age_s)} "
+        f"Hay estado reciente del colector, pero el tick más reciente es de {human_age(tick_age_s)} "
         f"(en vivo exige ≤{TICK_MAX_AGE_S:.0f} s)",
     )
 

@@ -7,12 +7,12 @@ históricos y así se rotulan. Esta vista no puede detener ni arrancar contenedo
 from __future__ import annotations
 
 import itertools
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import plotly.graph_objects as go
 import streamlit as st
 
-from dashboard import claims, data, live, runtime
+from dashboard import claims, data, live, runtime, shell
 from dashboard import components as ui
 
 STATE_STYLE = {
@@ -24,6 +24,7 @@ STATE_STYLE = {
     # Estados en vivo: lo que el tablero observa, no el estado del nodo en el anillo.
     "cql": (ui.GOOD, ui.GOOD, live.NODE_TEXT["cql"], ""),
     "tcp-only": ("none", ui.WARN, live.NODE_TEXT["tcp-only"], "2 2"),
+    "tcp": ("none", ui.MUTED, live.NODE_TEXT["tcp"], "2 3"),
     "no-tcp": ("none", ui.CRIT, live.NODE_TEXT["no-tcp"], "4 3"),
 }
 
@@ -68,12 +69,17 @@ def ring_svg(
             mark = f'<text x="{x}" y="{y + 5}" text-anchor="middle" fill="{stroke}" font-size="14">?</text>'
         # Etiqueta a la derecha del nodo superior y debajo de los inferiores: no cruza las aristas.
         lx, ly, anchor = (x + 36, y - 2, "start") if y < 100 else (x, y + 44, "middle")
+        # «TCP sí · CQL sin verificar» en dos renglones: en uno se salía del dibujo.
+        lines = "".join(
+            f'<tspan x="{lx}" dy="{13 if i else 0}">{ui.esc(part)}</tspan>'
+            for i, part in enumerate(text.split(" · "))
+        )
         nodes += (
             f'<circle cx="{x}" cy="{y}" r="24" fill="#0b1322" stroke="{stroke}" stroke-width="2" '
             f'stroke-dasharray="{dash}" />{mark}'
             f'<text x="{lx}" y="{ly}" text-anchor="{anchor}" fill="{ui.INK}" font-size="13" '
             f'font-weight="600">{name.replace("cb-cassandra-", "nodo ")}</text>'
-            f'<text x="{lx}" y="{ly + 16}" text-anchor="{anchor}" fill="{ui.INK_2}" font-size="11">{text}</text>'
+            f'<text x="{lx}" y="{ly + 16}" text-anchor="{anchor}" fill="{ui.INK_2}" font-size="11">{lines}</text>'
         )
     if live_verdict is not None:
         verdict, ok = live_verdict
@@ -94,7 +100,7 @@ def ring_svg(
         for i in range(data.REPLICATION_FACTOR)
     )
     return f"""<div class="cc-card" style="text-align:center">
-      <svg viewBox="0 0 340 240" width="100%" style="max-width:340px" role="img" aria-label="Anillo Cassandra: {ui.esc(verdict)}">
+      <svg viewBox="0 0 340 256" width="100%" style="max-width:340px" role="img" aria-label="Anillo Cassandra: {ui.esc(verdict)}">
       {edges}{nodes}</svg>
       <div class="cc-quorum"><div class="c">{ui.esc(meter)}</div>
       <div class="bars" aria-hidden="true">{bars}</div>
@@ -245,19 +251,37 @@ def fault_timeline_svg(
 
 
 def quorum_verdict(snap: live.LiveSnapshot) -> tuple[str, bool | None]:
-    """Veredicto de quórum en vivo: solo lo que prueba una lectura LOCAL_QUORUM de esta observación."""
+    """Veredicto de quórum en vivo: solo lo que prueba una lectura LOCAL_QUORUM de esta observación.
+
+    Una lectura confirmada dice eso: que ESA lectura reunió quórum, a esa hora. No garantiza que
+    las siguientes lecturas o las escrituras lo logren.
+    """
     q = snap.quorum
     if q is None or q.ok is None:
         return f"quórum sin verificar · {q.detail if q else 'sin lectura'}", None
     if q.ok:
         via = f" vía {q.coordinator}" if q.coordinator else ""
-        return f"✓ lectura LOCAL_QUORUM confirmada{via}", True
+        at = f" a las {q.at:%H:%M:%S} UTC" if q.at else ""
+        return f"✓ lectura LOCAL_QUORUM confirmada{via}{at}", True
     return f"✗ {q.detail}", False
 
 
-@st.fragment(run_every=None if runtime.forced_recorded() else 5)
-def _cluster_now() -> None:
-    _, snap = runtime.current()
+def probe_summary(nodes: list[live.NodeCheck]) -> str:
+    """Qué prueba el sondeo de este ciclo, con los términos que la observación sostiene."""
+    total = len(nodes)
+    cql = sum(n.verdict == "cql" for n in nodes)
+    tcp = sum(bool(n.tcp) for n in nodes)
+    if cql:
+        return f"LECTURA CQL CONFIRMADA en {cql} de {total} nodos"
+    if tcp:
+        return f"TCP DISPONIBLE en {tcp} de {total} nodos · CQL SIN VERIFICAR"
+    return f"SIN RESPUESTA TCP en los {total} nodos"
+
+
+def _cluster_now(obs: runtime.Observation) -> None:
+    """Diagnóstico de infraestructura. Es un sondeo de este cliente, no el estado de mercado: nunca
+    se rotula EN VIVO; dice SONDEO ACTUAL y qué se verificó (TCP, CQL)."""
+    snap = obs.snap
     st.markdown("### Clúster ahora")
     left, right = st.columns([1, 1.25])
     if snap is None or not snap.probe:
@@ -281,7 +305,7 @@ def _cluster_now() -> None:
         live.NodeCheck(p.name, p.port, p.reachable, p.latency_ms) for p in snap.probe
     ]
     states = {n.name: n.verdict for n in nodes}
-    age = (datetime.now(UTC) - snap.fetched_at).total_seconds()
+    age = (obs.now - snap.fetched_at).total_seconds()
     with left:
         ui.html_block(
             ring_svg(
@@ -302,16 +326,19 @@ def _cluster_now() -> None:
                 else "TCP no sondeado"
             )
             if n.query_ms is not None:
-                cql = f"CQL {n.query_ms:.0f} ms"
+                cql = f"lectura CQL {n.query_ms:.0f} ms"
             elif n.pool is None:
-                cql = "sin sesión del tablero"
+                cql = "CQL sin verificar (sin sesión autenticada del tablero)"
             else:
                 cql = f"CQL falló ({n.query_error})" if n.query_error else "CQL sin respuesta"
             pool = "" if n.pool is None else f" · {n.pool} conexión(es) autenticada(s)"
             rows[n.name] = f"{tcp} · {cql}{pool}"
         if snap.status:
+            version, dc = snap.status.get("release_version"), snap.status.get("data_center")
             rows["versión / dc"] = (
-                f"Cassandra {snap.status['release_version']} · {snap.status['data_center']}"
+                f"Cassandra {version} · {dc}"
+                if version and dc
+                else f"sin dato en este ciclo ({snap.meta_error or 'metadatos no leídos'})"
             )
         if not snap.observation_ok:
             rows["lectura de este ciclo"] = snap.failure() or "conectando"
@@ -321,7 +348,8 @@ def _cluster_now() -> None:
             + '<div class="cc-src">'
             + ui.source_note(
                 "socket TCP + SELECT de system.local coordinado por cada nodo (cb_monitor)",
-                kind="live",
+                kind="probe",
+                when=f"{probe_summary(nodes)} · {snap.fetched_at:%H:%M:%S} UTC",
             )
             + "<br>Lo que ve este cliente. Que el tablero no logre hablar con un nodo no prueba "
             "que el nodo esté fuera del anillo: otro coordinador puede seguir usándolo como "
@@ -344,17 +372,17 @@ def _exp2_pending() -> int | None:
     return last.counters["pending"] if last else None
 
 
-def _flow(cap: data.Capture) -> None:
+def _flow(cap: data.Capture, obs: runtime.Observation) -> None:
     st.markdown("### Flujo de ingesta: el diario va primero")
-    _, snap = runtime.current()
+    snap = obs.snap
     c_state, age, row = (
-        live.collector_freshness(snap, datetime.now(UTC))
+        live.collector_freshness(snap, obs.now)
         if snap is not None and snap.status
         else (None, None, None)
     )
     if snap is not None and not snap.observation_ok:
-        c_state = None  # dato reutilizado: «último estado conocido», nunca «ahora»
-    prefix = "ahora" if c_state is data.Freshness.LIVE else "último estado conocido"
+        c_state = None  # dato reutilizado: «último estado conocido», nunca «estado reciente»
+    prefix = "estado reciente" if c_state is data.Freshness.LIVE else "último estado conocido"
     live_m = (
         f"{prefix}: {row.get('received')} recibidos · {row.get('written')} escritos · {row.get('pending')} pendientes "
         f"({data.human_age(age)})"
@@ -546,24 +574,25 @@ def _reconcile() -> None:
 
 
 def render() -> None:
-    st.markdown("## Cassandra ante fallas")
-    mode, snap = runtime.current()
-    # Solo si Cassandra responde el estado actual abre la vista; si no, abre la evidencia.
-    observing = snap is not None and mode.kind is not data.ModeKind.RECORDED
-    # Con conexión, el estado actual va primero; en modo grabado la historia abre con la evidencia.
-    if observing:
-        with ui.guard("Clúster"):
-            _cluster_now()
+    def live_part(obs: runtime.Observation) -> None:
+        # Con red (aunque Cassandra no responda), el diagnóstico va junto a la cabecera y se
+        # refresca con ella. En grabado forzado no hay nada que refrescar: va al final.
+        if not obs.forced:
+            with ui.guard("Clúster"):
+                _cluster_now(obs)
+
+    shell.page_top("Cassandra ante fallas", live_part)
+    obs = runtime.observation()
     with ui.guard("Experimentos de falla"):
         st.markdown("### Dos experimentos de falla, en una línea de tiempo")
         _walkthrough()
     with ui.guard("Reconciliación"):
         _reconcile()
     with ui.guard("Flujo de ingesta"):
-        _flow(runtime.capture())
-    if not observing:
+        _flow(runtime.capture(), obs)
+    if obs.forced:
         with ui.guard("Clúster"):
-            _cluster_now()
+            _cluster_now(obs)
 
 
 if __name__ == "__main__":  # Streamlit ejecuta cada página como script

@@ -143,7 +143,10 @@ def test_empty_latest_names_the_missing_ticks():
 
 def test_stale_collector_reports_its_age():
     mode = _mode(_ok(status=_status(updated_s_ago=600)))
-    assert mode.label == "CONECTADO · COLECTOR DETENIDO" and "hace 10 min" in mode.detail
+    assert mode.label == "CONECTADO · SIN ESTADO RECIENTE DEL COLECTOR"
+    assert (
+        "hace 10 min" in mode.detail and "no prueba que el proceso se haya detenido" in mode.detail
+    )
 
 
 def test_collector_rows_without_updated_at_do_not_crash():
@@ -157,7 +160,7 @@ def test_forced_recorded_ignores_any_snapshot():
 
 
 def test_runtime_current_with_a_flaky_client(monkeypatch):
-    """Extremo a extremo por `runtime.current()` (cachés de Streamlit incluidas)."""
+    """Extremo a extremo por `runtime.observe_now()` (cachés de Streamlit incluidas)."""
     from dashboard import runtime
 
     class Flaky:
@@ -191,11 +194,11 @@ def test_runtime_current_with_a_flaky_client(monkeypatch):
     monkeypatch.setattr(runtime, "forced_recorded", lambda: False)
     runtime._live_snapshot.clear()
     runtime._last_good().clear()
-    assert runtime.current()[0].kind is data.ModeKind.LIVE
+    assert runtime.observe_now().mode.kind is data.ModeKind.LIVE
     client.fail = True
     runtime._live_snapshot.clear()
-    mode, snap = runtime.current()
-    assert mode.kind is data.ModeKind.CONNECTED and snap.reused
+    obs = runtime.observe_now()
+    assert obs.mode.kind is data.ModeKind.CONNECTED and obs.snap.reused
     runtime._live_snapshot.clear()
     runtime._last_good().clear()
 
@@ -306,12 +309,25 @@ def test_credentials_are_checked_before_any_network_wait(monkeypatch):
 
 
 def test_probe_runs_in_parallel(monkeypatch):
-    # Puertos cerrados en un host de documentación (no enrutable): cada uno agota su plazo.
-    monkeypatch.setenv("CB_CASSANDRA_HOSTS", "192.0.2.1:9,192.0.2.1:10,192.0.2.1:11")
-    started = time.monotonic()
+    """F14: los tres sondeos se solapan de verdad. En serie, la barrera nunca se completa."""
+    monkeypatch.setenv("CB_CASSANDRA_HOSTS", "127.0.0.1:1,127.0.0.1:2,127.0.0.1:3")
+    barrier = threading.Barrier(3, timeout=5)
+    inside, peak, lock = [0], [0], threading.Lock()
+
+    def overlapping(address, timeout):
+        with lock:
+            inside[0] += 1
+            peak[0] = max(peak[0], inside[0])
+        try:
+            barrier.wait()  # BrokenBarrierError (no OSError) si alguna vez corren de a uno
+        finally:
+            with lock:
+                inside[0] -= 1
+        return contextlib.nullcontext()
+
+    monkeypatch.setattr(live.socket, "create_connection", overlapping)
     probe = live.probe_nodes(timeout=0.3)
-    assert time.monotonic() - started < 0.8  # en serie serían ≥0.9 s
-    assert not any(p.reachable for p in probe)
+    assert peak[0] == 3 and all(p.reachable for p in probe)
 
 
 # --- C. Interpretación de salud ----------------------------------------------------------------
@@ -321,7 +337,8 @@ def test_node_verdicts_distinguish_tcp_session_and_query():
     assert live.NodeCheck("n", 1, tcp=True, pool=1, query_ms=3.0).verdict == "cql"
     assert live.NodeCheck("n", 1, tcp=True, pool=0, query_error="x").verdict == "tcp-only"
     assert live.NodeCheck("n", 1, tcp=False, pool=0).verdict == "no-tcp"
-    assert live.NodeCheck("n", 1, tcp=True).verdict == "unknown"  # sin sesión: no se sabe
+    assert live.NodeCheck("n", 1, tcp=True).verdict == "tcp"  # sin sesión: CQL sin verificar
+    assert live.NodeCheck("n", 1).verdict == "unknown"
 
 
 def test_quorum_verdict_comes_only_from_a_real_read():
@@ -366,3 +383,406 @@ def test_recent_ticks_line_breaks_across_collector_gaps():
     times = pd.Series([t0, t0 + timedelta(seconds=5), t0 + timedelta(minutes=10)])
     xs, ys = gap_broken(times, pd.Series([1.0, 2.0, 3.0]))
     assert ys == [1.0, 2.0, None, 3.0] and xs[2] is None
+
+
+# --- Ciclo de vida del cliente con eventos controlados (F03, F04) y plazos (F05) -----------------
+# Dobles del driver: sin red ni puertos. Los errores llevan el nombre de clase que el cliente mira.
+
+
+class NoHostAvailable(Exception):
+    pass
+
+
+class OperationTimedOut(Exception):
+    pass
+
+
+class ConnectionShutdown(Exception):
+    pass
+
+
+class Unavailable(Exception):
+    pass
+
+
+class FakeRow(dict):
+    def __getattr__(self, name):
+        return self[name]
+
+    def _asdict(self):
+        return dict(self)
+
+
+class FakeResult(list):
+    def one(self):
+        return self[0] if self else None
+
+
+class FakeFuture:
+    """Como ResponseFuture: `result()` espera hasta el plazo dado al enviar, y no más."""
+
+    def __init__(self, outcome, delay: float = 0.0, timeout: float | None = None):
+        self.outcome, self.delay, self.timeout = outcome, delay, timeout
+        self.sent = (
+            time.monotonic()
+        )  # el plazo y la demora corren desde el envío, como en el driver
+
+    def _until(self, seconds: float) -> None:
+        time.sleep(max(0.0, self.sent + seconds - time.monotonic()))
+
+    def result(self):
+        if self.timeout is not None and self.delay > self.timeout:
+            self._until(self.timeout)
+            raise OperationTimedOut()
+        self._until(self.delay)
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+
+class FakeCluster:
+    def __init__(self, shutdown_gate: threading.Event | None = None):
+        self.gate, self.shutdowns = shutdown_gate, 0
+        self.metadata = type("M", (), {"all_hosts": staticmethod(lambda: [])})()
+
+    def shutdown(self):
+        if self.gate is not None:
+            assert self.gate.wait(10)
+        self.shutdowns += 1
+
+
+class FakeSession:
+    """Responde según el texto de la consulta; `answers` mapea fragmento → resultado o excepción."""
+
+    def __init__(self, cluster: FakeCluster, answers: dict, delay: float | list = 0.0):
+        # `delay` puede ser una lista: una demora por envío, en orden (p. ej. solo la 2.ª cubeta).
+        self.cluster, self.answers, self.delay = cluster, answers, delay
+        self.sent: list[tuple[str, float | None, object]] = []
+
+    def execute_async(self, statement, params=None, timeout=None, host=None):
+        text = getattr(statement, "query_string", statement)
+        self.sent.append((text, timeout, getattr(statement, "fetch_size", None)))
+        for fragment, outcome in self.answers.items():
+            if fragment in text:
+                delay = (
+                    self.delay[len(self.sent) - 1] if isinstance(self.delay, list) else self.delay
+                )
+                return FakeFuture(outcome, delay, timeout)
+        return FakeFuture(FakeResult())
+
+    def execute(self, statement, params=None, timeout=None):  # API síncrona (código anterior)
+        return self.execute_async(statement, params, timeout).result()
+
+    def get_pool_state(self):
+        return {}
+
+
+def _healthy_answers() -> dict:
+    now = datetime.now(UTC)
+    return {
+        "collector_status": FakeResult(
+            [FakeRow(run_id="collect-A", updated_at=now - timedelta(seconds=1), pending=0)]
+        ),
+        "release_version, data_center": FakeResult(
+            [FakeRow(release_version="5.0.9", data_center="dc1", cluster_name="cb-cluster")]
+        ),
+    }
+
+
+def _client_with(monkeypatch, sessions: dict) -> live.LiveClient:
+    """Cliente con sesiones ya publicadas. Nunca abre una conexión real: un rol sin sesión falla."""
+    fake_credentials(monkeypatch)
+    monkeypatch.setenv("CB_CASSANDRA_HOSTS", "127.0.0.1:1")  # y aun así no se llega a usar
+
+    def no_network(user, password):
+        raise NoHostAvailable("prueba sin red")
+
+    client = live.LiveClient(cooldown_s=0)
+    monkeypatch.setattr(client, "_connect", no_network)
+    for role, (cluster, session) in sessions.items():
+        client._clusters[role], client._sessions[role] = cluster, session
+    return client
+
+
+def test_connection_opened_after_close_is_shut_down_not_published(monkeypatch):
+    """F03: una apertura que termina después de close() no entra al registro y se cierra."""
+    fake_credentials(monkeypatch)
+    started, release = threading.Event(), threading.Event()
+    cluster = FakeCluster()
+
+    def slow_connect(user, password):
+        started.set()
+        assert release.wait(5)
+        return cluster, FakeSession(cluster, {})
+
+    client = live.LiveClient(cooldown_s=0)
+    monkeypatch.setattr(client, "_connect", slow_connect)
+    opening = client._start("monitor")
+    assert started.wait(5)
+    assert client.close() is False  # todavía hay una apertura en curso
+    release.set()
+    with contextlib.suppress(data.SourceMissing):
+        opening.result(timeout=5)  # no se cancela: se espera a que termine por sí sola
+    assert cluster.shutdowns == 1
+    assert not client._sessions and not client._clusters and not client._opening
+    with pytest.raises(data.SourceMissing, match="cerrado"):
+        client.session("monitor")
+    # Cerrar y retirar de nuevo es seguro.
+    assert client.close() is True and client.close(wait_s=0.1) is True
+    client.reset()
+    client.reset("analytics")
+
+
+def test_failed_read_does_not_wait_for_driver_shutdown(monkeypatch):
+    """F04: el refresco no paga el shutdown del driver, y los cierres pendientes están acotados."""
+    gate = threading.Event()
+    broken = {k: (c := FakeCluster(gate), FakeSession(c, {"": NoHostAvailable()})) for k in ("monitor", "analytics")}  # fmt: skip
+    client = _client_with(monkeypatch, broken)
+    try:
+        started = time.monotonic()
+        snap = client.observe([], budget_s=1.0)
+        assert time.monotonic() - started < 0.25  # el shutdown sigue bloqueado en `gate`
+        assert snap.status is None and snap.status_error == "ningún nodo respondió"
+        # Retiradas al instante: ninguna lectura vuelve a recibir esas sesiones.
+        assert not client._sessions and set(client._disposing) == {"monitor", "analytics"}
+        threads = sum(t.name.startswith("cb-open") for t in threading.enumerate())
+        for _ in range(20):  # fallos repetidos mientras los cierres siguen colgados
+            again = client.observe([], budget_s=0.3)
+            assert "cerrando la sesión anterior" in again.status_error
+        assert len(client._disposing) == 2 and not client._opening
+        assert sum(t.name.startswith("cb-open") for t in threading.enumerate()) <= max(threads, 2)
+        # El endpoint vuelve: terminan los cierres y la siguiente observación reabre y lee.
+        healthy = FakeCluster()
+        monkeypatch.setattr(
+            client, "_connect", lambda u, p: (healthy, FakeSession(healthy, _healthy_answers()))
+        )
+        gate.set()
+        for _ in range(50):
+            if not client._disposing:
+                break
+            time.sleep(0.02)
+        assert [c.shutdowns for c, _ in broken.values()] == [1, 1]
+        snap = client.observe([], budget_s=1.0, connect_wait_s=0.8)
+        assert snap.status is not None and snap.status_error is None
+    finally:
+        gate.set()
+        assert client.close(wait_s=2) is True
+
+
+def test_late_failure_of_a_retired_session_spares_its_replacement(monkeypatch):
+    old_cluster, new_cluster = FakeCluster(), FakeCluster()
+    old_session = FakeSession(old_cluster, {})
+    client = _client_with(monkeypatch, {"monitor": (old_cluster, old_session)})
+    client._note_failure("monitor", NoHostAvailable(), old_session)
+    new_session = FakeSession(new_cluster, {})
+    client._clusters["monitor"], client._sessions["monitor"] = new_cluster, new_session
+    client._note_failure("monitor", NoHostAvailable(), old_session)  # fallo tardío de la vieja
+    assert client._sessions["monitor"] is new_session
+    assert client.close(wait_s=2) is True and new_cluster.shutdowns == 1
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="requiere /proc (Linux)")
+def test_repeated_refresh_stress_keeps_work_bounded(monkeypatch):
+    """200 refrescos alternando fallos y recuperaciones: hilos, cierres y sesiones no crecen."""
+    clusters: list[FakeCluster] = []
+
+    def connect(user, password):
+        cluster = FakeCluster()
+        clusters.append(cluster)
+        fail = len(clusters) % 3 == 0
+        answers = {"": ConnectionShutdown()} if fail else _healthy_answers()
+        return cluster, FakeSession(cluster, answers)
+
+    client = _client_with(monkeypatch, {})
+    monkeypatch.setattr(client, "_connect", connect)
+    try:
+        client.observe([], budget_s=0.5, connect_wait_s=0.4)
+        baseline = _resources()
+        for _ in range(200):
+            client.observe([], budget_s=0.2, connect_wait_s=0.1)
+            assert len(client._opening) + len(client._disposing) <= len(client.ROLES)
+            assert len(client._clusters) <= len(client.ROLES)
+        time.sleep(0.2)
+        threads, fds = _resources()
+        assert threads <= baseline[0] + 1 and fds <= baseline[1] + 2
+        assert sum(t.name.startswith("cb-open") for t in threading.enumerate()) <= 2
+    finally:
+        assert client.close(wait_s=2) is True
+    alive = [c for c in clusters if c.shutdowns == 0]
+    assert not alive, f"{len(alive)} de {len(clusters)} clústeres sin cerrar"
+
+
+def _ticks_session(
+    rows: int, query_delay: float | list = 0.0, row_delay: float = 0.0
+) -> FakeSession:
+    now = datetime.now(UTC)
+
+    class SlowRows(FakeResult):
+        def __iter__(self):
+            for row in list.__iter__(self):
+                time.sleep(row_delay)
+                yield row
+
+    result = SlowRows(
+        FakeRow(event_time=(now - timedelta(seconds=i)).replace(tzinfo=None), trade_id=i,
+                price=1, best_bid=1, best_ask=1, ingest_run_id="collect-A")
+        for i in range(rows)
+    )  # fmt: skip
+    cluster = FakeCluster()
+    return FakeSession(cluster, {"ticks_by_product_bucket": result}, delay=query_delay)
+
+
+@pytest.mark.parametrize(
+    ("label", "rows", "query_delay", "row_delay"),
+    [
+        ("consulta lenta", 10, 5.0, 0.0),
+        ("solo la cubeta anterior lenta", 10, [0.0, 5.0], 0.0),
+        ("tabla lenta", 4000, 0.0, 0.002),
+    ],
+)
+def test_recent_ticks_respects_one_end_to_end_deadline(
+    monkeypatch, label, rows, query_delay, row_delay
+):
+    """F05: consultas lentas o materialización lenta: la gráfica se degrada dentro del plazo."""
+    session = _ticks_session(rows, query_delay, row_delay)
+    client = _client_with(monkeypatch, {"analytics": (session.cluster, session)})
+    before = threading.active_count()
+    try:
+        started = time.monotonic()
+        with pytest.raises(data.SourceMissing, match=r"tiempo de espera agotado|presupuesto"):
+            client.recent_ticks("BTC-USD")  # presupuesto por omisión: live.RECENT_BUDGET_S
+        elapsed = time.monotonic() - started
+        assert elapsed < live.RECENT_BUDGET_S + 0.35, (label, elapsed)
+        # Sin paginación (el driver reinicia el plazo por página) y cada envío con el plazo restante.
+        assert all(fetch is None and t <= live.RECENT_BUDGET_S for _, t, fetch in session.sent)
+        assert threading.active_count() <= before  # nada quedó trabajando en segundo plano
+        assert client._sessions.get("analytics") is session  # un plazo agotado no retira la sesión
+    finally:
+        client.close(wait_s=1)
+
+
+def test_recent_ticks_carry_their_run_and_stay_within_budget(monkeypatch):
+    session = _ticks_session(1200)
+    client = _client_with(monkeypatch, {"analytics": (session.cluster, session)})
+    try:
+        frame, capped = client.recent_ticks("BTC-USD")
+        assert len(frame) == 2400 and not capped  # dos cubetas
+        assert "ingest_run_id" in frame.columns and frame["event_time"].dt.tz is not None
+        assert any("ingest_run_id" in text for text, _, _ in session.sent)
+    finally:
+        client.close(wait_s=1)
+
+
+# --- Procedencia por evento (F06) ----------------------------------------------------------------
+
+
+def _mixed_latest(**ticks) -> dict:
+    out = dict.fromkeys(data.PRODUCTS)
+    for product, (age, run) in ticks.items():
+        out[product.replace("_", "-")] = {
+            "event_time": NOW - timedelta(seconds=age),
+            "price": 1,
+            "ingest_run_id": run,
+        }
+    return out
+
+
+def test_each_tick_needs_its_own_run_to_be_live():
+    """Repro de Codex: BTC de la corrida A (activa) y ETH de la corrida B, ambos rotulados EN VIVO."""
+    snap = _ok(latest=_mixed_latest(BTC_USD=(3, "collect-A"), ETH_USD=(1, "collect-B")))
+    assert _mode(snap).kind is data.ModeKind.LIVE  # hay un tick reciente de la corrida activa
+    runs = live.live_runs(snap, NOW)
+    assert runs == {"collect-A"}
+    assert live.tick_status(snap.latest["BTC-USD"], runs, NOW) == (True, "")
+    assert live.tick_status(snap.latest["ETH-USD"], runs, NOW) == (
+        False,
+        "corrida sin estado reciente (collect-B)",
+    )
+
+
+def test_null_run_id_is_not_evidence_of_the_active_run():
+    snap = _ok(latest=_mixed_latest(BTC_USD=(1, None)))
+    mode = _mode(snap)
+    assert mode.kind is data.ModeKind.CONNECTED and "OTRA CORRIDA" in mode.label
+    assert live.tick_status(snap.latest["BTC-USD"], {"collect-A"}, NOW) == (
+        False,
+        "sin corrida registrada",
+    )
+
+
+def test_stale_tick_of_the_active_run_is_not_live():
+    snap = _ok(latest=_mixed_latest(BTC_USD=(45, "collect-A")))
+    assert _mode(snap).label == "CONECTADO · SIN TICKS RECIENTES"
+    assert live.tick_status(snap.latest["BTC-USD"], {"collect-A"}, NOW) == (False, "hace 45 s")
+
+
+def test_transition_between_collector_runs():
+    """A dejó de publicar, B empezó: los ticks recientes de A ya no cuentan como vivos."""
+    status = _status(run_id="collect-B", updated_s_ago=1)
+    status["collectors"].append({"run_id": "collect-A", "updated_at": NOW - timedelta(seconds=40)})
+    only_a = _ok(status=status, latest=_mixed_latest(BTC_USD=(2, "collect-A")))
+    assert _mode(only_a).label == "CONECTADO · TICKS DE OTRA CORRIDA"
+    both = _ok(
+        status=status, latest=_mixed_latest(BTC_USD=(2, "collect-A"), ETH_USD=(4, "collect-B"))
+    )
+    assert _mode(both).kind is data.ModeKind.LIVE
+
+
+def test_recent_chart_separates_events_of_other_runs():
+    import pandas as pd
+    from dashboard.views.market import split_by_run
+
+    frame = pd.DataFrame(
+        {
+            "event_time": [NOW - timedelta(seconds=s) for s in (50, 40, 20, 10)],
+            "price": [1.0, 2.0, 3.0, 4.0],
+            "ingest_run_id": ["collect-A", None, "collect-B", "collect-B"],
+        }
+    )
+    own, other = split_by_run(frame, {"collect-B"})
+    assert list(own["price"]) == [3.0, 4.0] and list(other["price"]) == [1.0, 2.0]
+    own, other = split_by_run(frame, set())
+    assert own.empty and len(other) == 4
+
+
+# --- La lectura replicada no se pierde por un metadato que falla después (F09) -------------------
+
+
+@pytest.mark.parametrize(
+    ("failing", "error", "retired"),
+    [
+        ("release_version, data_center", OperationTimedOut(), False),
+        ("system.peers_v2", OperationTimedOut(), False),
+        ("release_version, data_center", Unavailable(), False),
+        ("system.peers_v2", ConnectionShutdown(), True),
+    ],
+)
+def test_quorum_read_survives_a_later_metadata_failure(monkeypatch, failing, error, retired):
+    answers = {**_healthy_answers(), failing: error}
+    cluster = FakeCluster()
+    session = FakeSession(cluster, answers)
+    client = _client_with(monkeypatch, {"monitor": (cluster, session)})
+    try:
+        snap = client.observe([], budget_s=1.0)
+        assert snap.status is not None and snap.status_error is None
+        assert snap.status["collectors"][0]["run_id"] == "collect-A"
+        assert snap.quorum.ok is True and snap.quorum.at is not None
+        assert "collector_status" in snap.quorum.detail
+        table = "system.local" if "release" in failing else "system.peers_v2"
+        assert snap.meta_error and snap.meta_error.startswith(f"{table}: ")
+        unknown = "release_version" if "release" in failing else "peers"
+        assert snap.status[unknown] is None  # no se supo: no se inventa ni se pone 0
+        assert ("monitor" not in client._sessions) is retired
+    finally:
+        client.close(wait_s=1)
+
+
+def test_unavailable_on_the_replicated_read_is_a_negative_quorum_verdict(monkeypatch):
+    cluster = FakeCluster()
+    session = FakeSession(cluster, {**_healthy_answers(), "collector_status": Unavailable()})
+    client = _client_with(monkeypatch, {"monitor": (cluster, session)})
+    try:
+        snap = client.observe([], budget_s=1.0)
+        assert snap.status is None and snap.quorum.ok is False
+    finally:
+        client.close(wait_s=1)
