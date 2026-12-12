@@ -252,8 +252,32 @@ def _edit_json(path: Path, change) -> None:
         ("analytics_meta.json", lambda d: d["q3"].update(threshold="3"), "q3.threshold = '3'"),
         ("etl_summary.json", lambda d: d["counts"].update(gold_bars=True), "no es entero"),
         ("etl_summary.json", lambda d: d.update(counts=[]), "falta counts.bronze"),
+        (
+            "etl_summary.json",
+            lambda d: d["counts"]["silver_by_product"].pop("DOGE-USD"),
+            "counts.silver_by_product sin ['DOGE-USD']",
+        ),
+        (
+            "etl_summary.json",
+            lambda d: d["counts"]["silver_by_product"].update({"BTC-USD": "n/a"}),
+            "counts.silver_by_product['BTC-USD'] = 'n/a' no es entero",
+        ),
+        (
+            "etl_summary.json",
+            lambda d: d["rows_by_ingest_run_in_source"].update(otra=None),
+            "rows_by_ingest_run_in_source['otra'] = None no es entero",
+        ),
     ],
-    ids=["q5-fast", "gold-bars", "umbral-texto", "gold-bars-bool", "counts-lista"],
+    ids=[
+        "q5-fast",
+        "gold-bars",
+        "umbral-texto",
+        "gold-bars-bool",
+        "counts-lista",
+        "sin-doge",
+        "conteo-texto",
+        "corrida-nula",
+    ],
 )
 def test_missing_or_invalid_nested_metadata_fails_preflight(
     monkeypatch, tmp_path, name, change, expected

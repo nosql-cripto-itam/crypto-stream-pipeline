@@ -50,6 +50,23 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
     def etl() -> str:
         summary = data.load_checked_json("etl_summary.json")
         counts = summary["counts"]
+        # Lo que la vista Capas y la tarjeta de cada activo leen DENTRO de esos dos mapeos: un
+        # conteo por cada activo y conteos enteros por corrida (el contrato solo ve el mapeo).
+        by = counts["silver_by_product"]
+        if missing := [p for p in data.PRODUCTS if p not in by]:
+            raise data.InvalidSource(
+                f"results/etl_summary.json: counts.silver_by_product sin {missing}"
+            )
+        for path, mapping in (
+            ("counts.silver_by_product", {p: by[p] for p in data.PRODUCTS}),
+            ("rows_by_ingest_run_in_source", summary["rows_by_ingest_run_in_source"]),
+        ):
+            for key, value in mapping.items():
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise data.InvalidSource(
+                        f"results/etl_summary.json: {path}[{key!r}] = {value!r} no es entero"
+                    )
+        claims.outside_rows(summary)  # la misma frase que muestra la vista
         return (
             f"bronze {claims.fmt_int(counts['bronze'])} → silver {claims.fmt_int(counts['silver'])}"
             f" → {counts['gold_bars']} barras gold (Spark {summary['spark_version']})"
