@@ -753,6 +753,99 @@ def test_slow_chart_transformation_is_cut_at_the_deadline_without_duplicate_work
         assert client.close(wait_s=2) is True
 
 
+def test_two_sessions_asking_for_charts_at_once_both_get_them(monkeypatch):
+    """Dos pestañas (productos distintos) a la vez: la segunda espera a la primera, sana, dentro de
+    su propio plazo; no se la rechaza como si la primera se hubiera pasado del suyo."""
+    session = _ticks_session(10, query_delay=0.2)
+    client = _client_with(monkeypatch, {"analytics": (session.cluster, session)})
+    results: dict[str, object] = {}
+
+    def ask(product):
+        try:
+            frame, _ = client.recent_ticks(product, budget_s=2.0)
+            results[product] = len(frame)
+        except data.SourceMissing as exc:
+            results[product] = str(exc)
+
+    try:
+        threads = [threading.Thread(target=ask, args=(p,)) for p in ("BTC-USD", "ETH-USD")]
+        threads[0].start()
+        time.sleep(0.02)
+        threads[1].start()
+        for t in threads:
+            t.join(5)
+        assert results == {"BTC-USD": 20, "ETH-USD": 20}
+        assert len(client._chart_pool._threads) == 1  # siguen siendo de a una
+    finally:
+        assert client.close(wait_s=2) is True
+
+
+def test_chart_cancelled_by_close_reports_the_closed_client(monkeypatch):
+    """Una gráfica todavía encolada cuando llega close(): se informa el cierre, no un error crudo."""
+    session = _ticks_session(10)
+    client = _client_with(monkeypatch, {"analytics": (session.cluster, session)})
+    gate, outcome = threading.Event(), {}
+    client._chart_pool.submit(gate.wait, 5)  # ocupa al único trabajador de la gráfica
+
+    def ask():
+        try:
+            client.recent_ticks("BTC-USD", budget_s=2.0)
+        except Exception as exc:  # se registra el tipo para comprobar que es el esperado
+            outcome["exc"] = exc
+
+    t = threading.Thread(target=ask)
+    t.start()
+    for _ in range(100):  # hasta que su trabajo quede encolado detrás del que ocupa el hilo
+        if client._chart_job is not None:
+            break
+        time.sleep(0.01)
+    client.close()
+    gate.set()
+    t.join(3)
+    assert isinstance(outcome.get("exc"), data.SourceMissing), outcome
+    assert "cliente en vivo cerrado" in str(outcome["exc"])
+
+
+def test_stalled_opening_cleanup_is_not_reported_as_connecting(monkeypatch):
+    """R05 por el otro camino: la apertura que limpia un Cluster a medio abrir y se cuelga ahí."""
+    fake_credentials(monkeypatch)
+    gate, entered = threading.Event(), threading.Event()
+    healthy = FakeCluster()
+
+    def stuck_connect(user, password):
+        entered.set()
+        gate.wait(5)  # como el `cluster.shutdown()` del except de `_connect`, colgado
+        return healthy, FakeSession(healthy, _healthy_answers())
+
+    client = live.LiveClient(cooldown_s=0, connect_timeout=0.01, dispose_stall_s=0.05)
+    monkeypatch.setattr(client, "_connect", stuck_connect)
+    try:
+        snap = client.observe([], budget_s=0.3, connect_wait_s=0.01)
+        assert entered.wait(2) and snap.connecting  # al principio sí es «abriendo»
+        time.sleep(0.15)  # más que 3 * connect_timeout + dispose_stall_s
+        for _ in range(5):
+            started = time.monotonic()
+            snap = client.observe([], budget_s=0.3)
+            assert time.monotonic() - started < 0.1
+            assert not snap.connecting and "la apertura de la sesión de cb_monitor" in (
+                snap.status_error or ""
+            )
+            assert (
+                "deshabilitada" in snap.status_error and "reinicia el tablero" in snap.status_error
+            )
+        assert len(client._executor._threads) <= len(client.ROLES)
+        gate.set()  # el driver termina: se recupera solo
+        for _ in range(50):
+            if not client._opening:
+                break
+            time.sleep(0.02)
+        snap = client.observe([], budget_s=1.0)
+        assert snap.status is not None and snap.status_error is None
+    finally:
+        gate.set()
+        assert client.close(wait_s=2) is True
+
+
 # --- R04 y R05: aperturas encoladas y cierres del driver retenidos -------------------------------
 
 
@@ -848,7 +941,7 @@ def test_stalled_driver_shutdown_disables_the_role_and_says_how_to_recover(monke
             started = time.monotonic()
             snap = client.observe([], budget_s=0.5)
             assert time.monotonic() - started < 0.1
-            assert "bloqueado en el driver" in snap.status_error
+            assert "sin que el driver devuelva el control" in snap.status_error
             assert (
                 "deshabilitada" in snap.status_error and "reinicia el tablero" in snap.status_error
             )

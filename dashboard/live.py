@@ -27,7 +27,7 @@ import logging
 import socket
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -69,9 +69,13 @@ POINT_READ_S = 2.0  # lectura puntual del explorador de trazas (una fila, clave 
 # Un `Cluster.shutdown()` normal tarda menos de un segundo (unos pocos con nodos mudos). Pasado
 # esto, el cierre se informa como BLOQUEADO y no como algo que se resuelve en el próximo ciclo.
 DISPOSE_STALL_S = 15.0
+# Ctrl+C NO alcanza: Streamlit solo detiene su servidor y el intérprete espera al hilo retenido
+# (no daemon). Cerrar la terminal (SIGHUP) sí lo termina. Medido en
+# evidence/review_closure_20261212/streamlit_stall/.
 RESTART_TEXT = (
-    "reinicia el tablero (Ctrl+C en su terminal, un segundo Ctrl+C si no termina, y vuelve a "
-    "lanzar `bash scripts/dashboard.sh`)"
+    "reinicia el tablero: cierra la terminal donde corre (Ctrl+C no basta mientras el driver "
+    "retiene el hilo; o `kill -9` al proceso de `streamlit run dashboard/app.py`) y vuelve a lanzar "
+    "`bash scripts/dashboard.sh vivo`"
 )
 
 
@@ -421,9 +425,11 @@ class LiveClient:
         # La gráfica va aparte (no rompe «una tarea por rol» de arriba) y de a una.
         self._chart_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cb-chart")
         self._chart_job: Future | None = None
+        self._chart_deadline = 0.0  # plazo de la gráfica en curso (de la sesión que la pidió)
         self._clusters: dict[str, Any] = {}
         self._sessions: dict[str, Any] = {}
         self._opening: dict[str, Future] = {}
+        self._opening_at: dict[str, float] = {}  # rol → inicio monotónico de la apertura
         self._disposing: dict[str, tuple[Future, float]] = {}  # rol → (cierre, inicio monotónico)
         self._failed: dict[str, tuple[float, str]] = {}
         self._closed = False
@@ -441,6 +447,9 @@ class LiveClient:
             if role in self._sessions:
                 return None
             if role in self._opening:
+                elapsed = time.monotonic() - self._opening_at[role]
+                if elapsed > self._open_stall_s():
+                    raise SourceMissing(self._stalled_text(role, "la apertura", elapsed))
                 return self._opening[role]
             if role in self._disposing:
                 raise SourceMissing(self._disposing_text(role))
@@ -453,7 +462,26 @@ class LiveClient:
                 raise SourceMissing(str(exc)) from None
             future = self._executor.submit(self._open, role, user, password)
             self._opening[role] = future
+            self._opening_at[role] = time.monotonic()
             return future
+
+    def _open_stall_s(self) -> float:
+        """Una apertura sana termina (bien o mal) en unos pocos plazos de conexión del driver; la
+        misma tarea puede además cerrar un Cluster a medio abrir, que es lo que puede colgarse."""
+        return 3 * self.connect_timeout + self.dispose_stall_s
+
+    def _end_opening(self, role: str) -> None:
+        """Saca el rol de `_opening` (se llama con `_lock`)."""
+        self._opening.pop(role, None)
+        self._opening_at.pop(role, None)
+
+    @staticmethod
+    def _stalled_text(role: str, what: str, elapsed: float) -> str:
+        return (
+            f"{what} de la sesión de cb_{role} lleva {elapsed:.0f} s sin que el driver devuelva el "
+            "control: la lectura en vivo de este rol queda deshabilitada (el modo grabado no "
+            f"cambia). Se recupera sola si el driver termina; si no, {RESTART_TEXT}"
+        )
 
     def _disposing_text(self, role: str) -> str:
         """Por qué el rol no abre mientras su sesión anterior se cierra (se llama con `_lock`)."""
@@ -463,16 +491,12 @@ class LiveClient:
                 f"cerrando la sesión anterior de cb_{role} (hace {elapsed:.0f} s); se reabre "
                 "cuando el driver termine de cerrarla"
             )
-        return (
-            f"el cierre de la sesión anterior de cb_{role} lleva {elapsed:.0f} s bloqueado en el "
-            "driver: la lectura en vivo de este rol queda deshabilitada (el modo grabado no "
-            f"cambia). Se recupera sola si el cierre termina; si no, {RESTART_TEXT}"
-        )
+        return self._stalled_text(role, "el cierre anterior", elapsed)
 
     def _open(self, role: str, user: str, password: str) -> None:
         with self._lock:
             if self._closed:  # encolada antes de close() y empezada después: ni se intenta
-                self._opening.pop(role, None)
+                self._end_opening(role)
                 raise SourceMissing("cliente en vivo cerrado")
         try:
             cluster, session = self._connect(user, password)
@@ -481,14 +505,14 @@ class LiveClient:
             log.warning("no se pudo abrir la sesión de cb_%s: %r", role, exc)
             with self._lock:
                 self._failed[role] = (time.monotonic(), message)
-                self._opening.pop(role, None)
+                self._end_opening(role)
             raise SourceMissing(message) from None
         with self._lock:
             late = self._closed  # se cerró el cliente mientras se abría: no se publica
             if not late:
                 self._clusters[role], self._sessions[role] = cluster, session
                 self._failed.pop(role, None)
-                self._opening.pop(role, None)
+                self._end_opening(role)
         if late:
             # En este mismo hilo de fondo (no es una tarea más). El rol sigue en `_opening` hasta
             # que el driver termina de cerrar: `close()` no informa «todo cerrado» antes de tiempo.
@@ -496,7 +520,7 @@ class LiveClient:
                 _shutdown_quietly(cluster)
             finally:
                 with self._lock:
-                    self._opening.pop(role, None)
+                    self._end_opening(role)
             raise SourceMissing("cliente en vivo cerrado")
 
     def session(self, role: str, wait: float = CONNECT_WAIT_S):
@@ -847,23 +871,38 @@ class LiveClient:
         las horas y ordenar): el trabajo corre en el hilo de la gráfica y la página espera como
         mucho `budget_s`. Si se agota se lanza `SourceMissing` y la vista degrada solo la gráfica;
         el trabajo tardío se abandona en el siguiente control de plazo y su resultado se descarta.
-        Una sola gráfica a la vez: si la anterior sigue, esta falla de inmediato sin encolar otra.
+        Una sola gráfica a la vez (dos sesiones del navegador pueden pedir productos distintos al
+        mismo tiempo): si hay otra dentro de su plazo, esta la espera dentro del suyo y luego corre;
+        si la otra ya pasó su plazo y sigue (trabajo abandonado), esta falla en el acto sin encolar.
         """
         deadline = time.monotonic() + budget_s
         over = f"la lectura de ticks recientes superó su presupuesto de {budget_s:.0f} s"
-        with self._lock:
-            if self._closed:
-                raise SourceMissing("cliente en vivo cerrado")
-            if self._chart_job is not None and not self._chart_job.done():
-                raise SourceMissing(over + "; la anterior sigue terminando en segundo plano")
-            job = self._chart_pool.submit(self._recent_ticks, product, minutes, limit, deadline)
-            self._chart_job = job
+        while True:
+            with self._lock:
+                if self._closed:
+                    raise SourceMissing("cliente en vivo cerrado")
+                current = self._chart_job
+                if current is None or current.done():
+                    job = self._chart_pool.submit(
+                        self._recent_ticks, product, minutes, limit, deadline
+                    )
+                    self._chart_job, self._chart_deadline = job, deadline
+                    break
+                if time.monotonic() > self._chart_deadline:
+                    raise SourceMissing(
+                        "la gráfica anterior pasó su plazo y sigue terminando en segundo plano; "
+                        "esta no se encola (se reintenta en el próximo ciclo)"
+                    )
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise SourceMissing(over + " esperando la gráfica de otra sesión")
+            wait([current], timeout=left)
         try:
             return job.result(timeout=max(0.0, deadline - time.monotonic()))
-        except FutureTimeout:
+        except (FutureTimeout, _OverBudget):
             raise SourceMissing(over) from None
-        except _OverBudget:
-            raise SourceMissing(over) from None
+        except CancelledError:  # close() la canceló antes de que empezara
+            raise SourceMissing("cliente en vivo cerrado") from None
 
     def _recent_ticks(
         self, product: str, minutes: int, limit: int, deadline: float
