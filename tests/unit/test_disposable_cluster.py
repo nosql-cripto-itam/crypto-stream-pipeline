@@ -85,18 +85,22 @@ def test_any_deviation_is_rejected(change, fragment):
     assert problems and any(fragment in p for p in problems), problems
 
 
-def _fake_runner(config: dict, labelled: str = "", owner: str = ""):
+def _fake_runner(config: dict, labelled: str = "", owner: str | None = None, health: str = ""):
+    """Daemon simulado. `owner`: etiqueta de proyecto del contenedor con el nombre fijo (None: no
+    existe; "": existe sin etiqueta). `health`: el `{{.Status}}` que devuelve `docker ps`."""
     calls = []
 
     def run(argv, env):
         calls.append(list(argv))
-        out = (
-            json.dumps(config)
-            if "config" in argv
-            else labelled
-            if "label=" in " ".join(argv)
-            else owner
-        )
+        text = " ".join(argv)
+        if "config" in argv:
+            out = json.dumps(config)
+        elif "{{.Status}}" in text:
+            out = health
+        elif "label=" in text:
+            out = labelled
+        else:
+            out = "" if owner is None else f"{dc.CONTAINER}\t{owner}\n"
         return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
 
     return run, calls
@@ -163,3 +167,75 @@ def test_wrapper_resolves_the_disposable_project_under_hostile_environment(tmp_p
     # Y la configuración que resolvería cualquier subcomando es la del clúster desechable.
     cfg = dc.resolved_config(env=dc.compose_env(env))
     assert dc.verify_config(cfg) == []
+
+
+def test_container_name_outside_compose_is_rejected():
+    """Un `cb-test-cassandra` sin etiqueta de proyecto (de un `docker run`) también es ajeno."""
+    run, _ = _fake_runner(GOOD, owner="")
+    with pytest.raises(dc.UnsafeConfig, match="fuera de Compose"):
+        dc.preflight(run, env={})
+
+
+class _Recorder:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append((list(cmd), kw))
+        return 0
+
+
+@pytest.mark.parametrize("command", ["up", "down"])
+def test_main_verifies_before_the_single_mutating_call(monkeypatch, command):
+    """F01 por `main()`: primero las lecturas de preflight, luego una sola llamada que muta."""
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", dc.ACADEMIC_PROJECT)
+    monkeypatch.setenv("COMPOSE_REMOVE_ORPHANS", "true")
+    run, reads = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT)
+    call = _Recorder()
+    assert dc.main([command], run=run, call=call) == 0
+    assert reads and all("config" in r or r[:3] == ["docker", "ps", "-a"] for r in reads)
+    [(cmd, kw)] = call.calls
+    assert cmd[cmd.index("--project-name") + 1] == dc.PROJECT and command in cmd
+    assert not {"-v", "--volumes", "--remove-orphans", "--rmi"} & set(cmd)
+    compose_vars = {k: v for k, v in kw["env"].items() if k.startswith("COMPOSE_")}
+    assert compose_vars == {"COMPOSE_REMOVE_ORPHANS": "false"}
+
+
+def test_main_mutates_nothing_when_preflight_fails():
+    bad = copy.deepcopy(GOOD)
+    bad["name"] = dc.ACADEMIC_PROJECT
+    run, _ = _fake_runner(bad)
+    call = _Recorder()
+    for command in ("up", "test", "down"):
+        with pytest.raises(dc.UnsafeConfig):
+            dc.main([command], run=run, call=call)
+    assert call.calls == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["down", "-v"], ["up", "--remove-orphans"], ["test", "-m", "live_readonly"],
+     ["test", "--noconftest"], ["test", "-p", "dashboard"], ["test", "-o", "addopts="],
+     ["test", "tests/dashboard"], ["test", "-c", "otro.ini"]],
+)  # fmt: skip
+def test_main_rejects_arguments_that_could_retarget(argv):
+    """Ni `-m` extra (pytest usa el último) ni `--noconftest` (salta la barrera), entre otros."""
+    run, reads = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT)
+    call = _Recorder()
+    assert dc.main(argv, run=run, call=call) == 2
+    assert call.calls == [] and reads == []
+
+
+def test_main_test_requires_a_healthy_cluster_and_clean_pytest_env(monkeypatch):
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--noconftest")
+    run, _ = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT, health="")
+    call = _Recorder()
+    assert dc.main(["test"], run=run, call=call) == 3  # abajo: no hay «0 pasaron = éxito»
+    assert call.calls == []
+    run, _ = _fake_runner(
+        GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT, health="Up 2 minutes (healthy)"
+    )
+    assert dc.main(["test", "-k", "roundtrip", "-p", "no:cacheprovider"], run=run, call=call) == 0
+    [(cmd, kw)] = call.calls
+    assert cmd[-6:] == ["-m", "integration", "-k", "roundtrip", "-p", "no:cacheprovider"]
+    assert not any(k.startswith("PYTEST_") for k in kw["env"])
