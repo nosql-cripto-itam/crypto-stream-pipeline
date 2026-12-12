@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
+import time
 
 import pytest
 from hypothesis import given
@@ -186,15 +188,143 @@ async def test_stop_closes_the_socket_and_ends_iteration_without_reconnecting():
     assert feed.stats.reconnects == 0
 
 
-async def test_unreachable_server_is_retried_with_backoff_and_counted():
-    feed = CoinbaseFeed(PRODUCTS, uri="ws://127.0.0.1:1", **FAST)
-    with contextlib.suppress(TimeoutError):
-        async with asyncio.timeout(0.6), contextlib.aclosing(feed.frames()) as stream:
-            async for _ in stream:
-                pass
+# --- Fallos de conexión inyectados en la frontera `connect` ---------------------------------------
+# Antes esta prueba dependía de que `ws://127.0.0.1:1` rechazara al instante. Con WSL2 en modo de
+# red «mirrored» ese puerto no rechaza: el SYN se pierde y el intento tarda ~6 s en fallar, así que
+# la prueba fallaba siempre en esta máquina (Gate 0, 8 de 8 corridas). El rechazo se inyecta ahora
+# en la frontera real del transporte (`feed.connect`), y el plazo de apertura se prueba contra un
+# servidor TCP local de verdad que acepta y nunca contesta (el mismo síntoma que L14).
+
+
+def failing_connect(exc_factory, attempts: list[float], on_attempt=None):
+    """Sustituto de `websockets.connect` que falla al entrar, como un connect real sin servidor."""
+
+    @contextlib.asynccontextmanager
+    async def connect(uri, **kwargs):
+        attempts.append(time.monotonic())
+        if on_attempt is not None:
+            on_attempt(len(attempts))
+        raise exc_factory()
+        yield  # pragma: no cover - nunca se llega: solo convierte la función en generador
+
+    return connect
+
+
+@pytest.fixture
+def recorded_backoff(monkeypatch):
+    """Backoff sin jitter (rng=0.5) cuyos valores entregados quedan registrados."""
+    yielded: list[float] = []
+    original = feed_module.backoff_delays
+
+    def recording(base, cap):
+        for delay in original(base, cap, rng=lambda: 0.5):
+            yielded.append(delay)
+            yield delay
+
+    monkeypatch.setattr(feed_module, "backoff_delays", recording)
+    return yielded
+
+
+async def test_connection_refused_is_retried_with_exponential_backoff_and_counted(
+    monkeypatch, recorded_backoff
+):
+    attempts: list[float] = []
+    feed = CoinbaseFeed(PRODUCTS, uri="ws://example.invalid", backoff_base=0.02, backoff_cap=0.05)
+
+    def stop_on_fifth(n):
+        if n == 5:
+            feed.stop()
+
+    refused = lambda: ConnectionRefusedError(111, "Connect call failed")  # noqa: E731
+    monkeypatch.setattr(feed_module, "connect", failing_connect(refused, attempts, stop_on_fifth))
+    frames = await take(feed, 1, deadline_s=5)
+
+    assert frames == []  # stop() termina la iteración sin lanzar
+    assert len(attempts) == 5
     assert feed.stats.connections == 0
-    assert feed.stats.reconnects >= 3
-    assert feed.stats.errors["ConnectionRefusedError"] >= 3
+    assert feed.stats.errors["ConnectionRefusedError"] == 5
+    assert feed.stats.last_error.startswith("ConnectionRefusedError")
+    # Tras el quinto fallo ya se pidió parar: no hay quinto reintento ni quinta espera.
+    assert feed.stats.reconnects == 4
+    assert recorded_backoff == [0.02, 0.04, 0.05, 0.05]  # duplica hasta el tope
+    gaps = [b - a for a, b in itertools.pairwise(attempts)]
+    # Cada intento espera al menos su retardo (1 ms de holgura por la resolución del reloj).
+    assert all(gap >= delay - 0.001 for gap, delay in zip(gaps, recorded_backoff, strict=True))
+
+
+async def test_open_timeout_against_a_server_that_accepts_tcp_but_never_answers():
+    # Red real: el TCP se establece, pero el saludo HTTP/WebSocket nunca llega (como un nodo que
+    # acepta conexiones y no responde). Debe vencer `open_timeout`, contarse y reintentarse.
+    held: list[asyncio.StreamWriter] = []
+    third_attempt = asyncio.Event()
+
+    async def silent(reader, writer):
+        held.append(writer)
+        if len(held) == 3:  # el tercer intento implica que los dos anteriores ya vencieron
+            third_attempt.set()
+
+    server = await asyncio.start_server(silent, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    feed = CoinbaseFeed(PRODUCTS, uri=f"ws://127.0.0.1:{port}", open_timeout=0.1, **FAST)
+    task = asyncio.create_task(take(feed, 1, deadline_s=10))
+    try:
+        await asyncio.wait_for(third_attempt.wait(), 5)
+        assert feed.stats.errors["TimeoutError"] >= 2
+        feed.stop()
+        assert await asyncio.wait_for(task, 2) == []
+    finally:
+        task.cancel()
+        for writer in held:
+            writer.close()
+        server.close()
+        await server.wait_closed()
+    assert len(held) >= 2  # los intentos sí llegaron por TCP
+    assert feed.stats.connections == 0  # ...pero ninguno contó como conexión WebSocket
+    assert feed.stats.reconnects >= 2
+
+
+async def test_stop_during_backoff_returns_without_waiting_the_full_delay(monkeypatch):
+    attempts: list[float] = []
+    first = asyncio.Event()
+    refused = lambda: ConnectionRefusedError(111, "Connect call failed")  # noqa: E731
+    monkeypatch.setattr(
+        feed_module, "connect", failing_connect(refused, attempts, lambda n: first.set())
+    )
+    feed = CoinbaseFeed(PRODUCTS, uri="ws://example.invalid", backoff_base=30, backoff_cap=30)
+    task = asyncio.create_task(take(feed, 1, deadline_s=60))
+    await asyncio.wait_for(first.wait(), 2)
+    await asyncio.sleep(0.05)  # deja que el fallo se registre y empiece la espera de ~30 s
+    assert feed.stats.reconnects == 1
+    started = time.monotonic()
+    feed.stop()
+    assert await asyncio.wait_for(task, 2) == []
+    assert time.monotonic() - started < 1
+    assert len(attempts) == 1
+
+
+async def test_cancelling_a_hung_connect_unwinds_cleanly(monkeypatch):
+    entered, released = asyncio.Event(), asyncio.Event()
+
+    @contextlib.asynccontextmanager
+    async def hanging_connect(uri, **kwargs):
+        entered.set()
+        try:
+            await asyncio.Event().wait()  # un connect que nunca termina
+            yield
+        finally:
+            released.set()
+
+    monkeypatch.setattr(feed_module, "connect", hanging_connect)
+    feed = CoinbaseFeed(PRODUCTS, uri="ws://example.invalid", **FAST)
+    task = asyncio.create_task(take(feed, 1, deadline_s=60))
+    await asyncio.wait_for(entered.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert released.is_set()  # el contexto del connect se cerró: nada queda colgado
+    # La cancelación es del llamador: no es un error de red ni provoca reintento.
+    assert feed.stats.errors == {}
+    assert feed.stats.reconnects == 0
 
 
 # --- Regresiones de la revisión independiente ----------------------------------------------------
