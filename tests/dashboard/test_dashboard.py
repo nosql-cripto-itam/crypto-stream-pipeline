@@ -620,3 +620,23 @@ def test_infrastructure_probe_without_cql_is_never_labeled_live(monkeypatch):
     ring = next(m.value for m in at.markdown if "Anillo Cassandra" in m.value)
     assert ">TCP disponible</tspan>" in ring and ">CQL sin verificar</tspan>" in ring
     assert "lectura CQL confirmada" not in ring
+
+
+def test_recorded_launcher_starts_each_session_in_forced_recorded_mode(monkeypatch):
+    """`scripts/dashboard.sh` (grabado) exporta CB_DASHBOARD_RECORDED=1: la sesión nueva arranca con
+    el toggle encendido, sin observar Cassandra. Las demás pruebas fijan el estado a mano y no lo
+    cubrían (regresión hallada en Chromium sobre un clon limpio)."""
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    from dashboard import runtime
+
+    monkeypatch.setenv("CB_DASHBOARD_RECORDED", "1")
+    monkeypatch.setattr(runtime, "live_snapshot", lambda: pytest.fail("grabado forzado no observa"))
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    assert not at.exception
+    assert at.toggle(key=runtime.FORCE_KEY).value is True
+    assert "GRABADO" in _header(at) and "decidido" not in _header(at)

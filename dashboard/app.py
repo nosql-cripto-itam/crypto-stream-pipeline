@@ -40,6 +40,9 @@ def sidebar() -> None:
         capture_day = f" del {runtime.capture().start:%Y-%m-%d}"
     except Exception:  # la leyenda no depende de que la evidencia cargue
         capture_day = ""
+    # Antes del toggle: fija el valor inicial de la sesión (CB_DASHBOARD_RECORDED=1 → grabado).
+    # Si el widget se crea primero, deja la clave en False y el lanzador «grabado» no tiene efecto.
+    runtime.forced_recorded()
     with st.sidebar:
         st.toggle(
             "Forzar modo grabado",
