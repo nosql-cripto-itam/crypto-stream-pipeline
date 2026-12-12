@@ -70,13 +70,50 @@ def test_real_driver_test_cannot_reach_a_forbidden_port():
 def test_real_driver_test_reaches_its_own_loopback_socket():
     with pytest.raises(NoHostAvailable):  # la rechaza el sistema operativo: la barrera la dejó
         _connect("127.0.0.1", 9)
+'''
+
+BETWEEN = """
+import pytest
+from test_inner import _connect
+
+
+@pytest.fixture(scope="module")
+def late():
+    yield
+    try:  # corre después de la política de la prueba: el intento no es de ninguna prueba
+        _connect("127.0.0.1", 9)
+    except Exception:
+        pass
+
+
+def test_uses_late_fixture(late):
+    pass
+"""
+
+LIVE = """
+import pytest
+from cassandra.cluster import NoHostAvailable
+from test_inner import _connect
 
 
 @pytest.mark.live_readonly
 def test_live_readonly_stays_authorized():
     with pytest.raises(NoHostAvailable):
         _connect("127.0.0.1", 9)
-'''
+"""
+
+MIXED = """
+import pytest
+
+
+def test_simulated():
+    pass
+
+
+@pytest.mark.live_readonly
+def test_real():
+    pass
+"""
 
 
 def _listening(port: int) -> bool:
@@ -85,7 +122,8 @@ def _listening(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def test_guard_blocks_simulated_tests_and_only_authorizes_marked_real_paths(pytester):
+@pytest.fixture
+def inner(pytester):
     if _listening(9) or _listening(9042):
         pytest.skip("127.0.0.1:9 o :9042 escuchan en este equipo: la prueba exige que no")
     shutil.copy(ROOT / "tests" / "conftest.py", pytester.path / "conftest.py")
@@ -93,10 +131,30 @@ def test_guard_blocks_simulated_tests_and_only_authorizes_marked_real_paths(pyte
         "[pytest]\nmarkers =\n    real_driver: x\n    live_readonly: x\n    integration: x\n"
     )
     pytester.makepyfile(test_inner=INNER)
-    result = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-rA")
+    return pytester
+
+
+def test_guard_blocks_simulated_tests_and_only_authorizes_marked_real_paths(inner):
+    inner.makepyfile(test_between=BETWEEN)
+    result = inner.runpytest_subprocess("-p", "no:cacheprovider", "-rA")
     out = result.stdout.str()
-    result.assert_outcomes(passed=4, errors=2)  # las dos bloqueadas fallan al terminar
+    # 4 pasan; fallan al terminar las dos bloqueadas y, al cerrar la sesión, el intento huérfano
+    result.assert_outcomes(passed=4, errors=3)
     assert "ERROR at teardown of test_incomplete_double_in_a_background_thread" in out
     assert "ERROR at teardown of test_real_driver_test_cannot_reach_a_forbidden_port" in out
     assert "conexión REAL a Cassandra bloqueada" in out and "'cb-open-simulado'" in out
     assert "('127.0.0.1', 9042)" in out and "márcala `real_driver`" in out
+    assert "un hilo que sobrevivió a test_between.py::test_uses_late_fixture" in out
+
+
+def test_live_readonly_alone_stays_authorized(inner):
+    inner.makepyfile(test_live=LIVE)
+    inner.runpytest_subprocess("-p", "no:cacheprovider", "test_live.py").assert_outcomes(passed=1)
+
+
+def test_a_session_mixing_real_and_simulated_tests_is_refused(inner):
+    inner.makepyfile(test_mixed=MIXED)
+    result = inner.runpytest_subprocess("-p", "no:cacheprovider", "test_mixed.py")
+    assert result.ret == 4
+    assert "mezcla 1 prueba(s) con conexión real" in result.stdout.str()
+    result.assert_outcomes()  # ninguna llegó a correr
