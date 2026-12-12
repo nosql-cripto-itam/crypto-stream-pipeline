@@ -219,6 +219,12 @@ def silent_nodes(n: int = 3):
             s.close()
 
 
+def fake_credentials(monkeypatch) -> None:
+    """Sin depender de .env: estas pruebas deben llegar a la red (un clon limpio no tiene .env)."""
+    monkeypatch.setenv("CB_MONITOR_PASSWORD", "solo-pruebas")
+    monkeypatch.setenv("CB_ANALYTICS_PASSWORD", "solo-pruebas")
+
+
 def _drain(client: live.LiveClient) -> None:
     for future in list(client._opening.values()):
         with contextlib.suppress(Exception):
@@ -235,6 +241,7 @@ def _resources() -> tuple[int, int]:
 def test_observation_respects_its_budget_when_cql_never_answers(monkeypatch):
     with silent_nodes() as hosts:
         monkeypatch.setenv("CB_CASSANDRA_HOSTS", hosts)
+        fake_credentials(monkeypatch)
         probe = live.probe_nodes()
         assert all(p.reachable for p in probe)  # TCP sí: el síntoma de L14
         client = live.LiveClient(connect_timeout=1.5, cooldown_s=60)
@@ -267,6 +274,7 @@ def test_observation_respects_its_budget_when_cql_never_answers(monkeypatch):
 def test_repeated_failed_connections_keep_resources_bounded(monkeypatch):
     with silent_nodes() as hosts:
         monkeypatch.setenv("CB_CASSANDRA_HOSTS", hosts)
+        fake_credentials(monkeypatch)
         client = live.LiveClient(connect_timeout=0.2, cooldown_s=0)
         try:
             client.observe([], budget_s=1.5, connect_wait_s=1.2)  # primera vuelta: arranca hilos
@@ -289,6 +297,7 @@ def test_credentials_are_checked_before_any_network_wait(monkeypatch):
     monkeypatch.setenv("CB_MONITOR_PASSWORD", "x")
     with silent_nodes() as hosts:
         monkeypatch.setenv("CB_CASSANDRA_HOSTS", hosts)
+        fake_credentials(monkeypatch)
         client = live.LiveClient(connect_timeout=0.3)
         try:
             snap = client.observe([], budget_s=0.5, connect_wait_s=0.3)
