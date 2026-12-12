@@ -306,7 +306,7 @@ Hallazgo de la prueba de dos nodos: el error final fue `Unauthorized … Cannot 
 - `cb setup-db` es idempotente: replica `system_auth` a NTS `dc1:3` (con `nodetool repair --full system_auth` en los 3 nodos), crea `cb_admin`, elimina el rol `cassandra`, aplica el esquema y otorga los permisos.
 - `cb_ingest` también tiene `MODIFY` sobre `crypto_load`, un keyspace con el mismo esquema reservado para pruebas de carga, para no mezclarlas con la captura real.
 - **Verificado:** [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json) es una re-ejecución idempotente como `cb_admin` y muestra `system_auth` en NTS `dc1:3` y los permisos otorgados. Que el rol por defecto `cassandra` se eliminó, y que su inicio de sesión es **rechazado**, lo verificaron las pruebas de integración contra el clúster académico el 2026-11-23. Desde el 2026-12-12 esas pruebas corren en un clúster desechable (`compose.test.yaml`) con el mismo `cb setup-db`, para que nada que escriba toque los datos académicos.
-- **Pruebas negativas** (`uv run pytest -m integration`, hoy en el clúster desechable: 5 pasan, 4 negativas de permisos y 1 de ida y vuelta con idempotencia; detalle en [`docs/VERIFICATION.md`](docs/VERIFICATION.md)): `cb_analytics` no puede hacer `INSERT` ni `DROP`; `cb_monitor` y `cb_ingest` no pueden leer los ticks; `cassandra/cassandra` y una contraseña incorrecta son rechazados.
+- **Pruebas negativas** (`uv run python scripts/disposable_cluster.py test`, en el clúster desechable: 5 pasan, 4 negativas de permisos y 1 de ida y vuelta con idempotencia; detalle en [`docs/VERIFICATION.md`](docs/VERIFICATION.md)): `cb_analytics` no puede hacer `INSERT` ni `DROP`; `cb_monitor` y `cb_ingest` no pueden leer los ticks; `cassandra/cassandra` y una contraseña incorrecta son rechazados.
 - Sin TLS de cliente (limitación documentada); mitigación: puertos solo en `127.0.0.1`.
 
 ---
@@ -380,7 +380,7 @@ Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria 
 | Paso | Comando | Estado |
 |---|---|---|
 | Entorno Python reproducible | `uv sync` | verificado |
-| Pruebas sin infraestructura | `uv run pytest` (por omisión excluye `integration`, `live_readonly` y `spark`) | verificado el 2026-12-12: 325 pasan con `--group dashboard` (ver `docs/VERIFICATION.md`) |
+| Pruebas sin infraestructura | `uv run pytest` (por omisión excluye `integration`, `live_readonly` y `spark`) | verificado el 2026-12-12: 352 pasan con `--group dashboard` (ver `docs/VERIFICATION.md`) |
 | Pruebas de integración (escriben) | `uv run python scripts/disposable_cluster.py up`, luego `uv run python scripts/disposable_cluster.py test` y al final `… down` (nunca `docker compose -f compose.test.yaml` a mano: sin el proyecto fijo, un `COMPOSE_PROJECT_NAME` heredado lo apuntaría al clúster académico) | verificado el 2026-12-12: 5 pasan en el clúster desechable `cb-test-cassandra` (127.0.0.1:19141, datos en tmpfs). Antes del 2026-12-12 corrían contra el clúster académico |
 | Medir el stream | `uv run cb probe --seconds 600` | verificado |
 | Contraseñas | `cp .env.example .env` y editar (o generar valores aleatorios) | verificado: en esta entrega se usaron contraseñas aleatorias, en un `.env` no versionado |
@@ -411,7 +411,7 @@ El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`
 | 1 | Stream real, ≥10 atributos, ≥1 ev/s | [`evidence/probe_20261123T163130Z.json`](evidence/probe_20261123T163130Z.json): 16 atributos + `type`, 42.1 ev/s | passed |
 | 2 | NoSQL distribuida con replicación y sharding | [`evidence/cassandra_distribution.txt`](evidence/cassandra_distribution.txt): 3 nodos UN, NTS `dc1:3`, réplicas en 3 nodos; [`evidence/cassandra_node_down.txt`](evidence/cassandra_node_down.txt): escrituras a QUORUM sin pendientes con un nodo DN | passed |
 | 3 | Procesamiento OLAP | [`results/etl_summary.json`](results/etl_summary.json): Spark 3.5.8 + SCC 3.5.1 leyó Cassandra y escribió Parquet bronze/silver/gold | passed |
-| 4 | Controles de acceso | [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json): roles y permisos; login de `cassandra` rechazado; `uv run pytest -m integration`: 5 pruebas pasan (4 negativas de permisos) | passed |
+| 4 | Controles de acceso | [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json): roles y permisos; login de `cassandra` rechazado; `uv run python scripts/disposable_cluster.py test`: 5 pruebas pasan (4 negativas de permisos) | passed |
 | 5 | Ingesta directa del stream | [`evidence/collect_20261123T184518Z.json`](evidence/collect_20261123T184518Z.json): 12 min del WebSocket en vivo, 16,266 tickers válidos escritos a `LOCAL_QUORUM` (tras *replay*, [`evidence/reconcile_capture.json`](evidence/reconcile_capture.json)) | passed |
 | 6 | Consultas operativas | [`evidence/cassandra_latest_latency.json`](evidence/cassandra_latest_latency.json): último precio p50 7.1 ms / p99 19.9 ms a `LOCAL_QUORUM` (n = 1,000) | passed |
 | 7 | Rendimiento medido y resiliencia | sonda 42.1 ev/s; captura de 12 min 22.6 ev/s con escritura p50 7.1 ms; carga 1,096.6 escrituras/s ([`evidence/cassandra_load_replay.json`](evidence/cassandra_load_replay.json)); un nodo caído sin pendientes; dos nodos caídos → 960 pendientes recuperados por `cb replay`; `cb reconcile` 0 faltantes | passed |

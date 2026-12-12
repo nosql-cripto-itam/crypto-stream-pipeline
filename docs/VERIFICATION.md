@@ -74,7 +74,7 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 
 ### Pruebas automatizadas
 - `uv run ruff check . && uv run ruff format --check .`: limpio (2026-12-12; `evidence/` se excluye para conservar los scripts tal como se ejecutaron).
-- `uv run --locked --group dashboard pytest`: 325 passed, 1 skipped (`pyspark` solo existe en el contenedor), 6 deselected (2026-12-12, tras las correcciones de §11c). `pytest.ini_options` excluye por omisión `integration`, `live_readonly` y `spark`.
+- `uv run --locked --group dashboard pytest`: 352 passed, 1 skipped (`pyspark` solo existe en el contenedor), 6 deselected (2026-12-12, tras las correcciones de §11c; tres corridas seguidas). `pytest.ini_options` excluye por omisión `integration`, `live_readonly` y `spark`.
 - `uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test`: 5 passed contra el clúster desechable (`evidence/review_fixes_20261212/integration_out.txt`). El envoltorio fija el proyecto Compose (`coinbase-pipeline-test`), ignora `COMPOSE_*` heredadas y `.env`, y verifica la configuración resuelta y el daemon antes de mutar (F01). Antes de escribir, `tests/integration/conftest.py` espera la identidad con reintento acotado y exige `cb-test-cluster`; si no, la sesión termina con código 3 (F02).
 - `uv run --group dashboard pytest -m live_readonly`: 1 passed contra el clúster académico, solo lectura (`.env`).
 - Historial: el 2026-11-23 eran 153 passed y 5 de integración contra el clúster académico; al cerrar §11b, 266 passed.
@@ -135,7 +135,7 @@ Cada punto lista comando y evidencia. Las capturas de pantalla no son evidencia 
 |---|---|---|---|
 | Una lectura reutilizada o degradada no se rotula EN VIVO | **passed** | `pytest tests/dashboard/test_live.py` | pruebas de `snapshot_mode` (lectura actual fallida → `CONECTADO · LECTURA ACTUAL FALLÓ`) |
 | La página no espera a nodos que aceptan TCP y no responden CQL | **passed** | `evidence/dashboard_latency_20261212/latency_silent.py` | 12.01 s por refresco antes; 1.00 s el primero y ≤0.01 s después |
-| Modo grabado listo en ≤5 s desde un proceso nuevo | **passed** (este equipo) | `evidence/dashboard_clean_checkout_20261212/coldstart.py` | 3.85–4.03 s en 3 corridas |
+| Modo grabado listo en ≤5 s desde un proceso nuevo | **failed** (estricto: 1 de 9 corridas de la ronda §11c pasó de 5 s) | `evidence/dashboard_clean_checkout_20261212/coldstart.py` | al cerrar §11b: 3.85–4.03 s en 3 corridas. En §11c: 4.15 / **5.11** / 4.00 s en `707a54c` y 3.39–4.51 s en 6 corridas del código final (`evidence/review_fixes_20261212/clean_checkout_out.txt`). Reloj monotónico de WSL2, ~10 % corto |
 | El veredicto de quórum sale solo de una lectura real | **passed** | `pytest tests/dashboard` | `dashboard/live.py` (`QuorumRead`, `LiveSnapshot.quorum`); nunca «sin quórum» por señales del cliente |
 | Recursos acotados tras aperturas fallidas repetidas | **passed** | `pytest tests/dashboard/test_live.py` | hilos y descriptores medidos antes y después |
 | Cada frase con cifras se deriva de su fuente | **passed** | `pytest tests/dashboard/test_claims.py` | `dashboard/claims.py`; `evidence/` y `results/` sin cambios (`git diff --diff-filter=MDR 34d7fd6..HEAD -- evidence results` vacío) |
@@ -149,26 +149,40 @@ Cada punto lista comando y evidencia. Las capturas de pantalla no son evidencia 
 Límites: un solo equipo (WSL2) y un solo navegador (Chromium headless); el modo EN VIVO del diseño nuevo se vio solo contra el clúster desechable con un colector escribiendo (capturas no versionadas); `COLECTOR DETENIDO` era una inferencia por edad del estado (por eso §11c lo cambió a «sin estado reciente»).
 
 ### 11c. Correcciones previas a la fusión (revisión de Codex, F01–F14; 2026-12-12)
-La revisión dio CHANGES REQUIRED y se aceptaron los 14 hallazgos. Commits: `1bb96bf` (A), `626c445` (D), `88010c3` (B y C comparten `dashboard/live.py`), `707a54c` (regresión hallada en la verificación) y la evidencia en `036785a` y `bdea07c`. Detalle por hallazgo (falla, causa, arreglo, prueba, verificación y límite) en `docs/review/demo_reliability_brief.md`; evidencia en `evidence/review_fixes_20261212/README.md`.
+La revisión dio CHANGES REQUIRED y se aceptaron los 14 hallazgos. Commits:
+- primera ronda: `1bb96bf` (A), `626c445` (D), `88010c3` (B y C, que comparten `dashboard/live.py`) y `707a54c` (regresión hallada en la verificación);
+- después de una revisión independiente de solo lectura (5 revisores, sin Docker): `2209197` (A), `b744c99` (B y C) y `7dbfbfe` (D);
+- evidencia y documentación en commits aparte.
+
+Detalle por hallazgo (falla, causa, arreglo, prueba, verificación y límite) en `docs/review/demo_reliability_brief.md`; evidencia en `evidence/review_fixes_20261212/README.md`.
 
 | # | Requisito | Estado | Comando | Evidencia |
 |---|---|---|---|---|
-| F01 | El flujo de integración no puede apuntar al proyecto académico | **passed** | `pytest tests/unit/test_disposable_cluster.py` (incluye `docker compose config` real con entorno hostil) | proyecto, archivo, directorio, `.env` y huérfanos fijados; configuración resuelta y daemon verificados antes de mutar. No se intentó ninguna operación destructiva contra el proyecto académico |
-| F02 | Arranque en frío sin carrera con la autenticación | **passed** | `evidence/review_fixes_20261212/identity_wait.py`; envoltorio `up` + `test` en frío | 33 reintentos (servidor no disponible → autenticación sin inicializar) y luego identidad confirmada; una identidad inesperada aborta sin reintento (`test_integration_guard.py`) |
-| F03 | Una conexión que termina después de `close()` no se publica | **passed** | `pytest tests/dashboard/test_live.py`; `lifecycle_old_vs_new.py` | anterior: publicada y viva; ahora: cerrada y no publicada |
-| F04 | Retirar una sesión no espera al shutdown del driver | **passed** | ídem | anterior: 351 ms bloqueado; ahora: 0 ms, cierre en el executor (máx. una tarea por rol); estrés de 200 refrescos acotado |
-| F05 | `recent_ticks` respeta un plazo total | **passed** | ídem | anterior: 3.64 s con páginas lentas; ahora: 2.00 s y solo la gráfica se degrada; sin paginación |
-| F06 | EN VIVO exige un tick de la corrida con estado reciente | **passed** | `pytest tests/dashboard`; Chromium sobre el clúster desechable | `browser_live_provenance_final_out.txt`: ETH de otra corrida y SOL sin corrida, ALMACENADO; la gráfica separa en gris |
-| F07 | Cabecera y paneles: una observación por ciclo | **passed** (muestreo) | `test_observation_is_reused_within_a_cycle…`; Chromium `sample` | 17/17 y 94/94 muestras con `data-cycle` igual en cabecera y panel |
-| F08 | Un sondeo TCP no se rotula EN VIVO | **passed** | `test_infrastructure_probe_without_cql_is_never_labeled_live`; Chromium con nodos mudos | SONDEO ACTUAL · TCP DISPONIBLE · CQL SIN VERIFICAR |
-| F09 | Una lectura LOCAL_QUORUM sobrevive a una falla de metadatos posterior | **passed** | `test_quorum_read_survives_a_later_metadata_failure` (4 casos) | `Unavailable` en la lectura replicada → veredicto negativo; metadatos «sin dato» |
+| F01 | El flujo de integración no puede apuntar al proyecto académico | **passed** | `pytest tests/unit/test_disposable_cluster.py` (incluye `docker compose config` real con entorno hostil y `main()` con dobles) | proyecto, archivo, directorio, `.env` y huérfanos fijados; configuración y daemon verificados antes de mutar; `test` rechaza `-m`, `--noconftest`, `-p`, rutas fuera de `tests/integration` (exit 2), corre sin `PYTEST_*` y exige el contenedor sano (exit 3 si no). `integration_out.txt`. Sin intentos destructivos contra el proyecto académico |
+| F02 | Arranque en frío sin carrera con la autenticación | **passed** | `identity_wait.py`; envoltorio `up` + `test` en frío | 33 reintentos (servidor no disponible → autenticación sin inicializar) y luego identidad confirmada; una identidad inesperada aborta sin reintento |
+| F03 | Una conexión que termina después de `close()` no se publica | **passed** | `pytest tests/dashboard/test_live.py`; `lifecycle_old_vs_new.py` | anterior: publicada y viva; ahora: cerrada y no publicada; `close()` no informa «cerrado» mientras ese shutdown sigue |
+| F04 | Retirar una sesión no espera al shutdown del driver | **passed** | ídem; `stress_disposable.py` | anterior: 350 ms bloqueado; ahora 0 ms, cierre en el executor (máx. una tarea por rol); `on_release` probado |
+| F05 | `recent_ticks` respeta un plazo total | **passed** | ídem | anterior: 3.63 s con páginas lentas; ahora 2.00 s y solo cae la gráfica |
+| F06 | EN VIVO exige un tick de la corrida con estado reciente | **passed** | `pytest tests/dashboard`; Chromium sobre el clúster desechable | `browser_live_provenance_final_out.txt`: ETH «corrida sin estado reciente (seed-B)» y SOL «sin corrida registrada», ALMACENADO |
+| F07 | Cabecera y paneles: una observación por ciclo | **passed** (muestreo) | `test_observation_is_reused_within_a_cycle…`; Chromium `sample` | código final: 16 de 16 y 42 de 42 muestras comparables con `data-cycle` igual (31 en GRABADO, sin panel vivo, no cuentan) |
+| F08 | Un sondeo TCP no se rotula EN VIVO | **passed** | `test_infrastructure_probe_without_cql_is_never_labeled_live`, `test_live_footers_never_say_en_vivo_when_the_header_does_not`; Chromium con nodos mudos | `browser_silent_nodes_out.txt`: SONDEO ACTUAL · TCP DISPONIBLE en 3 de 3 · CQL SIN VERIFICAR, sin EN VIVO en la sección |
+| F09 | Una lectura LOCAL_QUORUM sobrevive a una falla de metadatos posterior | **passed** | `test_quorum_read_survives_a_later_metadata_failure`, `test_unavailable_on_the_replicated_read_is_a_negative_quorum_verdict` | `Unavailable`, también envuelto en `NoHostAvailable` como lo entrega el driver, es un veredicto negativo y no retira la sesión |
 | F10 | La reconciliación no depende de los registros de falla | **passed** | `test_reconciliation_survives_a_missing_or_invalid_fault_log`; clon limpio | 960 → 0 visible sin `cassandra_two_nodes_down.txt` |
-| F11 | La revisión previa valida contratos y su veredicto coincide con el código de salida | **passed** | `pytest tests/dashboard/test_preflight.py`; clon limpio | FALLA (falta / inválida / no se pudo leer) → exit 1; Q3 sin movimientos es válido; opcionales → AVISO |
+| F11 | La revisión previa valida contratos y su veredicto coincide con el código de salida | **passed** | `pytest tests/dashboard/test_preflight.py`; clon limpio | columnas y activos que leen las vistas; Q3 cruzado con Q1; movimientos vacíos solo sin evaluados; FALLA (falta / inválida / no se pudo leer) → exit 1 |
 | F12 | El explorador de trazas no depende de `TRACE.md` | **passed** | `test_trace_explorer_works_without_the_verified_trace` | sugiere un evento de Q3 o no preselecciona |
-| F13 | El texto de Q3 queda acotado a la muestra evaluada | **passed** | `pytest tests/dashboard/test_claims.py`; Chromium en el clon limpio | 317 retornos, 217 evaluados (ventana de hasta 30, mínimo 20), 100 sin evaluar, 0 sobre el umbral; cifras derivadas de `results/` |
+| F13 | El texto de Q3 queda acotado a la muestra evaluada | **passed** | `pytest tests/dashboard/test_claims.py`; Chromium en el clon limpio | 317 retornos, 217 evaluados (ventana de hasta 30, mínimo 20), 100 sin evaluar, 0 sobre el umbral; también en la pestaña, el README y §Spark de este archivo |
 | F14 | La prueba de sondeo en paralelo demuestra la superposición | **passed** | `test_probe_runs_in_parallel` | barrera de 3 hilos; pico 3 |
 
-Verificación adicional: el clon limpio de `707a54c`, sin red, muestra las 4 vistas en GRABADO con 0 paneles «no disponible» y arranca en frío en 4.00–5.11 s (antes 3.85–4.03 s); 324 pruebas pasan en el clon. La re-medición de latencia da las mismas cifras que §11b. `live_readonly`: 1 passed. Las pruebas nuevas contra `b747007`: 43 failed y 2 errores de colección (`old_code_tests_out.txt`, con la parte que es solo de interfaz).
+Verificación adicional, sobre el código final:
+- clon limpio sin red: 4 vistas en GRABADO con 0 paneles «no disponible»; 351 pruebas pasan en el clon;
+- integración: 5 passed; `live_readonly`: 1 passed;
+- la re-medición de latencia con nodos mudos da las mismas cifras que §11b;
+- las pruebas nuevas contra el código anterior fallan, con la parte que es solo de interfaz separada (`old_code_tests_out.txt`, `lifecycle_old_vs_new_out.txt`).
 
-Límites de §11c: un solo equipo WSL2, cuyo reloj monotónico avanza ~10 % más lento que el de pared (`wsl_clock_out.txt`), así que las duraciones son relativas a ese reloj. Los datos vivos del navegador vienen de un clúster desechable de un nodo con filas sintéticas: no prueban la disponibilidad del clúster académico. El muestreo de F07 no demuestra que una lectura cruzada sea imposible. La causa de L14 sigue sin confirmar y no se reparó.
+Los contenedores académicos tienen el mismo Id y `StartedAt` antes y después (`academic_containers.txt`): no se reiniciaron ni se recrearon.
 
+Límites de §11c:
+- Un solo equipo WSL2, cuyo reloj monotónico avanza ~10 % más lento que el de pared (`wsl_clock_out.txt`); las duraciones son relativas a ese reloj.
+- Los datos vivos del navegador vienen de un clúster desechable de un nodo con filas sintéticas: no prueban la disponibilidad del clúster académico.
+- El muestreo de F07 no demuestra que una lectura cruzada sea imposible.
+- La causa de L14 sigue sin confirmar y no se reparó.

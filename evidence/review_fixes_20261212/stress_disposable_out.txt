@@ -1,4 +1,4 @@
-# env -u PYTHONPATH uv run --locked --group dashboard python evidence/review_fixes_20261212/stress_disposable.py 200   (clúster desechable, 2026-12-12 ~06:41 UTC)
+# env -u PYTHONPATH uv run --locked --group dashboard python evidence/review_fixes_20261212/stress_disposable.py 200   (clúster desechable, 2026-12-12 ~06:41 UTC)  — código de 036785a (dashboard/live.py igual que 88010c3)
 ciclos: 200 (reset cada 10)
 observe s: p50 0.014 · p95 0.180 · máx 0.211
 recent_ticks s: p50 0.008 · p95 0.011 · máx 0.026

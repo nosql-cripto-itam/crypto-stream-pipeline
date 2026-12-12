@@ -1,0 +1,8 @@
+# Código final 7dbfbfe. silent_nodes.py (127.0.0.1:19241-19243 aceptan TCP y no responden CQL) + tablero con CB_CASSANDRA_HOSTS ahí
+OK    mudos_resiliencia: 'SONDEO ACTUAL'
+OK    mudos_resiliencia: 'TCP DISPONIBLE en 3 de 3 nodos · CQL SIN VERIFICAR'
+OK    mudos_resiliencia: 'CQL sin verificar (sin sesión autenticada del tablero)'
+  modo en la cabecera: GRABADO · CONECTANDO
+OK    mudos_mercado: 'Sin datos en vivo'
+  modo en la cabecera: GRABADO · CONECTANDO
+'EN VIVO' en la sección Clúster ahora: False

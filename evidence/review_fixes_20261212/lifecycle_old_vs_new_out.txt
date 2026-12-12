@@ -1,7 +1,8 @@
-código: /tmp/claude-1000/s/661363769270/scratchpad/old_b747007
+# Código final 7dbfbfe frente a b747007 (copia desechable), sin red
+código: <scratch>/old_b747007
 F03 conexión terminada tras close(): publicada=True shutdown=0
-F04 la lectura fallida esperó 351 ms (shutdown del driver: 350 ms); shutdown hecho=1
-F05 recent_ticks tardó 3.64 s (plazo total 2 s) → 6000 filas
+F04 la lectura fallida esperó 350 ms (shutdown del driver: 350 ms); shutdown hecho=1
+F05 recent_ticks tardó 3.63 s (plazo total 2 s) → 6000 filas
 RESUMEN F03=FALLA F04=FALLA F05=FALLA
 código: ~/itam/bases-no-relacionales/coinbase_project
 F03 conexión terminada tras close(): publicada=False shutdown=1

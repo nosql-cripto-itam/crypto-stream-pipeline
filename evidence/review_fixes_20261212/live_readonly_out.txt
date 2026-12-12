@@ -1,3 +1,4 @@
+# Código final 7dbfbfe. pytest -m live_readonly (lee el clúster académico con .env; no escribe)
 PASSED tests/dashboard/test_dashboard.py::test_connected_mode_against_real_cluster
 SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
-1 passed, 1 skipped, 329 deselected in 4.05s
+1 passed, 1 skipped, 357 deselected in 3.12s

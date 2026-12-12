@@ -44,11 +44,13 @@ La vista de fallas abre con una frase derivada de la evidencia y **una sola lín
 
 ## Presupuestos de latencia
 
-Una observación (`LiveClient.observe`) es lo único que puede bloquear la página, y está acotada:
+Lo único que puede bloquear la página son las lecturas del fragmento de cabecera, cada una acotada: la observación (`LiveClient.observe`, ≤ `OBSERVE_BUDGET_S`) y, solo en la vista Mercado en EN VIVO, los ticks recientes (≤ `RECENT_BUDGET_S`). Un ciclo puede tardar entonces hasta ~4 s en el peor caso:
 
 | Constante (`dashboard/live.py`) | Valor | Para qué |
 |---|---|---|
 | `OBSERVE_BUDGET_S` | 2.0 s | Tope total de una observación |
+| `RECENT_BUDGET_S` | 2.0 s | Tope de punta a punta de los ticks recientes (sesión, consultas y armado); si se agota, solo cae la gráfica |
+| `POINT_READ_S` | 2.0 s | Plazo de la lectura puntual del explorador de trazas |
 | `CONNECT_WAIT_S` | 1.0 s | Espera a una sesión nueva, **solo** si esta observación inició el intento y no hubo un fallo previo |
 | `CONNECT_TIMEOUT_S` | 2.0 s | Plazo del driver por intento de conexión, en un hilo de fondo |
 | `SPECULATIVE_DELAY_S` | 0.3 s | Tras 300 ms sin respuesta, la misma lectura idempotente va a otro coordinador |
@@ -59,7 +61,7 @@ Una observación (`LiveClient.observe`) es lo único que puede bloquear la pági
 Mediciones (2026-12-12, este equipo):
 - Clúster académico sano, 30 rondas: cliente anterior p50 87 ms / p95 93 ms / máx 481 ms; actual p50 21 ms / p95 25 ms / máx 223 ms, incluida una lectura por nodo (`evidence/diag_20261212/dashboard_observe_latency_academic.ndjson`).
 - Nodos que aceptan TCP pero nunca responden CQL (sockets reales): el cliente anterior bloqueaba 12.01 s cada refresco; el actual, 1.00 s el primero y 0.00–0.01 s los siguientes, rotulado `GRABADO · CONECTANDO` (`evidence/dashboard_latency_20261212/`; las cotas se prueban en `tests/dashboard/test_live.py`).
-- Arranque en frío del modo grabado (proceso nuevo → página con gráfica): 3.85–4.03 s (`evidence/dashboard_clean_checkout_20261212/`).
+- Arranque en frío del modo grabado (proceso nuevo → página con gráfica): 3.85–4.03 s al cerrar el sprint (`evidence/dashboard_clean_checkout_20261212/`). En la ronda de correcciones: 4.15 / 5.11 / 4.00 s en `707a54c` y 3.39–4.51 s en 6 corridas del código final (`evidence/review_fixes_20261212/clean_checkout_out.txt`). Una corrida de 9 pasó de 5 s. Todas son del reloj monotónico de esta VM, que aquí se queda ~10 % corto.
 
 ## Robustez
 

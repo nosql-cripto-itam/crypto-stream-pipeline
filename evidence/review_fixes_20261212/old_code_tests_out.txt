@@ -8,7 +8,7 @@
 # prueban un defecto. Las de comportamiento: modo y procedencia (F06: tick de otra corrida o sin
 # corrida → EN VIVO), quórum descartado por una falla de metadatos (F09), reconciliación sin el
 # registro de falla (F10), revisión previa que no valida contratos (F11), explorador que exige
-# TRACE.md (F12), texto Q3 (F13), etiquetas del colector y del sondeo (F08), lanzador grabado.
+# TRACE.md (F12), texto Q3 (F13), etiquetas del colector y del sondeo (F08). (La prueba del lanzador grabado pasa en b747007: esa regresión entró en 88010c3 y la prueba falla contra 88010c3.)
 # F03/F04/F05 con la API común están en lifecycle_old_vs_new_out.txt.
 ERROR    streamlit.error_util:error_util.py:117 Uncaught app execution
 ERROR tests/unit/test_disposable_cluster.py

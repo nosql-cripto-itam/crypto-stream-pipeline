@@ -1,3 +1,4 @@
+# Estado intermedio sin commit (igual a 88010c3 salvo el texto de la tarjeta «de otra corrida»); la versión del código final es browser_transitions_final_out.txt
 # transicion_colector: el escritor sintético termina (~06:15:12); el tablero pasa a CONECTADO · SIN ESTADO RECIENTE
 {"t": "06:14:28.384", "modo": "EN VIVO", "ciclo_cabecera": "06:14:25.416", "ciclo_panel": "06:14:25.416", "iguales": true, "tarjetas": ["BTC EN VIVO hace 0 s", "ETH ALMACENADO hace 0 s de otra corrida (seed-B)", "SOL ALMACENADO hace 0 s sin corrida registrada"]}
 {"t": "06:14:29.889", "modo": "EN VIVO", "ciclo_cabecera": "06:14:25.416", "ciclo_panel": "06:14:25.416", "iguales": true, "tarjetas": ["BTC EN VIVO hace 0 s", "ETH ALMACENADO hace 0 s de otra corrida (seed-B)", "SOL ALMACENADO hace 0 s sin corrida registrada"]}

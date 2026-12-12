@@ -1,5 +1,5 @@
-# Modo grabado en un clon limpio de 707a54c, sin red (mismo procedimiento que evidence/dashboard_clean_checkout_20261212/)
-## offline_browse.py (4 vistas, peticiones fuera de 127.0.0.1 abortadas)
+# Modo grabado en un clon limpio de 7dbfbfe, sin red (mismo procedimiento que evidence/dashboard_clean_checkout_20261212/)
+## offline_browse.py
 mercado | GRABADO | no disponible: 0 | Traceback: False
 resiliencia | GRABADO | no disponible: 0 | Traceback: False
 analitica | GRABADO | no disponible: 0 | Traceback: False
@@ -9,21 +9,20 @@ blocked non-loopback requests: []
 failed requests: []
 fonts loaded: ['Material Symbols Rounded', 'Source Code Pro', 'Source Sans']
 
-## browser_states.py text (Q3, reconciliación, explicación del clúster en grabado)
+## browser_states.py text
 OK    grabado_q3: 'De los 317 retornos de 10 s (Q1), 217 tenían historia suficiente'
 OK    grabado_q3: 'ninguno superó |z| > 3'
 OK    grabado_q3: 'Los otros 100 no se evaluaron'
+OK    grabado_q3: 'los primeros de cada activo no se evalúan'
+  modo en la cabecera: GRABADO
 OK    grabado_resiliencia: '960 pendientes → 0 tras replay'
 OK    grabado_resiliencia: 'Estado actual no consultado. En modo grabado el tablero no toca la red'
-OK    grabado_resiliencia: 'quórum sin verificar'
-
+  modo en la cabecera: GRABADO
 
 ## Sin evidence/cassandra_two_nodes_down.txt (borrado solo en el clon)
 OK    grabado_sin_registro_exp2: '960 pendientes → 0 tras replay'
 OK    grabado_sin_registro_exp2: 'pendientes registrados en el diario'
-OK    grabado_sin_registro_exp2: 'no disponible'
   modo en la cabecera: GRABADO
-
 Modo grabado (evidencia versionada):
   OK    captura (colector + ETL): collect-20261123T184518Z: 16 266 tickers, 2026-11-23
   OK    barras gold: 366 barras de 5 activos
@@ -38,15 +37,17 @@ Servidor:
   OK    127.0.0.1:8501 libre
 Resultado: el modo grabado NO está listo (1 fuente(s) obligatoria(s) con FALLA)
 exit = 1
-
+0
 ## Con la evidencia completa: exit = 0
 Resultado: el modo grabado está listo, con 2 aviso(s)
 
-## coldstart.py (3 procesos nuevos)
-(servidor sano s, página lista s): [(0.65, 4.15), (1.11, 5.11), (0.64, 4.0)]
+## coldstart.py (2 tandas de 3 procesos nuevos)
+(servidor sano s, página lista s): [(1.14, 3.92), (0.52, 4.51), (0.77, 3.95)]
+(servidor sano s, página lista s): [(0.57, 3.76), (0.82, 3.85), (0.63, 3.39)]
+# Tanda anterior, en 707a54c (antes de las correcciones de la revisión independiente): [(0.65, 4.15), (1.11, 5.11), (0.64, 4.0)]
 
 ## pytest en el clon (sin .env ni data/)
-324 passed, 2 skipped, 6 deselected in 101.33s (0:01:41)
+351 passed, 2 skipped, 6 deselected in 39.03s
 
 ## gancho de auditoría del servidor (8520)
-aperturas registradas: 2970; bajo el directorio original: 0; socket.connect: ninguno; socket.bind: 127.0.0.1:8520
+aperturas registradas: 2449; bajo el directorio original: 0; socket.connect: ninguno; socket.bind: 127.0.0.1:8520

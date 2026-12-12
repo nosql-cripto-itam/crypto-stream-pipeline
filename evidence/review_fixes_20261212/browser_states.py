@@ -68,7 +68,7 @@ def sample(url: str, seconds: float, label: str) -> None:
                 "modo": s["mode"],
                 "ciclo_cabecera": (s["header_cycle"] or "")[11:23],
                 "ciclo_panel": (s["panel_cycle"] or "")[11:23] or None,
-                "iguales": s["panel_cycle"] in (None, s["header_cycle"]),
+                "iguales": None if s["panel_cycle"] is None else s["panel_cycle"] == s["header_cycle"],
                 "tarjetas": [card_label(c) for c in (s["cards"] or [])][:3],
             }
             rows.append(row)
@@ -77,10 +77,13 @@ def sample(url: str, seconds: float, label: str) -> None:
         page.screenshot(path=str(SHOTS / f"{label}_fin.png"), full_page=True)
         browser.close()
     cycles = {r["ciclo_cabecera"] for r in rows}
+    comparable = [r for r in rows if r["ciclo_panel"] is not None]
     print(
-        f"RESUMEN {label}: {len(rows)} muestras, {len(cycles)} ciclos distintos, "
-        f"{sum(r['iguales'] for r in rows)} con cabecera = panel; lecturas entre elementos de un "
-        f"mismo refresco: {mismatches} (asentadas a los 300 ms: {healed})"
+        f"RESUMEN {label}: {len(rows)} muestras, {len(cycles)} ciclos distintos; con panel vivo "
+        f"(comparables) {len(comparable)}, de ellas con cabecera = panel "
+        f"{sum(r['ciclo_panel'] == r['ciclo_cabecera'] for r in comparable)}; sin panel vivo "
+        f"(p. ej. GRABADO) {len(rows) - len(comparable)}; lecturas entre elementos de un mismo "
+        f"refresco: {mismatches} (asentadas a los 300 ms: {healed})"
     )
 
 
