@@ -6,9 +6,46 @@ Para un revisor independiente (Codex). Revisar sin modificar nada: ni archivos, 
 
 El sprint se ejecutó a partir del texto pegado «Gate 0 Accepted — Begin Implementation». Ese texto menciona un «prompt original del sprint» que **no está disponible** en ninguna transcripción; no se reconstruyó ni se supuso. Todo requisito citado aquí viene del texto pegado.
 
-## Re-revisión: correcciones previas a la fusión (2026-12-12)
+## Cierre R01–R10: re-revisión focalizada (2026-12-12)
 
-La revisión anterior dio **CHANGES REQUIRED** y se aceptaron los 14 hallazgos. Esta sección es lo que hay que revisar ahora. Las secciones siguientes («Rango» en adelante) describen el sprint original y se conservan como historia. No hay aprobación independiente de esta ronda: solo una revisión automatizada de solo lectura, descrita abajo.
+**Esto es lo que hay que revisar ahora.** Codex re-revisó `012b075` (CHANGES REQUIRED, R01–R10) y se aceptaron los diez. Rango: `012b075..ec9d9fa` (código) y los commits de evidencia/documentación posteriores. **Código final `ec9d9fa`.** No hay aprobación independiente: hubo una revisión automatizada de solo lectura sobre `ea29ba9` (4 revisores + 4 verificadores; 10 de 11 hallazgos confirmados, 1 refutado por ser previo) y la segunda tanda (`bc0a421`, `b11689a`, `bcc328f`, `ec9d9fa`) no tuvo otra revisión. Evidencia: `evidence/review_closure_20261212/README.md`; matriz: `docs/VERIFICATION.md` §11d.
+
+| # | Disposición | Arreglo | Prueba que lo fija |
+|---|---|---|---|
+| R01 | corregido | `scripts/disposable_cluster.py`: `docker --host unix:///var/run/docker.sock` en cada llamada (Compose incluido) y `DOCKER_HOST` igual en el entorno de Docker y de pytest (`setup_db` hace `docker exec`); `DOCKER_HOST` distinto, `DOCKER_CONTEXT` distinto de `default` o variables TLS heredadas → ABORTADO antes de cualquier llamada; antes de mutar: socket presente, contexto `default` con ese endpoint e ID del daemon; `test`: el contenedor de ese daemon, `healthy`, con la etiqueta del proyecto y publicando solo `127.0.0.1:19141`. Cualquier error al establecerlo → aborta. Sin soporte de daemons remotos. | `tests/unit/test_disposable_cluster.py` (corredores controlados, sin llamar a Docker; el script real con un `PATH` sin `docker`) |
+| R02 | corregido | Puerto mudo → exit 3 antes de pytest; `CB_INTEGRATION_STRICT=1` convierte el «saltar» de conftest en `pytest.exit` (3); el envoltorio lee el JUnit y exige ≥1 ejecutada y ninguna saltada, fallida ni con error (si no, 4); imprime los conteos. | ídem + `test_integration_guard.py` |
+| R03 | corregido | `wait_for_identity`: plazo absoluto (ningún intento empieza sin tiempo, esperas recortadas, cada intento recibe el tiempo restante y una respuesta tardía se rechaza); `_attempt_identity`: `connect_timeout`/`control_connection_timeout` = min(10, restante), consulta con el restante, sin segunda credencial sin tiempo. Declarado: el driver puede pasarse en `connect()`/`shutdown()`. Una identidad ajena sigue siendo terminal en el acto. | `test_integration_guard.py` (reloj falso; `Cluster` doble) |
+| R04 | corregido | `LiveClient._open` mira `_closed` bajo el candado antes de conectar. | `test_open_queued_before_close_never_connects_after_it` (`ManualExecutor`) |
+| R05 | corregido, con compromiso | Cierres y aperturas llevan hora de inicio. Un cierre pasa a «bloqueado» a los 15 s (`DISPOSE_STALL_S`) y una apertura a los 3 × `connect_timeout` + 15 s. Desde ahí el rol se informa deshabilitado, con la instrucción de reinicio, y no como «se reabre en el próximo ciclo». Se recupera solo si el driver termina. No se lanzan reemplazos: hay a lo sumo una tarea por rol y el modo grabado no cambia. Python no puede cancelar el `shutdown()` en curso. La instrucción se midió con Streamlit: Ctrl+C no basta, cerrar la terminal sí (`streamlit_stall/`). | `test_held_driver_shutdown…`, `test_stalled_driver_shutdown…`, `test_stalled_opening_cleanup…` |
+| R06 | corregido | `recent_ticks` corre en un hilo propio de un trabajador. La página espera como mucho el presupuesto, y el plazo se controla después de armar la tabla, de convertir las horas y de ordenar. Hay una gráfica a la vez: si otra sesión tiene una dentro de su plazo, se la espera dentro del propio; si la otra ya pasó el suyo, se falla en el acto sin encolar. Un resultado tardío se descarta, y una cancelación por `close()` se informa como cliente cerrado. | `test_slow_chart_transformation…`, `test_two_sessions_asking_for_charts_at_once…`, `test_chart_cancelled_by_close…` |
+| R07 | corregido | `data.JSON_CONTRACT`: las rutas anidadas que leen las vistas, con tipo (bool no cuenta como número). La revisión previa usa `load_checked_json` y además ejecuta lo que Capas y la tarjeta de activo leen dentro de `counts.silver_by_product` (los 5 activos, enteros) y de `rows_by_ingest_run_in_source` (enteros, `claims.outside_rows`). Las vistas no cambiaron: cada panel sigue cayendo solo. | `test_preflight.py` (8 casos), `test_broken_metadata_takes_down_only_its_panel` |
+| R08 | corregido | `tests/conftest.py`: `Cluster.connect` reemplazado en toda la sesión. La política sale de la prueba en curso: bloquear por omisión; `real_driver`, solo 127.0.0.1 fuera de los puertos de clústeres conocidos (incluye 9041–9043 del curso); `live_readonly`/`integration`, permitido. El bloqueo es inmediato y con diagnóstico, y la prueba falla al terminar aunque el error quede absorbido en un hilo. Los intentos entre pruebas hacen fallar la sesión. Una sesión que mezcla pruebas reales y simuladas se aborta (exit 4). | `tests/unit/test_connection_guard.py` (pytester en subproceso) |
+| R09 | corregido | Marcador `docker_daemon`, excluido por omisión. Las pruebas de CLI que no necesitan daemon usan un `DOCKER_HOST` inexistente. | `r09_no_daemon_out.txt` |
+| R10 | corregido | `test` ya no acepta rutas, nodos, `--lf`, `--rootdir`, `--pyargs` ni `-k` que empiece con `-`; siempre `pytest -m integration tests/integration`. | `test_disposable_cluster.py` |
+
+Compromiso de R05: se eligió degradar con instrucción de reinicio, no reemplazar el trabajador. Un reemplazo deja un hilo colgado más cada vez y no se puede acotar sin un supervisor de procesos, que el alcance excluye. El costo es que un cierre colgado para siempre deja ese rol sin lectura en vivo hasta reiniciar.
+
+Comandos (código final; resultados en la evidencia):
+```
+env -u PYTHONPATH uv run --locked ruff check . && env -u PYTHONPATH uv run --locked ruff format --check .
+env -u PYTHONPATH uv run --locked --group dashboard pytest                 # 420 passed, 1 skipped, 7 deselected
+DOCKER_HOST=unix:///nonexistent.sock env -u PYTHONPATH uv run --locked --group dashboard pytest   # 420 passed
+env -u PYTHONPATH uv run --locked --group dashboard pytest -m docker_daemon   # 1 passed (lee el daemon local)
+python evidence/review_closure_20261212/wrapper_old_vs_new.py <copia de 012b075 | raíz>   # sin Docker real
+# Con infraestructura (solo el clúster desechable):
+uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test && uv run python scripts/disposable_cluster.py down
+```
+
+Dónde mirar con más cuidado:
+- `scripts/disposable_cluster.py`: `check_docker_env`, `verify_endpoint`, `container_problems`, `integration_verdict`, y el orden de `main`.
+- `dashboard/live.py`: el bucle de `recent_ticks`, `_start` con `_opening_at` y `_disposing`, y `close()` con la gráfica cancelada.
+- `tests/conftest.py`: la política por prueba y su límite declarado (un hilo tardío se juzga por la prueba en curso).
+
+Sin verificar: el rechazo frente a un daemon remoto real; un `Cluster.shutdown()` real colgado. `evidence/review_fixes_20261212/identity_wait.py` corresponde a `1bb96bf` y no corre con la firma nueva (no se modificó). Incidente sin escritura: ver el README de la evidencia.
+
+## Re-revisión: correcciones previas a la fusión (2026-12-12; historia)
+
+La revisión anterior dio **CHANGES REQUIRED** y se aceptaron los 14 hallazgos. Esta sección era lo que había que revisar en la ronda anterior. Las secciones siguientes («Rango» en adelante) describen el sprint original y se conservan como historia. No hay aprobación independiente de esta ronda: solo una revisión automatizada de solo lectura, descrita abajo.
 
 | | |
 |---|---|

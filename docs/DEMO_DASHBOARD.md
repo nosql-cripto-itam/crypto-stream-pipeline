@@ -55,6 +55,7 @@ Igual que el corto, con estas paradas extra:
 |---|---|---|
 | La cabecera dice `GRABADO · CONECTANDO` o `CONECTADO · …` en modo vivo | Activar **Forzar modo grabado** en la barra lateral | «Seguimos con la evidencia registrada; el tablero nunca hace pasar un dato viejo por vivo.» |
 | Un nodo aparece «TCP sí · CQL no desde el tablero» | Nada; es el fallo intermitente de autenticación diagnosticado (`LESSONS.md` L14). Opcional: forzar grabado | «Es lo que ve este cliente; el estado del anillo lo da `nodetool status`.» |
+| Un rol dice «… sin que el driver devuelva el control: … deshabilitada» | Forzar modo grabado y seguir. Para recuperar la lectura en vivo: cerrar la terminal del tablero (Ctrl+C no basta mientras el driver retiene un hilo) y relanzar `bash scripts/dashboard.sh vivo` | «El tablero no reintenta a ciegas sobre un cierre colgado: lo dice.» |
 | El tablero no arranca | `bash scripts/dashboard.sh revisar` para ver qué fuente falla; si no hay tiempo, saltar a la presentación | — |
 | No hay red en el salón | Nada: el modo grabado no usa red (ni fuentes externas) | — |
 | El navegador no abre `localhost:8501` desde Windows | Probar `http://127.0.0.1:8501`; si no, abrir el navegador dentro de WSL o usar el PDF | — |

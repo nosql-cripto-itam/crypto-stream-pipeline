@@ -26,7 +26,7 @@ El enunciado vigente está en `Proyecto Final.pdf` (5 etapas; repositorio 40 %, 
 ```bash
 uv sync                                         # entorno reproducible (uv.lock)
 uv run ruff check . && uv run ruff format --check .
-uv run --group dashboard pytest                 # sin infraestructura (excluye integration, live_readonly y spark)
+uv run --group dashboard pytest                 # sin infraestructura ni daemon Docker (excluye integration, live_readonly, spark y docker_daemon)
 docker compose up -d --wait                     # clúster Cassandra académico (datos de la entrega)
 uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test   # escriben: solo clúster desechable (nunca `docker compose -f compose.test.yaml` a mano)
 uv run --group dashboard pytest -m live_readonly   # lee el clúster académico, nunca escribe

@@ -1,19 +1,18 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-12-12 07:50 UTC, al cerrar la ronda de correcciones de la re-revisión. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-12-12 17:40 UTC, al cerrar R01–R10. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
-- **Correcciones previas a la fusión (revisión de Codex: CHANGES REQUIRED, F01–F14 aceptados): hechas y verificadas; rama `feat/demo-reliability-sprint`, sin publicar.**
-  - Base de la ronda `b747007`; **código final `7dbfbfe`**; después solo evidencia y documentación (ver `git log`).
-  - Commits: A `1bb96bf` (F01 envoltorio `scripts/disposable_cluster.py`, F02 identidad con reintento), D `626c445` (F10–F13), B+C `88010c3` (F03–F09, F14; comparten `dashboard/live.py`), `707a54c` (regresión del lanzador grabado hallada en Chromium); tras una revisión independiente de solo lectura (5 revisores): `2209197` (A), `b744c99` (B+C), `7dbfbfe` (D).
-  - Brief de re-revisión: `docs/review/demo_reliability_brief.md` §«Re-revisión». Matriz: `docs/VERIFICATION.md` §11c. Evidencia: `evidence/review_fixes_20261212/README.md`.
-  - Pruebas (2026-12-12, código final): `uv run --locked --group dashboard pytest` → 352 passed, 1 skipped, 6 deselected; integración con el envoltorio → 5 passed; `live_readonly` → 1 passed; ruff limpio; clon limpio sin red OK (351 en el clon).
-  - Arranque en frío del grabado: 3.39–4.51 s (6 corridas, código final), pero 5.11 s en una de `707a54c`: «≤5 s» queda failed en lectura estricta (VERIFICATION §11b).
-  - Sobre el código final también: estrés 3 × 200 refrescos 600/600 (una corrida previa, clúster recién creado: 1/200 con OperationTimedOut del servidor), latencia con nodos mudos 12.01 s → 1.00 s / ≤0.01 s, Chromium (procedencia, transiciones, nodos mudos). La revisión independiente fue sobre `90e6c37`; los 3 commits siguientes no tuvieron otra revisión.
-  - Nuevo: `dashboard/shell.py` (`page_top`: un fragmento por página, una observación por ciclo), `runtime.observation`, `live.tick_status`, `tests/dashboard/conftest.py` (fuera de `live_readonly`, hosts al puerto 9).
-  - Incidente sin escritura: un doble incompleto abrió `cb_analytics` contra el clúster académico con una contraseña falsa (AuthenticationFailed). Corregido con la guardia de `conftest.py`.
-  - WSL2: el reloj de pared salta +3.58 s cada ~36 s respecto al monotónico (`wsl_clock_out.txt`); las duraciones medidas aquí son relativas.
-  - El clúster desechable quedó abajo (`disposable_cluster.py down`). Contenedores académicos: mismo Id y `StartedAt` (01:47:29Z) antes y después.
+- **Cierre de la re-revisión (Codex sobre `012b075`: CHANGES REQUIRED, R01–R10 aceptados): hecho y verificado; rama `feat/demo-reliability-sprint`, sin publicar.**
+  - Commits de código: `538f795` (R01/R02/R03/R09/R10), `878aa7e` (R04–R06), `3a6b99c` (R07), `ea29ba9` (R08); tras una revisión propia de solo lectura sobre `ea29ba9` (10 de 11 hallazgos confirmados): `bc0a421`, `b11689a`, `bcc328f`, **`ec9d9fa` = código final** (la segunda tanda no tuvo otra revisión). Después solo evidencia y documentación.
+  - Brief: `docs/review/demo_reliability_brief.md` §«Cierre R01–R10». Matriz: `docs/VERIFICATION.md` §11d. Evidencia: `evidence/review_closure_20261212/README.md`.
+  - Pruebas (código final): `uv run --locked --group dashboard pytest` → 420 passed, 1 skipped, 7 deselected (4 corridas); sin daemon Docker igual (418 + 2 saltadas sin `docker` en PATH); `-m docker_daemon` 1 passed; integración con el envoltorio «5 ejecutadas, 5 pasaron, 0 saltadas»; `live_readonly` 1 passed; ruff limpio; estrés 2 × 200 = 400/400; Chromium EN VIVO y 0 paneles «no disponible».
+  - Nuevo: `tests/conftest.py` bloquea `Cluster.connect` salvo `real_driver`/`live_readonly`/`integration`; una sesión que mezcla pruebas reales y simuladas se aborta (no usar `pytest -m ""`). Marcadores `docker_daemon`, `real_driver`. El envoltorio solo habla con `unix:///var/run/docker.sock`.
+  - R05: un cierre o apertura del driver colgado deshabilita el rol con instrucción de reinicio (cerrar la terminal; Ctrl+C no basta, medido) — L16.
+  - Incidente sin escritura: una versión intermedia de la prueba de la barrera, corrida contra `012b075`, intentó un login rechazado en el clúster académico (L16).
+  - `evidence/review_fixes_20261212/identity_wait.py` ya no corre con la firma nueva (es de `1bb96bf`; no se tocó).
+  - Clúster desechable abajo; contenedores académicos con el mismo Id y `StartedAt` (01:47:29Z).
+- **Correcciones previas a la fusión (F01–F14): hechas; base `b747007`, código final `7dbfbfe`.** Detalle en `docs/VERIFICATION.md` §11c y `evidence/review_fixes_20261212/README.md`. Quedan de esa ronda: «arranque en frío ≤5 s» failed en lectura estricta (5.11 s en una corrida; §11b); el reloj de WSL2 salta respecto al monotónico (L15), así que las duraciones son relativas.
 - **Sprint «Demo Excellence & Reliability»: hecho; base `34d7fd6`, cierre `72b995a`/`b747007`.**
   - Especificación: el texto pegado «Gate 0 Accepted — Begin Implementation»; el prompt original que menciona no está disponible.
   - Tablero: `dashboard/live.py`, `claims.py`, `preflight.py`; vista «Cassandra ante fallas» con línea de tiempo; lanzador `scripts/dashboard.sh [vivo|revisar]`, grabado por omisión. Guías en `docs/DEMO_DASHBOARD.md`.
@@ -52,7 +51,7 @@ Actualizado: 2026-12-12 07:50 UTC, al cerrar la ronda de correcciones de la re-r
   - Render real con PowerPoint de Windows desde WSL: `bash presentation/render_powerpoint.sh` → `data/render/` (PNG por diapositiva + PDF). Las 12 diapositivas se revisaron ahí (L13).
   - Las gráficas (`docs/img/`) se regeneraron a escala 1:1 desde los mismos CSV; `results/` quedó byte a byte igual.
   - Una revisión independiente (hechos, código, visual) encontró errores que ya se corrigieron. Los principales: bronze es la corrida filtrada (16,266 de 16,504); no existe la prueba de «login anónimo»; el título de la diapositiva 6 sobreafirmaba.
-- **Pruebas:** ver el bloque de correcciones arriba (352 + 5 de integración en el clúster desechable + 1 `live_readonly`). `tests/spark/test_etl.py` corre solo en el contenedor. Integración: solo con `scripts/disposable_cluster.py`.
+- **Pruebas:** ver el bloque de cierre R01–R10 arriba (420 + 5 de integración en el clúster desechable + 1 `live_readonly`). `tests/spark/test_etl.py` corre solo en el contenedor. Integración: solo con `scripts/disposable_cluster.py`.
 
 ## Decisiones (2026-11-23)
 1. Se usa un compose propio. `labs-setup` no se toca.
@@ -66,6 +65,6 @@ Actualizado: 2026-12-12 07:50 UTC, al cerrar la ronda de correcciones de la re-r
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Usuario: pasar `docs/review/demo_reliability_brief.md` §«Re-revisión» a Codex (solo lectura) para la re-revisión de F01–F14. Publicar solo si el usuario lo decide.
+1. Usuario: pasar `docs/review/demo_reliability_brief.md` §«Cierre R01–R10» a Codex (solo lectura) para la re-revisión focalizada. Publicar solo si el usuario lo decide.
 2. Equipo: decidir si se hace un reinicio escalonado del clúster académico antes de la demo (L14); no se ejecutó.
 3. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) con la lista de `docs/DEMO_DASHBOARD.md`; respaldo `data/render/deck.pdf`.

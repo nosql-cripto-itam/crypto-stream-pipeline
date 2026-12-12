@@ -74,8 +74,8 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 
 ### Pruebas automatizadas
 - `uv run ruff check . && uv run ruff format --check .`: limpio (2026-12-12; `evidence/` se excluye para conservar los scripts tal como se ejecutaron).
-- `uv run --locked --group dashboard pytest`: 352 passed, 1 skipped (`pyspark` solo existe en el contenedor), 6 deselected (2026-12-12, tras las correcciones de §11c; tres corridas seguidas). `pytest.ini_options` excluye por omisión `integration`, `live_readonly` y `spark`.
-- `uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test`: 5 passed contra el clúster desechable (`evidence/review_fixes_20261212/integration_out.txt`). El envoltorio fija el proyecto Compose (`coinbase-pipeline-test`), ignora `COMPOSE_*` heredadas y `.env`, y verifica la configuración resuelta y el daemon antes de mutar (F01). Antes de escribir, `tests/integration/conftest.py` espera la identidad con reintento acotado y exige `cb-test-cluster`; si no, la sesión termina con código 3 (F02).
+- `uv run --locked --group dashboard pytest`: 420 passed, 1 skipped (`pyspark` solo existe en el contenedor), 7 deselected (2026-12-12, código final `ec9d9fa` de §11d; cuatro corridas seguidas). `pytest.ini_options` excluye por omisión `integration`, `live_readonly`, `spark` y `docker_daemon`. No necesita daemon Docker: 420 passed con `DOCKER_HOST` hacia un socket inexistente y 418 + 2 saltadas sin `docker` en `PATH` (§11d, R09). Una sesión que mezcla pruebas con conexión real (`integration`, `live_readonly`) con simuladas se aborta (R08).
+- `uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test`: 5 passed contra el clúster desechable (`evidence/review_fixes_20261212/integration_out.txt`). El envoltorio fija el proyecto Compose (`coinbase-pipeline-test`), ignora `COMPOSE_*` heredadas y `.env`, y verifica la configuración resuelta y el daemon antes de mutar (F01). Antes de escribir, `tests/integration/conftest.py` espera la identidad con reintento acotado y exige `cb-test-cluster`; si no, la sesión termina con código 3 (F02). Desde §11d (R01, R02): el envoltorio solo habla con el daemon local `unix:///var/run/docker.sock` (`--host` fijo en cada llamada; `DOCKER_HOST`/`DOCKER_CONTEXT`/TLS heredados distintos se rechazan antes de llamar a Docker), comprueba que el contenedor verificado publique solo 127.0.0.1:19141 y que el puerto responda, y declara éxito solo con pruebas ejecutadas y ninguna saltada (JUnit): «integración OK: 5 ejecutadas, 5 pasaron, 0 saltadas» (`evidence/review_closure_20261212/infra_out.txt`).
 - `uv run --group dashboard pytest -m live_readonly`: 1 passed contra el clúster académico, solo lectura (`.env`).
 - Historial: el 2026-11-23 eran 153 passed y 5 de integración contra el clúster académico; al cerrar §11b, 266 passed.
 
@@ -187,3 +187,24 @@ Límites de §11c:
 - Los datos vivos del navegador vienen de un clúster desechable de un nodo con filas sintéticas: no prueban la disponibilidad del clúster académico.
 - El muestreo de F07 no demuestra que una lectura cruzada sea imposible.
 - La causa de L14 sigue sin confirmar y no se reparó.
+
+### 11d. Cierre de la re-revisión (Codex sobre `012b075`, R01–R10; 2026-12-12)
+CHANGES REQUIRED; se aceptaron los diez. Commits: `538f795`, `878aa7e`, `3a6b99c`, `ea29ba9`; después de una revisión de solo lectura propia sobre `ea29ba9` (10 de 11 hallazgos confirmados; no es una aprobación independiente): `bc0a421`, `b11689a`, `bcc328f`, `ec9d9fa`. **Código final `ec9d9fa`**; la segunda tanda no tuvo otra revisión. Detalle en `docs/review/demo_reliability_brief.md` §«Cierre R01–R10»; evidencia en `evidence/review_closure_20261212/README.md`.
+
+| # | Requisito | Estado | Comando | Evidencia |
+|---|---|---|---|---|
+| R01 | El envoltorio no puede redirigirse a otro daemon Docker | **passed** (simulado + real local) | `pytest tests/unit/test_disposable_cluster.py`; `DOCKER_HOST=tcp://192.0.2.10:2376 … up` | `wrapper_old_vs_new_out.txt`; `infra_out.txt`: exit 1 antes de llamar a Docker con `DOCKER_HOST`, `DOCKER_CONTEXT` o `DOCKER_TLS_VERIFY` heredados. Sin contactar un daemon remoto real. |
+| R02 | Éxito de integración solo con pruebas ejecutadas | **passed** | `disposable_cluster.py test` | Sin contenedor o puerto mudo → 3; 0 ejecutadas o alguna saltada → 4; real: 5 ejecutadas, exit 0 |
+| R03 | Plazo de identidad absoluto | **passed** | `pytest tests/unit/test_integration_guard.py` (reloj falso y `Cluster` doble) | identidad a los 14 s con plazo de 10 s: aceptada antes, rechazada ahora. `connect()`/`shutdown()` del driver pueden pasarse (declarado). |
+| R04 | Una apertura encolada no conecta tras `close()` | **passed** | `test_open_queued_before_close_never_connects_after_it` (ejecutor controlado) | falla contra `012b075` |
+| R05 | Cierre del driver retenido: degradación acotada y honesta | **passed** (dobles) | `test_held_driver_shutdown…`, `test_stalled_driver_shutdown…`, `test_stalled_opening_cleanup…` | Pasados 15 s el rol se informa deshabilitado con instrucción de reinicio (medida: `streamlit_stall/`); se recupera solo si el driver termina; a lo sumo un hilo por rol. Un `shutdown()` real colgado no se pudo provocar. |
+| R06 | Conversión y orden de la gráfica dentro del plazo | **passed** | `test_slow_chart_transformation…`, `test_two_sessions_asking_for_charts_at_once…`; estrés 2 × 200 | 400 de 400 ciclos; `recent_ticks` p95 0.015 s |
+| R07 | La revisión previa valida los metadatos anidados que leen las vistas | **passed** | `pytest tests/dashboard/test_preflight.py` | 8 daños distintos → exit 1; la evidencia versionada pasa; Q3 vacío sigue válido |
+| R08 | Pruebas simuladas sin conexiones reales | **passed** | `pytest tests/unit/test_connection_guard.py` | bloqueo en el acto + fallo al terminar; intentos entre pruebas fallan la sesión; sesión mezclada → exit 4 |
+| R09 | La suite por omisión no necesita daemon Docker | **passed** | `r09_no_daemon_out.txt` | 420 passed sin daemon; `-m docker_daemon` aparte |
+| R10 | `test` solo recoge `tests/integration` | **passed** | `disposable_cluster.py test tests/integration/../dashboard` → exit 2 | rutas, nodos y `--lf` rechazados |
+
+Verificación adicional, sobre el código final: Chromium con `dashboard.sh vivo` contra el clúster desechable (EN VIVO, 11 de 11 muestras cabecera = panel, 0 paneles «no disponible» en Mercado y Analítica); `live_readonly` 1 passed; contenedores académicos con el mismo Id y `StartedAt`.
+
+Incidente sin escritura: una versión intermedia de la prueba de la barrera, corrida contra `012b075`, intentó un inicio de sesión rechazado en el clúster académico (127.0.0.1:19041). Detalle en el README de la evidencia.
+
