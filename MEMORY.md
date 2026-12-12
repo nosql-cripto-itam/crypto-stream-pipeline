@@ -9,6 +9,7 @@ Actualizado: 2026-12-12 07:50 UTC, al cerrar la ronda de correcciones de la re-r
   - Brief de re-revisión: `docs/review/demo_reliability_brief.md` §«Re-revisión». Matriz: `docs/VERIFICATION.md` §11c. Evidencia: `evidence/review_fixes_20261212/README.md`.
   - Pruebas (2026-12-12, código final): `uv run --locked --group dashboard pytest` → 352 passed, 1 skipped, 6 deselected; integración con el envoltorio → 5 passed; `live_readonly` → 1 passed; ruff limpio; clon limpio sin red OK (351 en el clon).
   - Arranque en frío del grabado: 3.39–4.51 s (6 corridas, código final), pero 5.11 s en una de `707a54c`: «≤5 s» queda failed en lectura estricta (VERIFICATION §11b).
+  - Sobre el código final también: estrés 3 × 200 refrescos 600/600 (una corrida previa, clúster recién creado: 1/200 con OperationTimedOut del servidor), latencia con nodos mudos 12.01 s → 1.00 s / ≤0.01 s, Chromium (procedencia, transiciones, nodos mudos). La revisión independiente fue sobre `90e6c37`; los 3 commits siguientes no tuvieron otra revisión.
   - Nuevo: `dashboard/shell.py` (`page_top`: un fragmento por página, una observación por ciclo), `runtime.observation`, `live.tick_status`, `tests/dashboard/conftest.py` (fuera de `live_readonly`, hosts al puerto 9).
   - Incidente sin escritura: un doble incompleto abrió `cb_analytics` contra el clúster académico con una contraseña falsa (AuthenticationFailed). Corregido con la guardia de `conftest.py`.
   - WSL2: el reloj de pared salta +3.58 s cada ~36 s respecto al monotónico (`wsl_clock_out.txt`); las duraciones medidas aquí son relativas.

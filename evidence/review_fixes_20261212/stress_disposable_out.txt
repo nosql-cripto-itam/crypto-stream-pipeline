@@ -1,7 +1,40 @@
-# env -u PYTHONPATH uv run --locked --group dashboard python evidence/review_fixes_20261212/stress_disposable.py 200   (clúster desechable, 2026-12-12 ~06:41 UTC)  — código de 036785a (dashboard/live.py igual que 88010c3)
+# Código final 7dbfbfe. env -u PYTHONPATH uv run --locked --group dashboard python evidence/review_fixes_20261212/stress_disposable.py 200
+# Clúster desechable (disposable_cluster.py up → test → seed_disposable.py 20 → 3 corridas → down), 2026-12-12 ~07:5x UTC
+## corrida 1
 ciclos: 200 (reset cada 10)
-observe s: p50 0.014 · p95 0.180 · máx 0.211
-recent_ticks s: p50 0.008 · p95 0.011 · máx 0.026
+observe s: p50 0.016 · p95 0.189 · máx 0.253
+recent_ticks s: p50 0.008 · p95 0.012 · máx 0.034
 hilos: base 2 · máx durante 10 · mediana 10 · tras close 2
 close(wait_s=5) → True
    200 × ok / filas
+ciclos sin observación correcta: ninguno
+## corrida 2
+ciclos: 200 (reset cada 10)
+observe s: p50 0.013 · p95 0.158 · máx 0.254
+recent_ticks s: p50 0.007 · p95 0.012 · máx 0.042
+hilos: base 2 · máx durante 10 · mediana 10 · tras close 2
+close(wait_s=5) → True
+   200 × ok / filas
+ciclos sin observación correcta: ninguno
+## corrida 3
+ciclos: 200 (reset cada 10)
+observe s: p50 0.013 · p95 0.185 · máx 0.229
+recent_ticks s: p50 0.007 · p95 0.010 · máx 0.036
+hilos: base 2 · máx durante 10 · mediana 10 · tras close 2
+close(wait_s=5) → True
+   200 × ok / filas
+ciclos sin observación correcta: ninguno
+
+# Corrida previa del código final, justo tras las pruebas de integración y sin sembrar (otro up → test → stress → down):
+ciclos: 200 (reset cada 10)
+observe s: p50 0.016 · p95 0.175 · máx 0.205
+recent_ticks s: p50 0.005 · p95 0.007 · máx 0.011
+hilos: base 2 · máx durante 10 · mediana 10 · tras close 2
+close(wait_s=5) → True
+   199 × ok / 0 filas
+     1 × falla / 0 filas
+#   las dos líneas que imprimió el cliente en esa corrida: OperationTimedOut («Client request timeout») como cb_monitor y como cb_analytics en un ciclo
+#   (el script no registraba aún qué ciclo; desde entonces imprime «ciclos sin observación correcta»)
+
+# Corrida a 036785a (dashboard/live.py igual que 88010c3), ~06:41 UTC:
+# observe p50 0.014 · p95 0.180 · máx 0.211; recent_ticks p50 0.008 · p95 0.011 · máx 0.026; hilos máx 10 → 2 tras close; close True; 200 × ok / filas

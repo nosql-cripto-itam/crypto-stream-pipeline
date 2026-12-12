@@ -1,8 +1,10 @@
-# Re-medición a 036785a con el mismo script y las mismas condiciones que evidence/dashboard_latency_20261212/
-# CB_MONITOR_PASSWORD=solo-pruebas CB_ANALYTICS_PASSWORD=solo-pruebas uv run --locked --group dashboard python evidence/dashboard_latency_20261212/latency_silent.py "$PWD" old_data.py
+# Código final 7dbfbfe, mismo script y condiciones que evidence/dashboard_latency_20261212/ (el script abre sus propios sockets mudos)
+# CB_MONITOR_PASSWORD=solo-pruebas CB_ANALYTICS_PASSWORD=solo-pruebas uv run --locked --group dashboard python evidence/dashboard_latency_20261212/latency_silent.py "$PWD" old_data.py   # old_data.py = git show 34d7fd6:dashboard/data.py
 refresco 0: anterior 12.01 s · nuevo 1.00 s (conectando)
-refresco 1: anterior 12.01 s · nuevo 0.00 s (conectando)
+refresco 1: anterior 12.01 s · nuevo 0.01 s (conectando)
 refresco 2: anterior 12.01 s · nuevo 0.00 s (conectando)
 refresco 3: anterior 12.01 s · nuevo 0.00 s (conectando)
-refresco 4: anterior 12.01 s · nuevo 0.00 s (conectando)
-refresco 5: anterior 12.01 s · nuevo 0.00 s (conectando)
+refresco 4: anterior 12.01 s · nuevo 0.01 s (conectando)
+refresco 5: anterior 12.01 s · nuevo 0.01 s (conectando)
+
+# Corrida anterior, a 036785a: 12.01 s frente a 1.00 s y luego 0.00 s en los 6 refrescos

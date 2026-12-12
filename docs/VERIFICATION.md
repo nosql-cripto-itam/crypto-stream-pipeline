@@ -42,7 +42,7 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
   - `cb_monitor` no puede leer los ticks.
   - `cb_ingest` no puede leer los ticks.
   - Un usuario con contraseña incorrecta es rechazado.
-- Resultado: `uv run pytest -m integration` → 5 passed (2026-11-23, contra el clúster académico; 2026-12-12, contra el clúster desechable `cb-test-cassandra`, después de `cb setup-db` en él).
+- Resultado: `uv run pytest -m integration` → 5 passed (2026-11-23, contra el clúster académico; 2026-12-12, contra el clúster desechable `cb-test-cassandra`, después de `cb setup-db` en él). Desde §11c se corre solo con `uv run python scripts/disposable_cluster.py test`: 5 passed sobre el código final.
 - Limitación: no hay TLS de cliente. Los puertos solo escuchan en 127.0.0.1.
 
 ### 5–7. Ingesta, resiliencia y throughput
@@ -151,15 +151,15 @@ Límites: un solo equipo (WSL2) y un solo navegador (Chromium headless); el modo
 ### 11c. Correcciones previas a la fusión (revisión de Codex, F01–F14; 2026-12-12)
 La revisión dio CHANGES REQUIRED y se aceptaron los 14 hallazgos. Commits:
 - primera ronda: `1bb96bf` (A), `626c445` (D), `88010c3` (B y C, que comparten `dashboard/live.py`) y `707a54c` (regresión hallada en la verificación);
-- después de una revisión independiente de solo lectura (5 revisores, sin Docker): `2209197` (A), `b744c99` (B y C) y `7dbfbfe` (D);
-- evidencia y documentación en commits aparte.
+- después de una revisión independiente de solo lectura sobre `90e6c37` (5 revisores, sin Docker): `2209197` (A), `b744c99` (B y C) y `7dbfbfe` (D), que no tuvieron otra revisión;
+- evidencia y documentación en commits aparte (`036785a`, `bdea07c` y los posteriores).
 
 Detalle por hallazgo (falla, causa, arreglo, prueba, verificación y límite) en `docs/review/demo_reliability_brief.md`; evidencia en `evidence/review_fixes_20261212/README.md`.
 
 | # | Requisito | Estado | Comando | Evidencia |
 |---|---|---|---|---|
 | F01 | El flujo de integración no puede apuntar al proyecto académico | **passed** | `pytest tests/unit/test_disposable_cluster.py` (incluye `docker compose config` real con entorno hostil y `main()` con dobles) | proyecto, archivo, directorio, `.env` y huérfanos fijados; configuración y daemon verificados antes de mutar; `test` rechaza `-m`, `--noconftest`, `-p`, rutas fuera de `tests/integration` (exit 2), corre sin `PYTEST_*` y exige el contenedor sano (exit 3 si no). `integration_out.txt`. Sin intentos destructivos contra el proyecto académico |
-| F02 | Arranque en frío sin carrera con la autenticación | **passed** | `identity_wait.py`; envoltorio `up` + `test` en frío | 33 reintentos (servidor no disponible → autenticación sin inicializar) y luego identidad confirmada; una identidad inesperada aborta sin reintento |
+| F02 | Arranque en frío sin carrera con la autenticación | **passed** | `evidence/review_fixes_20261212/identity_wait.py`; envoltorio `up` + `test` en frío | 33 reintentos (servidor no disponible → autenticación sin inicializar) y luego identidad confirmada; una identidad inesperada aborta sin reintento (`test_integration_guard.py`) |
 | F03 | Una conexión que termina después de `close()` no se publica | **passed** | `pytest tests/dashboard/test_live.py`; `lifecycle_old_vs_new.py` | anterior: publicada y viva; ahora: cerrada y no publicada; `close()` no informa «cerrado» mientras ese shutdown sigue |
 | F04 | Retirar una sesión no espera al shutdown del driver | **passed** | ídem; `stress_disposable.py` | anterior: 350 ms bloqueado; ahora 0 ms, cierre en el executor (máx. una tarea por rol); `on_release` probado |
 | F05 | `recent_ticks` respeta un plazo total | **passed** | ídem | anterior: 3.63 s con páginas lentas; ahora 2.00 s y solo cae la gráfica |
@@ -170,14 +170,15 @@ Detalle por hallazgo (falla, causa, arreglo, prueba, verificación y límite) en
 | F10 | La reconciliación no depende de los registros de falla | **passed** | `test_reconciliation_survives_a_missing_or_invalid_fault_log`; clon limpio | 960 → 0 visible sin `cassandra_two_nodes_down.txt` |
 | F11 | La revisión previa valida contratos y su veredicto coincide con el código de salida | **passed** | `pytest tests/dashboard/test_preflight.py`; clon limpio | columnas y activos que leen las vistas; Q3 cruzado con Q1; movimientos vacíos solo sin evaluados; FALLA (falta / inválida / no se pudo leer) → exit 1 |
 | F12 | El explorador de trazas no depende de `TRACE.md` | **passed** | `test_trace_explorer_works_without_the_verified_trace` | sugiere un evento de Q3 o no preselecciona |
-| F13 | El texto de Q3 queda acotado a la muestra evaluada | **passed** | `pytest tests/dashboard/test_claims.py`; Chromium en el clon limpio | 317 retornos, 217 evaluados (ventana de hasta 30, mínimo 20), 100 sin evaluar, 0 sobre el umbral; también en la pestaña, el README y §Spark de este archivo |
+| F13 | El texto de Q3 queda acotado a la muestra evaluada | **passed** | `pytest tests/dashboard/test_claims.py`; Chromium en el clon limpio | 317 retornos, 217 evaluados (ventana de hasta 30, mínimo 20), 100 sin evaluar, 0 sobre el umbral, derivados de `results/`; también en la pestaña, el README y §Spark de este archivo |
 | F14 | La prueba de sondeo en paralelo demuestra la superposición | **passed** | `test_probe_runs_in_parallel` | barrera de 3 hilos; pico 3 |
 
 Verificación adicional, sobre el código final:
 - clon limpio sin red: 4 vistas en GRABADO con 0 paneles «no disponible»; 351 pruebas pasan en el clon;
 - integración: 5 passed; `live_readonly`: 1 passed;
 - la re-medición de latencia con nodos mudos da las mismas cifras que §11b;
-- las pruebas nuevas contra el código anterior fallan, con la parte que es solo de interfaz separada (`old_code_tests_out.txt`, `lifecycle_old_vs_new_out.txt`).
+- estrés con el driver real: 3 × 200 refrescos, 600 de 600 correctos, hilos 10 → 2 (en una corrida previa con el clúster recién creado, 1 de 200 con `OperationTimedOut` del servidor);
+- las pruebas nuevas contra el código anterior fallan: contra `b747007`, 43 failed y 2 errores de colección; las 28 añadidas después, contra `90e6c37`, 25 fallan y 3 son casos de control. La parte que es solo de interfaz va separada (`old_code_tests_out.txt`, `new_tests_vs_90e6c37_out.txt`, `lifecycle_old_vs_new_out.txt`).
 
 Los contenedores académicos tienen el mismo Id y `StartedAt` antes y después (`academic_containers.txt`): no se reiniciaron ni se recrearon.
 

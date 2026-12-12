@@ -45,7 +45,7 @@ Commits de código:
 
 **Encontrado durante la verificación:** al mover la cabecera, el toggle «Forzar modo grabado» se creaba antes de fijar su valor inicial y el lanzador grabado dejó de arrancar en grabado. Lo mostró Chromium sobre el clon limpio. Se corrigió en `707a54c`, con una prueba que falla en `88010c3`.
 
-**Revisión independiente de solo lectura:** antes de cerrar, 5 revisores por frente, sin Docker. No hubo hallazgos altos. Los medios y bajos verificados se corrigieron en `2209197`, `b744c99` y `7dbfbfe` y quedan en la tabla. También se corrigieron cifras de esta documentación: «94/94» incluía 36 muestras sin panel; las corridas intermedias de Chromium no eran de un commit; F08 con nodos mudos no estaba versionado. De 28 pruebas nuevas, 25 fallan contra `90e6c37`.
+**Revisión independiente de solo lectura:** sobre `90e6c37`, 5 revisores por frente, sin Docker. Los tres commits que siguieron (`2209197`, `b744c99`, `7dbfbfe`) no tuvieron otra revisión: solo sus pruebas y la evidencia. No hubo hallazgos altos. Los medios y bajos verificados se corrigieron en `2209197`, `b744c99` y `7dbfbfe` y quedan en la tabla. También se corrigieron cifras de esta documentación: «94/94» incluía 36 muestras sin panel; las corridas intermedias de Chromium no eran de un commit; F08 con nodos mudos no estaba versionado. De las 28 pruebas añadidas, 25 fallan contra `90e6c37` (`new_tests_vs_90e6c37_out.txt`; las 3 restantes son casos de control).
 
 **Incidente de seguridad durante el desarrollo (sin escritura):** un doble de prueba incompleto hizo que `observe` abriera `cb_analytics` contra el clúster académico con una contraseña falsa: `AuthenticationFailed`, solo lectura. Desde entonces `tests/dashboard/conftest.py` apunta `CB_CASSANDRA_HOSTS` al puerto 9 en toda prueba que no sea `live_readonly`.
 
@@ -56,7 +56,8 @@ Commits de código:
 - Integración (envoltorio, clúster desechable): 5 passed. `live_readonly`: 1 passed.
 - Clon limpio sin red: 4 vistas en GRABADO con 0 paneles «no disponible»; 351 pruebas pasan en el clon.
 - **Arranque en frío:** 3.39–4.51 s en 6 corridas; en `707a54c`, una de 3 tardó 5.11 s. El requisito «≤5 s» queda **failed** en lectura estricta (1 de 9 corridas).
-- Latencia con nodos mudos: igual que antes (12.01 s → 1.00 s y luego 0.00 s).
+- Latencia con nodos mudos: igual que antes (12.01 s → 1.00 s y luego 0.00–0.01 s).
+- Estrés con el driver real (clúster desechable): 3 × 200 refrescos, 600 de 600 correctos, observe p95 ≤ 0.189 s, hilos 10 → 2, `close` True. En otra corrida, con el clúster recién creado y sin datos, 1 ciclo de 200 recibió `OperationTimedOut` del servidor (sin bloqueo).
 - Contenedores académicos: mismo Id y `StartedAt` antes y después (`academic_containers.txt`).
 
 ### Dónde mirar en esta ronda

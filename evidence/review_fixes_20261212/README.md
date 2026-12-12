@@ -22,9 +22,10 @@ Evidencia de la ronda de correcciones sobre `feat/demo-reliability-sprint` (base
 | `integration_out.txt` | final | El envoltorio rechaza `-m live_readonly`, `--noconftest` y `tests/dashboard` (exit 2, sin tocar Docker). `test` → 5 passed. |
 | `live_readonly_out.txt` | final | `pytest -m live_readonly` contra el clúster académico (solo lectura): 1 passed. |
 | `lifecycle_old_vs_new.py` / `_out.txt` | final vs `b747007` | F03/F04/F05 con la API común, sin red. Anterior: conexión publicada tras `close()`, 350 ms bloqueado, 3.63 s. Final: cerrada sin publicar, 0 ms, 2.00 s. |
-| `old_code_tests_out.txt` | pruebas de `707a54c` sobre `b747007` | 43 failed y 2 errores de colección, separando lo que es solo de interfaz. Las 28 pruebas añadidas después de la revisión independiente se corrieron contra `90e6c37`: 25 fallan. |
-| `stress_disposable.py` / `_out.txt` | `036785a` | 200 refrescos con el driver real, `reset()` cada 10. observe p95 0.180 s; `recent_ticks` p95 0.011 s; hilos máx. 10 → 2; `close(wait_s=5)` True. |
-| `latency_silent_rerun_out.txt` | `036785a` | Misma medición que `evidence/dashboard_latency_20261212/`: 12.01 s por refresco (anterior) frente a 1.00 s y luego 0.00 s. |
+| `old_code_tests_out.txt` | pruebas de `707a54c` sobre `b747007` | 43 failed y 2 errores de colección, separando lo que es solo de interfaz. |
+| `new_tests_vs_90e6c37_out.txt` | pruebas finales sobre `90e6c37` | Las 28 pruebas añadidas tras la revisión independiente: 25 fallan; las 3 que pasan son 2 casos de control de F09 y la de `on_release`, que ya existía (sin él, falla). |
+| `stress_disposable.py` / `_out.txt` | final (y `036785a`) | 200 refrescos con el driver real, `reset()` cada 10. Código final, 3 corridas con datos: 600 de 600 ciclos correctos; observe p95 0.158–0.189 s; `recent_ticks` p95 0.010–0.012 s; hilos máx. 10 → 2; `close(wait_s=5)` True. Una corrida anterior del código final, recién creado el clúster y sin datos, tuvo 1 ciclo de 200 con `OperationTimedOut` del servidor (sin bloqueo: observe máx. 0.205 s). |
+| `latency_silent_rerun_out.txt` | final | Misma medición que `evidence/dashboard_latency_20261212/`: 12.01 s por refresco (anterior) frente a 1.00 s y luego 0.00–0.01 s. Igual a la corrida a `036785a`. |
 | `seed_disposable.py` | — | Escritor sintético solo para el clúster desechable. `seed-A` publica estado; BTC es de `seed-A`, ETH de `seed-B` (sin estado) y SOL sin `ingest_run_id`. |
 | `silent_nodes.py` | — | Tres sockets que aceptan TCP y nunca responden CQL. |
 | `browser_states.py` | — | Chromium real (Playwright 1.60). `sample` compara el `data-cycle` de cabecera y panel; cuenta aparte las muestras sin panel vivo. `text` busca textos y lee el modo de la cabecera. |
@@ -42,7 +43,7 @@ Evidencia de la ronda de correcciones sobre `feat/demo-reliability-sprint` (base
 - **Texto de la tarjeta.** «de otra corrida» también aparecía en la corrida que acababa de dejar de publicar. Ahora dice «corrida sin estado reciente (X)».
 - **Doble de `ResponseFuture`.** El plazo corría desde `result()` y no desde el envío. Se corrigió, y se añadió el caso «solo la cubeta anterior lenta».
 - **Intervalos de 8.57 s entre ciclos.** Son saltos del reloj de pared, no latencia (`wsl_clock_out.txt`).
-- **Revisión independiente de solo lectura** (5 revisores, sin Docker). Lo que se corrigió en `2209197`, `b744c99` y `7dbfbfe`:
+- **Revisión independiente de solo lectura** (5 revisores, sin Docker, sobre `90e6c37`; los tres commits de corrección que siguieron no tuvieron otra revisión, solo las pruebas y la evidencia de aquí). Lo que se corrigió en `2209197`, `b744c99` y `7dbfbfe`:
   - `test` aceptaba argumentos de pytest que lo sacaban del clúster desechable;
   - un contenedor sin etiqueta de proyecto pasaba como propio, y `test` salía con 0 con el clúster abajo;
   - un `Unavailable` real llega envuelto en `NoHostAvailable`: no daba veredicto negativo y retiraba la sesión;
@@ -58,7 +59,7 @@ Evidencia de la ronda de correcciones sobre `feat/demo-reliability-sprint` (base
 
 - Las duraciones se midieron con el reloj monotónico de esta VM, que aquí avanza ~10 % más lento que el de pared. Comparan bien entre sí; en términos absolutos pueden quedarse cortas.
 - Las pruebas del navegador con datos vivos usan un clúster de un nodo y filas sintéticas. Prueban la lógica de modo y procedencia, no la disponibilidad del clúster académico.
-- Los dobles del driver cubren el ciclo de vida en las pruebas unitarias. El driver real se ejercitó en `stress_disposable.py` (código `036785a`) y en las corridas de Chromium del código final.
+- Los dobles del driver cubren el ciclo de vida en las pruebas unitarias. El driver real se ejercitó en `stress_disposable.py` y en las corridas de Chromium, ambos sobre el código final.
 - `browser_states.py sample` lee cada 1.5 s. No encontró ninguna lectura cruzada, pero un muestreo no demuestra que no pueda ocurrir.
 
 ## Espacios al final de línea (sin corregir a propósito)

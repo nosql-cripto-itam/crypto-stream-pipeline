@@ -40,7 +40,7 @@ def main(cycles: int) -> None:
     base = threading.active_count()
     client = live.LiveClient()  # carga .env sin pisar lo ya definido: los hosts siguen siendo 19141
     assert config.hosts() == [("127.0.0.1", 19141)], config.hosts()
-    obs_t, tick_t, threads, outcomes = [], [], [], {}
+    obs_t, tick_t, threads, outcomes, failed = [], [], [], {}, []
     for i in range(cycles):
         t = time.monotonic()
         snap = client.observe(live.probe_nodes())
@@ -53,6 +53,8 @@ def main(cycles: int) -> None:
         except data.SourceMissing as exc:
             tick = f"sin ticks: {str(exc)[:40]}"
         tick_t.append(time.monotonic() - t)
+        if state != "ok":
+            failed.append(i)
         key = f"{state} / {tick}"
         outcomes[key] = outcomes.get(key, 0) + 1
         if i % 10 == 9:
@@ -62,13 +64,20 @@ def main(cycles: int) -> None:
     closed = client.close(wait_s=5)
     time.sleep(0.5)
     print(f"ciclos: {cycles} (reset cada 10)")
-    print("observe s: p50 %.3f · p95 %.3f · máx %.3f" % (pct(obs_t, .5), pct(obs_t, .95), max(obs_t)))
-    print("recent_ticks s: p50 %.3f · p95 %.3f · máx %.3f" % (pct(tick_t, .5), pct(tick_t, .95), max(tick_t)))
+    print(
+        "observe s: p50 %.3f · p95 %.3f · máx %.3f"
+        % (pct(obs_t, 0.5), pct(obs_t, 0.95), max(obs_t))
+    )
+    print(
+        "recent_ticks s: p50 %.3f · p95 %.3f · máx %.3f"
+        % (pct(tick_t, 0.5), pct(tick_t, 0.95), max(tick_t))
+    )
     print(f"hilos: base {base} · máx durante {max(threads)} · mediana {statistics.median(threads):.0f} · "
           f"tras close {threading.active_count()}")  # fmt: skip
     print(f"close(wait_s=5) → {closed}")
     for k, v in sorted(outcomes.items(), key=lambda kv: -kv[1]):
         print(f"  {v:4d} × {k}")
+    print(f"ciclos sin observación correcta: {failed or 'ninguno'}")
 
 
 if __name__ == "__main__":

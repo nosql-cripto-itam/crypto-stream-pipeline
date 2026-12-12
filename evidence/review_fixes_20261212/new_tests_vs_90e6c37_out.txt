@@ -1,0 +1,37 @@
+# Pruebas añadidas tras la revisión independiente (2209197, b744c99, 7dbfbfe), corridas contra el código de 90e6c37
+# (git archive 90e6c37 en una copia desechable + tests/ del código final; sin red: CB_CASSANDRA_HOSTS=127.0.0.1:9)
+# pytest -q -p no:cacheprovider -rp tests/dashboard tests/unit/test_disposable_cluster.py -k "late_connection or negative_quorum or releasing or footers or cluster_panel or flow_note or empty_q3 or contract_covers or capture_from_another or outside_compose or main_"
+# Las 3 que pasan son esperables:
+#   [Unavailable] y [NoHostAvailable(ConnectionShutdown)] son casos de control: 90e6c37 ya los trataba bien; solo el caso envuelto [NoHostAvailable(Unavailable)] era el error.
+#   test_releasing_the_cached_client_closes_it: on_release ya existía en 90e6c37; la prueba se añadió para cubrirlo y falla si se quita on_release (comprobado aparte).
+# test_zero_hits_over_the_threshold_is_a_valid_result (reemplaza a una prueba anterior) no entra en este filtro.
+____ test_cluster_panel_does_not_claim_recorded_mode_when_the_probe_failed _____
+FAILED tests/dashboard/test_dashboard.py::test_live_footers_never_say_en_vivo_when_the_header_does_not
+FAILED tests/dashboard/test_dashboard.py::test_cluster_panel_does_not_claim_recorded_mode_when_the_probe_failed
+FAILED tests/dashboard/test_dashboard.py::test_flow_note_uses_absolute_time_not_a_relative_age
+FAILED tests/dashboard/test_live.py::test_close_is_not_done_while_a_late_connection_is_still_shutting_down
+FAILED tests/dashboard/test_live.py::test_unavailable_on_the_replicated_read_is_a_negative_quorum_verdict[NoHostAvailable(Unavailable)]
+FAILED tests/dashboard/test_preflight.py::test_empty_q3_moves_are_valid_only_without_evaluated_returns
+FAILED tests/dashboard/test_preflight.py::test_contract_covers_what_the_views_read[q1-anualizada]
+FAILED tests/dashboard/test_preflight.py::test_contract_covers_what_the_views_read[q5-columnas]
+FAILED tests/dashboard/test_preflight.py::test_contract_covers_what_the_views_read[q5-sin-DOGE]
+FAILED tests/dashboard/test_preflight.py::test_contract_covers_what_the_views_read[barras-columna]
+FAILED tests/dashboard/test_preflight.py::test_contract_covers_what_the_views_read[q3-mayor-que-q1]
+FAILED tests/dashboard/test_preflight.py::test_capture_from_another_run_is_reported_as_invalid_not_missing
+FAILED tests/unit/test_disposable_cluster.py::test_container_name_outside_compose_is_rejected
+FAILED tests/unit/test_disposable_cluster.py::test_main_verifies_before_the_single_mutating_call[up]
+FAILED tests/unit/test_disposable_cluster.py::test_main_verifies_before_the_single_mutating_call[down]
+FAILED tests/unit/test_disposable_cluster.py::test_main_mutates_nothing_when_preflight_fails
+FAILED tests/unit/test_disposable_cluster.py::test_main_rejects_arguments_that_could_retarget[argv0]
+FAILED tests/unit/test_disposable_cluster.py::test_main_rejects_arguments_that_could_retarget[argv1]
+FAILED tests/unit/test_disposable_cluster.py::test_main_rejects_arguments_that_could_retarget[argv2]
+FAILED tests/unit/test_disposable_cluster.py::test_main_rejects_arguments_that_could_retarget[argv3]
+FAILED tests/unit/test_disposable_cluster.py::test_main_rejects_arguments_that_could_retarget[argv4]
+FAILED tests/unit/test_disposable_cluster.py::test_main_rejects_arguments_that_could_retarget[argv5]
+FAILED tests/unit/test_disposable_cluster.py::test_main_rejects_arguments_that_could_retarget[argv6]
+FAILED tests/unit/test_disposable_cluster.py::test_main_rejects_arguments_that_could_retarget[argv7]
+FAILED tests/unit/test_disposable_cluster.py::test_main_test_requires_a_healthy_cluster_and_clean_pytest_env
+25 failed, 3 passed, 160 deselected in 2.41s
+PASSED tests/dashboard/test_live.py::test_unavailable_on_the_replicated_read_is_a_negative_quorum_verdict[Unavailable]
+PASSED tests/dashboard/test_live.py::test_unavailable_on_the_replicated_read_is_a_negative_quorum_verdict[NoHostAvailable(ConnectionShutdown)]
+PASSED tests/dashboard/test_live.py::test_releasing_the_cached_client_closes_it

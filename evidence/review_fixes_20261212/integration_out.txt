@@ -3,7 +3,7 @@
 test no acepta estos argumentos de pytest: ['-m', 'live_readonly']  → exit=2  (test -m live_readonly)
 test no acepta estos argumentos de pytest: ['--noconftest']  → exit=2  (test --noconftest)
 test no acepta estos argumentos de pytest: ['tests/dashboard']  → exit=2  (test tests/dashboard)
-## test (las líneas ERROR del driver son inicios de sesión rechazados a propósito: la barrera de identidad prueba cb_admin antes de que exista, y las pruebas negativas)
+## test (las líneas ERROR del driver son inicios de sesión rechazados a propósito: la barrera de identidad de tests/integration/conftest.py:81 prueba cb_admin primero y en un clúster recién creado aún no existe; las de store.py son las pruebas negativas)
 proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
 ERROR    cassandra.cluster:conftest.py:81 Control connection failed to connect, shutting down Cluster:
 ERROR    cassandra.cluster:store.py:70 Control connection failed to connect, shutting down Cluster:
