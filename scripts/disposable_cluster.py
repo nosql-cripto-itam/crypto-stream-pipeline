@@ -1,45 +1,67 @@
 """Ciclo de vida del clúster DESECHABLE de pruebas (`compose.test.yaml`), con identidad fija.
 
-    uv run python scripts/disposable_cluster.py config  # solo lee y verifica la configuración
+    uv run python scripts/disposable_cluster.py config  # solo lee: verifica destino y configuración
     uv run python scripts/disposable_cluster.py up      # arranca y espera healthy
-    uv run python scripts/disposable_cluster.py test    # pytest -m integration (+ -k/-x/-q/-v)
+    uv run python scripts/disposable_cluster.py test    # toda la integración (+ -k/-x/-q/-v)
     uv run python scripts/disposable_cluster.py down    # nunca -v, --rmi ni --remove-orphans
 
-Por qué existe (hallazgo F01 de la revisión de Codex): `docker compose -f compose.test.yaml` toma el
-nombre de proyecto de `COMPOSE_PROJECT_NAME` (entorno o `.env` del directorio) antes que del `name:`
-del archivo. Con `COMPOSE_PROJECT_NAME=coinbase-pipeline` resolvía al proyecto ACADÉMICO, y con la
-eliminación de huérfanos activada un `up` podía borrar sus contenedores antes de que pytest
-verificara nada. Aquí cada llamada a Compose:
+Por qué existe (hallazgos F01 y R01 de la revisión de Codex): `docker compose -f compose.test.yaml`
+toma el nombre de proyecto de `COMPOSE_PROJECT_NAME` (entorno o `.env`) antes que del `name:` del
+archivo, y el daemon de `DOCKER_HOST`, `DOCKER_CONTEXT` o el contexto activo. Con un nombre heredado
+resolvía al proyecto ACADÉMICO; con un destino heredado, verificación y mutación podían ir a otro
+daemon. Aquí:
 
-- fija `--project-name`, `--project-directory`, `--file` (rutas absolutas) y `--env-file` vacío;
-- corre sin ninguna variable `COMPOSE_*` heredada y con `COMPOSE_REMOVE_ORPHANS=false`;
-- antes de cualquier acción que cambie algo, verifica la configuración resuelta (`config --format
-  json`) y los contenedores del daemon con esa etiqueta de proyecto. Si algo no coincide, aborta.
+- **Destino**: solo se admite el daemon local de esta instalación WSL, `unix:///var/run/docker.sock`.
+  Un `DOCKER_HOST` o `DOCKER_CONTEXT` heredado distinto, variables TLS (daemon remoto) o un contexto
+  activo con otro endpoint abortan antes de cualquier llamada a Docker. Cada invocación lleva
+  `--host` con ese socket (el flag gana a las variables y llega también al plugin de Compose) y
+  el entorno lo fija en `DOCKER_HOST` para los `docker exec` que hace `setup_db` dentro de pytest.
+  Si el socket no existe o el daemon no responde, se aborta (nunca se «adivina» otro destino).
+- **Proyecto**: `--project-name`, `--project-directory`, `--file` (rutas absolutas) y `--env-file`
+  vacío; sin variables `COMPOSE_*` heredadas y con `COMPOSE_REMOVE_ORPHANS=false`.
+- **Antes de cualquier acción que cambie algo** se verifican la configuración resuelta (`config
+  --format json`) y los contenedores de ese daemon con la etiqueta del proyecto. Si algo no
+  coincide, aborta.
 
-`test` exige además que el contenedor esté sano y solo acepta argumentos de pytest que no cambien
-qué se recoge ni la configuración (`-m`, `--noconftest`, `-p`, `-c`, `-o`... se rechazan) y corre
-sin `PYTEST_*` heredadas: así no puede terminar recogiendo pruebas que lean el clúster académico ni
-saltarse la barrera de Python (`tests/integration/conftest.py`: `cluster_name` = `cb-test-cluster`
-antes de escribir), que sigue vigente; esta es la de infraestructura, previa a ella.
+`test` exige además: el contenedor de ese daemon sano, de este proyecto y publicando exactamente
+`127.0.0.1:19141`, y ese puerto aceptando TCP. Corre SOLO `tests/integration` (sin rutas ni
+selectores de colección; `-k` filtra dentro), sin `PYTEST_*` heredadas y en modo estricto: si el
+CQL no responde, la sesión falla en vez de saltarse las pruebas. Al terminar lee el informe JUnit:
+el éxito exige al menos una prueba ejecutada, ninguna saltada, fallida ni con error. La barrera de
+Python (`tests/integration/conftest.py`: `cluster_name` = `cb-test-cluster` antes de escribir)
+sigue vigente; esta es la de infraestructura, previa a ella.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import socket
+import stat
 import subprocess
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPOSE_FILE = ROOT / "compose.test.yaml"
+INTEGRATION_DIR = ROOT / "tests" / "integration"
 PROJECT = "coinbase-pipeline-test"
 SERVICE = "cassandra-test"
 CONTAINER = "cb-test-cassandra"
 CLUSTER_NAME = "cb-test-cluster"
 PORT = "19141"
 ACADEMIC_PROJECT = "coinbase-pipeline"  # compose.yaml: nunca debe resolverse a este nombre
+# El único daemon admitido: el Docker Engine local de esta instalación WSL.
+DOCKER_SOCKET = Path("/var/run/docker.sock")
+DOCKER_ENDPOINT = f"unix://{DOCKER_SOCKET}"
+# Variables que eligen o configuran el daemon. Heredadas, se rechazan si contradicen el destino
+# admitido; en cualquier caso no pasan a los procesos hijos.
+DOCKER_SELECTORS = ("DOCKER_HOST", "DOCKER_CONTEXT")
+DOCKER_TLS = ("DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_TLS")
+STRICT_ENV = "CB_INTEGRATION_STRICT"  # tests/integration/conftest.py: CQL inalcanzable = fallo
 # Lo único que se acepta pasar a `up` y `down`: sin -v/--volumes, --rmi ni --remove-orphans.
 UP_ARGS = ("up", "-d", "--wait")
 DOWN_ARGS = ("down",)
@@ -48,7 +70,7 @@ Runner = Callable[[Sequence[str], Mapping[str, str]], subprocess.CompletedProces
 
 
 class UnsafeConfig(SystemExit):
-    """La configuración resuelta o el daemon no son los del clúster desechable: no se toca nada."""
+    """Destino, configuración o daemon no son los del clúster desechable: no se toca nada."""
 
     def __init__(self, problems: Sequence[str]) -> None:
         super().__init__(
@@ -58,25 +80,88 @@ class UnsafeConfig(SystemExit):
         self.problems = list(problems)
 
 
-def compose_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
-    """El entorno heredado sin `COMPOSE_*` (nombre, archivos, perfiles, huérfanos, env files...)."""
-    env = {k: v for k, v in (os.environ if base is None else base).items()}
+# --- destino Docker -------------------------------------------------------------------------------
+
+
+def check_docker_env(base: Mapping[str, str]) -> list[str]:
+    """Configuración heredada que apunta (o podría apuntar) a otro daemon. No llama a Docker."""
+    problems = []
+    host = base.get("DOCKER_HOST", "")
+    if host and host != DOCKER_ENDPOINT:
+        problems.append(
+            f"DOCKER_HOST heredado = {host!r}; solo se admite el daemon local {DOCKER_ENDPOINT}"
+        )
+    context = base.get("DOCKER_CONTEXT", "")
+    if context not in ("", "default"):
+        problems.append(f"DOCKER_CONTEXT heredado = {context!r}; solo se admite 'default'")
+    tls = sorted(k for k in DOCKER_TLS if base.get(k))
+    if tls:
+        problems.append(f"variables TLS de Docker heredadas {tls}: indican un daemon remoto")
+    return problems
+
+
+def docker_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Entorno de los procesos hijos: destino fijo, sin `COMPOSE_*` ni selectores heredados."""
+    env = dict(os.environ if base is None else base)
     for key in [k for k in env if k.upper().startswith("COMPOSE_")]:
         del env[key]
+    for key in (*DOCKER_SELECTORS, *DOCKER_TLS):
+        env.pop(key, None)
+    env["DOCKER_HOST"] = DOCKER_ENDPOINT  # para los `docker` que no arma este script (setup_db)
     env["COMPOSE_REMOVE_ORPHANS"] = "false"
     return env
 
 
+def docker_argv(*args: str) -> list[str]:
+    """Toda llamada a Docker de este script: con el daemon admitido explícito."""
+    return ["docker", "--host", DOCKER_ENDPOINT, *args]
+
+
 def compose_argv(*args: str) -> list[str]:
-    """Una invocación de Compose que no depende del directorio actual ni de `.env`."""
-    return [
-        "docker", "compose",
+    """Una invocación de Compose que no depende del directorio actual, de `.env` ni del contexto."""
+    return docker_argv(
+        "compose",
         "--project-name", PROJECT,
         "--project-directory", str(ROOT),
         "--file", str(COMPOSE_FILE),
         "--env-file", os.devnull,
         *args,
-    ]  # fmt: skip
+    )  # fmt: skip
+
+
+def _is_socket(path: Path) -> bool:
+    try:
+        return stat.S_ISSOCK(path.stat().st_mode)
+    except OSError:
+        return False
+
+
+def verify_endpoint(
+    run: Runner, env: Mapping[str, str], is_socket: Callable[[Path], bool] = _is_socket
+) -> tuple[list[str], str | None]:
+    """(problemas, ID del daemon). Lee el contexto activo y pregunta al daemon admitido quién es."""
+    if not is_socket(DOCKER_SOCKET):
+        return [f"no existe el socket local {DOCKER_SOCKET}: sin daemon admitido no se sigue"], None
+    problems = []
+    # El contexto activo de la configuración del usuario (lectura local, sin contactar daemons),
+    # sin selectores en el entorno para que no lo enmascaren.
+    bare = {k: v for k, v in env.items() if k not in DOCKER_SELECTORS}
+    context = run(
+        ["docker", "context", "inspect", "--format", "{{.Name}}\t{{.Endpoints.docker.Host}}"],
+        bare,
+    ).stdout.strip()  # fmt: skip
+    name, _, endpoint = context.partition("\t")
+    if endpoint != DOCKER_ENDPOINT:
+        problems.append(
+            f"el contexto activo {name!r} apunta a {endpoint!r}; solo se admite {DOCKER_ENDPOINT}"
+        )
+    daemon = run(docker_argv("info", "--format", "{{.ID}}"), env).stdout.strip()
+    if not daemon:
+        problems.append(f"el daemon de {DOCKER_ENDPOINT} no informó su ID")
+    return problems, daemon or None
+
+
+# --- configuración y contenedores -----------------------------------------------------------------
 
 
 def verify_config(cfg: Mapping) -> list[str]:
@@ -116,16 +201,16 @@ def verify_daemon(run: Runner, env: Mapping[str, str]) -> list[str]:
     """
     problems = []
     labelled = run(
-        ["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={PROJECT}",
-         "--format", "{{.Names}}"],
+        docker_argv("ps", "-a", "--filter", f"label=com.docker.compose.project={PROJECT}",
+                    "--format", "{{.Names}}"),
         env,
     ).stdout.split()  # fmt: skip
     strangers = sorted(set(labelled) - {CONTAINER})
     if strangers:
         problems.append(f"el proyecto {PROJECT!r} ya tiene contenedores ajenos: {strangers}")
     rows = run(
-        ["docker", "ps", "-a", "--filter", f"name=^{CONTAINER}$",
-         "--format", '{{.Names}}\t{{.Label "com.docker.compose.project"}}'],
+        docker_argv("ps", "-a", "--filter", f"name=^{CONTAINER}$",
+                    "--format", '{{.Names}}\t{{.Label "com.docker.compose.project"}}'),
         env,
     ).stdout.splitlines()  # fmt: skip
     for row in rows:
@@ -140,8 +225,52 @@ def verify_daemon(run: Runner, env: Mapping[str, str]) -> list[str]:
     return problems
 
 
-# Argumentos de pytest que `test` acepta: no cambian qué se recoge ni la configuración.
-TEST_FLAGS = frozenset({"-x", "-q", "-v", "-vv", "-s", "-rA", "-ra", "--lf", "-p no:cacheprovider"})
+def container_problems(run: Runner, env: Mapping[str, str]) -> list[str]:
+    """Para `test`: el contenedor de ESTE daemon, sano, de este proyecto y con su único puerto."""
+    try:
+        out = run(
+            docker_argv("container", "inspect", "--format",
+                        '{{if .State.Health}}{{.State.Health.Status}}{{else}}sin healthcheck{{end}}'
+                        '\t{{index .Config.Labels "com.docker.compose.project"}}'
+                        "\t{{json .NetworkSettings.Ports}}", CONTAINER),
+            env,
+        ).stdout.strip()  # fmt: skip
+    except subprocess.CalledProcessError:
+        return [f"{CONTAINER} no existe en {DOCKER_ENDPOINT}"]
+    health, project, ports_json = [*out.split("\t"), "", "", ""][:3]
+    problems = []
+    if health != "healthy":
+        problems.append(f"{CONTAINER}: estado {health!r}, se esperaba 'healthy'")
+    if project != PROJECT:
+        problems.append(f"{CONTAINER} pertenece al proyecto {project!r}, no a {PROJECT!r}")
+    try:
+        ports = json.loads(ports_json or "null") or {}
+    except json.JSONDecodeError:
+        ports = {"?": ports_json}
+    published = sorted(
+        (key, b.get("HostIp"), b.get("HostPort"))
+        for key, binds in ports.items()
+        for b in binds or []
+    )
+    if published != [(f"{PORT}/tcp", "127.0.0.1", PORT)]:
+        problems.append(f"{CONTAINER} publica {published}; se esperaba solo 127.0.0.1:{PORT}")
+    return problems
+
+
+def _port_open(host: str = "127.0.0.1", port: int = int(PORT), timeout: float = 2.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+# --- pytest ---------------------------------------------------------------------------------------
+
+# Argumentos de pytest que `test` acepta: solo de salida o de parada. `-k EXPR` filtra DENTRO de
+# tests/integration (no puede recoger otra cosa). Ni rutas, ni `--lf`, ni nada que cambie la
+# configuración o la recolección.
+TEST_FLAGS = frozenset({"-x", "-q", "-v", "-vv", "-s", "-rA", "-ra", "-p no:cacheprovider"})
 
 
 def check_test_args(extra: Sequence[str]) -> list[str]:
@@ -149,7 +278,7 @@ def check_test_args(extra: Sequence[str]) -> list[str]:
     problems, i = [], 0
     while i < len(extra):
         arg = extra[i]
-        if arg == "-k" and i + 1 < len(extra):
+        if arg == "-k" and i + 1 < len(extra) and not extra[i + 1].startswith("-"):
             i += 2
             continue
         if arg == "-p" and i + 1 < len(extra) and f"-p {extra[i + 1]}" in TEST_FLAGS:
@@ -158,27 +287,60 @@ def check_test_args(extra: Sequence[str]) -> list[str]:
         if arg in TEST_FLAGS or arg.startswith("--tb="):
             i += 1
             continue
-        if not arg.startswith("-") and arg.replace("\\", "/").startswith("tests/integration"):
-            i += 1
-            continue
         problems.append(arg)
         i += 1
     return problems
 
 
-def pytest_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Entorno de pytest sin `PYTEST_*` heredadas (p. ej. PYTEST_ADDOPTS=--noconftest)."""
-    env = dict(os.environ if base is None else base)
-    return {k: v for k, v in env.items() if not k.startswith("PYTEST_")}
+def pytest_env(base: Mapping[str, str]) -> dict[str, str]:
+    """Entorno de pytest: el de Docker fijado, sin `PYTEST_*` heredadas y en modo estricto."""
+    env = {k: v for k, v in base.items() if not k.startswith("PYTEST_")}
+    env[STRICT_ENV] = "1"
+    return env
 
 
-def container_health(run: Runner, env: Mapping[str, str]) -> str:
-    out = run(
-        ["docker", "ps", "-a", "--filter", f"name=^{CONTAINER}$",
-         "--filter", f"label=com.docker.compose.project={PROJECT}", "--format", "{{.Status}}"],
-        env,
-    ).stdout.strip()  # fmt: skip
-    return out or "no existe"
+def pytest_argv(junit: Path, extra: Sequence[str]) -> list[str]:
+    return [
+        sys.executable, "-m", "pytest", "-m", "integration", str(INTEGRATION_DIR),
+        f"--junitxml={junit}", *extra,
+    ]  # fmt: skip
+
+
+def junit_summary(path: Path) -> dict[str, int] | None:
+    """Conteos del informe JUnit de pytest; None si no existe o no se puede leer."""
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    total = {"tests": 0, "skipped": 0, "failures": 0, "errors": 0}
+    for suite in suites:
+        for key in total:
+            total[key] += int(suite.get(key, 0))
+    total["executed"] = total["tests"] - total["skipped"]
+    total["passed"] = total["executed"] - total["failures"] - total["errors"]
+    return total
+
+
+def integration_verdict(returncode: int, summary: dict[str, int] | None) -> tuple[int, str]:
+    """(código de salida, explicación). Éxito = pytest 0 Y ≥1 ejecutada Y nada saltado ni roto."""
+    if summary is None:
+        return (returncode or 4), "pytest no dejó informe JUnit: no se puede afirmar nada"
+    counts = (
+        f"{summary['executed']} ejecutadas, {summary['passed']} pasaron, "
+        f"{summary['skipped']} saltadas, {summary['failures']} fallaron, "
+        f"{summary['errors']} con error"
+    )
+    if returncode != 0:
+        return returncode, f"integración FALLÓ (pytest {returncode}): {counts}"
+    if summary["executed"] < 1:
+        return 4, f"integración sin pruebas ejecutadas: {counts}"
+    if summary["skipped"] or summary["failures"] or summary["errors"]:
+        return 4, f"integración incompleta: {counts}"
+    return 0, f"integración OK: {counts}"
+
+
+# --- orquestación ---------------------------------------------------------------------------------
 
 
 def _run(argv: Sequence[str], env: Mapping[str, str]) -> subprocess.CompletedProcess:
@@ -186,18 +348,33 @@ def _run(argv: Sequence[str], env: Mapping[str, str]) -> subprocess.CompletedPro
 
 
 def resolved_config(run: Runner = _run, env: Mapping[str, str] | None = None) -> dict:
-    env = compose_env() if env is None else env
+    env = docker_env() if env is None else env
     return json.loads(run(compose_argv("config", "--format", "json"), env).stdout)
 
 
-def preflight(run: Runner = _run, env: Mapping[str, str] | None = None) -> dict:
-    """Verifica configuración y daemon; lanza `UnsafeConfig` antes de cualquier mutación."""
-    env = compose_env() if env is None else env
-    cfg = resolved_config(run, env)
-    problems = verify_config(cfg) + verify_daemon(run, env)
+def preflight(
+    run: Runner = _run,
+    env: Mapping[str, str] | None = None,
+    is_socket: Callable[[Path], bool] = _is_socket,
+) -> tuple[dict, str]:
+    """Verifica destino, configuración y daemon; lanza `UnsafeConfig` antes de cualquier mutación.
+
+    Cualquier fallo al leer (CLI ausente, daemon caído, salida ilegible) también aborta: sin destino
+    establecido no se sigue.
+    """
+    env = docker_env() if env is None else env
+    try:
+        problems, daemon = verify_endpoint(run, env, is_socket)
+        if problems:
+            raise UnsafeConfig(problems)
+        cfg = resolved_config(run, env)
+        problems = verify_config(cfg) + verify_daemon(run, env)
+    except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as exc:
+        detail = getattr(exc, "stderr", "") or exc
+        raise UnsafeConfig([f"no se pudo establecer el destino Docker: {detail}".strip()]) from None
     if problems:
         raise UnsafeConfig(problems)
-    return cfg
+    return cfg, daemon or "?"
 
 
 def main(
@@ -205,6 +382,9 @@ def main(
     *,
     run: Runner = _run,
     call: Callable[..., int] = subprocess.call,
+    environ: Mapping[str, str] | None = None,
+    is_socket: Callable[[Path], bool] = _is_socket,
+    port_open: Callable[[], bool] = _port_open,
 ) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     command, extra = (args[0], args[1:]) if args else ("config", [])
@@ -217,22 +397,32 @@ def main(
     if command == "test" and (bad := check_test_args(extra)):
         print(f"test no acepta estos argumentos de pytest: {bad}", file=sys.stderr)
         return 2
-    env = compose_env()
-    cfg = preflight(run, env)
-    print(f"proyecto {cfg['name']} · servicio {SERVICE} · contenedor {CONTAINER} · "
-          f"127.0.0.1:{PORT} · verificado")  # fmt: skip
+    base = os.environ if environ is None else environ
+    if problems := check_docker_env(base):  # antes de cualquier llamada a Docker
+        raise UnsafeConfig(problems)
+    env = docker_env(base)
+    cfg, daemon = preflight(run, env, is_socket)
+    print(f"daemon {daemon} en {DOCKER_ENDPOINT} · proyecto {cfg['name']} · servicio {SERVICE} · "
+          f"contenedor {CONTAINER} · 127.0.0.1:{PORT} · verificado")  # fmt: skip
     if command == "config":
         return 0
     if command == "test":
-        # Con el clúster abajo, pytest saltaría las 5 pruebas y saldría con 0: no es un «pasó».
-        health = container_health(run, env)
-        if "(healthy)" not in health:
-            print(f"{CONTAINER}: {health}; primero `disposable_cluster.py up`", file=sys.stderr)
+        problems = container_problems(run, env)
+        if not problems and not port_open():
+            problems = [f"127.0.0.1:{PORT} no acepta conexiones aunque {CONTAINER} está sano"]
+        if problems:
+            print("; ".join(problems) + "; primero `disposable_cluster.py up`", file=sys.stderr)
             return 3
-        # pytest vuelve a verificar la identidad del clúster (cluster_name) antes de escribir.
-        cmd = [sys.executable, "-m", "pytest", "-m", "integration", *extra]
-        print("+", " ".join(cmd), flush=True)
-        return call(cmd, cwd=ROOT, env=pytest_env())
+        with tempfile.TemporaryDirectory(prefix="cb-integration-") as tmp:
+            junit = Path(tmp) / "junit.xml"
+            cmd = pytest_argv(junit, extra)
+            print("+", " ".join(cmd), flush=True)
+            # pytest vuelve a verificar la identidad del clúster (cluster_name) antes de escribir.
+            code, message = integration_verdict(
+                call(cmd, cwd=ROOT, env=pytest_env(env)), junit_summary(junit)
+            )
+        print(message, file=sys.stderr if code else sys.stdout)
+        return code
     cmd = compose_argv(*(UP_ARGS if command == "up" else DOWN_ARGS))
     print("+", " ".join(cmd), flush=True)
     return call(cmd, env=env, cwd=ROOT)

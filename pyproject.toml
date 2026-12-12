@@ -54,7 +54,9 @@ markers = [
     "integration: escribe y prueba permisos; SOLO contra el clúster desechable (compose.test.yaml)",
     "live_readonly: lecturas de solo lectura contra el clúster académico (compose.yaml), si está arriba",
     "spark: se ejecuta dentro del contenedor Spark 3.5, no en el host",
+    "docker_daemon: lee el daemon Docker local (sin mutar nada); se pide con `-m docker_daemon`",
+    "real_driver: abre conexiones REALES del driver, solo a sockets locales de la propia prueba",
 ]
 # Por omisión, nada que dependa de un clúster: `-m integration` o `-m live_readonly` lo pide
 # explícitamente (el último `-m` de la línea de comandos sustituye a este).
-addopts = "-ra -m 'not integration and not live_readonly and not spark'"
+addopts = "-ra -m 'not integration and not live_readonly and not spark and not docker_daemon'"

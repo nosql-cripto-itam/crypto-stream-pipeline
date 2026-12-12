@@ -34,6 +34,8 @@ TEST_ENV = {
 START = "uv run python scripts/disposable_cluster.py up"
 IDENTITY_WAIT_S = 120.0  # arranque en frío: el rol `cassandra` aparece ~10 s después del puerto
 IDENTITY_RETRY_S = 2.0
+# Lo fija `scripts/disposable_cluster.py test`: ahí un CQL inalcanzable es un fallo, no un «saltar».
+STRICT_ENV = "CB_INTEGRATION_STRICT"
 
 
 def _reachable() -> bool:
@@ -53,8 +55,12 @@ class NotReady(Exception):
         self.kind = kind  # "servidor no disponible" | "autenticación aún sin inicializar"
 
 
-def _attempt_identity(hosts: str = TEST_HOSTS) -> str:
+def _attempt_identity(remaining_s: float = IDENTITY_WAIT_S, hosts: str = TEST_HOSTS) -> str:
     """Una ronda de solo lectura: el `cluster_name` detrás de `hosts`, o `NotReady`.
+
+    Usa como mucho `remaining_s` (lo que le queda al plazo total) para conectar y consultar. El
+    driver no garantiza cortar `connect()` ni `shutdown()` justo en ese tiempo (puede pasarse unos
+    segundos); por eso quien llama vuelve a mirar el reloj y descarta una respuesta tardía.
 
     Prueba `cb_admin` (existe tras `setup_db`) y luego `cassandra/cassandra` (solo en un clúster
     recién creado). Si las dos credenciales fallan en la AUTENTICACIÓN, es un clúster en frío al
@@ -68,13 +74,18 @@ def _attempt_identity(hosts: str = TEST_HOSTS) -> str:
     from cassandra.connection import DefaultEndPoint
 
     host, port = hosts.split(":")
+    deadline = time.monotonic() + remaining_s
     auth_errors = []
     for user, password in (("cb_admin", TEST_ENV["CB_ADMIN_PASSWORD"]), ("cassandra", "cassandra")):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise NotReady("servidor no disponible", "se agotó el plazo dentro del intento")
         cluster = Cluster(
             contact_points=[DefaultEndPoint(host, int(port))],
             auth_provider=PlainTextAuthProvider(user, password),
             protocol_version=5,
-            connect_timeout=10,
+            connect_timeout=min(10.0, left),
+            control_connection_timeout=min(10.0, left),
         )
         try:
             try:
@@ -87,7 +98,14 @@ def _attempt_identity(hosts: str = TEST_HOSTS) -> str:
                 raise NotReady("servidor no disponible", str(exc)) from None
             except OperationTimedOut as exc:
                 raise NotReady("servidor no disponible", str(exc)) from None
-            return session.execute("SELECT cluster_name FROM system.local").one().cluster_name
+            return (
+                session.execute(
+                    "SELECT cluster_name FROM system.local",
+                    timeout=max(0.01, deadline - time.monotonic()),
+                )
+                .one()
+                .cluster_name
+            )
         finally:
             cluster.shutdown()
     raise NotReady("autenticación aún sin inicializar", "; ".join(auth_errors))
@@ -101,21 +119,41 @@ def wait_for_identity(
     clock=time.monotonic,
     sleep=time.sleep,
 ) -> str:
-    """Reintenta SOLO `NotReady`, con plazo total. Devuelve el primer nombre que se lea.
+    """Reintenta SOLO `NotReady`, con un plazo ABSOLUTO. Devuelve el primer nombre leído a tiempo.
+
+    El plazo acota todo: no se empieza un intento sin tiempo restante, cada intento recibe solo lo
+    que queda (conexión y consulta), la espera entre intentos se recorta, y una respuesta que llega
+    después del plazo se rechaza aunque traiga el nombre correcto: no autoriza ninguna escritura.
 
     El nombre se compara fuera de aquí (`require_test_cluster`): una identidad inesperada no es un
     estado transitorio y nunca se «espera» hasta que cambie.
     """
     deadline = clock() + timeout_s
-    while True:
+    last = "ningún intento"
+    while (remaining := deadline - clock()) > 0:
         try:
-            return attempt()
+            name = attempt(remaining)
         except NotReady as exc:
-            if clock() >= deadline:
-                raise RuntimeError(
-                    f"no se pudo identificar el clúster de pruebas en {timeout_s:.0f} s ({exc})"
-                ) from None
-            sleep(retry_s)
+            last = str(exc)
+            sleep(min(retry_s, max(0.0, deadline - clock())))
+            continue
+        if clock() > deadline:
+            raise RuntimeError(
+                f"la identidad del clúster ({name!r}) llegó después del plazo de {timeout_s:.0f} s:"
+                " no se acepta"
+            )
+        return name
+    raise RuntimeError(
+        f"no se pudo identificar el clúster de pruebas en {timeout_s:.0f} s ({last})"
+    )
+
+
+def on_unreachable() -> None:
+    """Puerto CQL cerrado: fuera del envoltorio se saltan las pruebas; con él, la sesión falla."""
+    message = f"clúster de pruebas inalcanzable en {TEST_HOSTS}: `{START}`"
+    if os.environ.get(STRICT_ENV) == "1":
+        pytest.exit(message + " (modo estricto: no es un éxito)", returncode=3)
+    pytest.skip(message)
 
 
 def require_test_cluster(name: str) -> None:
@@ -135,7 +173,7 @@ def isolated_cluster():
     os.environ.update(TEST_ENV)
     try:
         if not _reachable():
-            pytest.skip(f"clúster de pruebas apagado en {TEST_HOSTS}: `{START}`")
+            on_unreachable()
         name = wait_for_identity()
         require_test_cluster(name)  # antes de setup_db: la primera escritura
         from coinbase_pipeline.ops import setup_db

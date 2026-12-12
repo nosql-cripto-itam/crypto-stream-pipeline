@@ -1,7 +1,11 @@
-"""El ciclo de vida del clúster desechable no se deja redirigir al proyecto académico (F01).
+"""El ciclo de vida del clúster desechable no se deja redirigir (F01: proyecto; R01: daemon).
 
-Solo se ejecuta `docker compose ... config` (lee y resuelve; no toca contenedores). Nunca `up` ni
-`down`: la prueba de lo destructivo es que el comando que se ARMARÍA no puede apuntar a otro lado.
+Casi todo usa un Docker simulado (`_fake_runner`): la suite por omisión no necesita daemon (R09).
+Lo único real por omisión es `docker compose ... config` con `DOCKER_HOST` apuntando a un socket
+que no existe (resolver la configuración no contacta al daemon, y así se demuestra), y el script
+real rechazando destinos heredados antes de llamar a Docker. Lo que sí pregunta al daemon local va
+marcado `docker_daemon` y se pide aparte. Nunca `up` ni `down`: la prueba de lo destructivo es que
+el comando que se ARMARÍA no puede apuntar a otro lado.
 """
 
 from __future__ import annotations
@@ -38,16 +42,25 @@ GOOD = {
     },
 }
 docker = pytest.mark.skipif(shutil.which("docker") is None, reason="sin CLI de Docker")
+PINNED = ["docker", "--host", dc.DOCKER_ENDPOINT]
 
 
-def test_inherited_compose_variables_are_dropped():
-    env = dc.compose_env({**HOSTILE, "COMPOSE_ENV_FILES": "/tmp/x", "PATH": "/usr/bin"})
-    assert env == {"PATH": "/usr/bin", "COMPOSE_REMOVE_ORPHANS": "false"}
+def test_inherited_compose_and_docker_selectors_are_dropped_and_the_endpoint_pinned():
+    env = dc.docker_env(
+        {**HOSTILE, "COMPOSE_ENV_FILES": "/tmp/x", "PATH": "/usr/bin",
+         "DOCKER_CONTEXT": "otro", "DOCKER_TLS_VERIFY": "1", "DOCKER_CERT_PATH": "/x"}
+    )  # fmt: skip
+    assert env == {
+        "PATH": "/usr/bin",
+        "COMPOSE_REMOVE_ORPHANS": "false",
+        "DOCKER_HOST": dc.DOCKER_ENDPOINT,
+    }
 
 
 @pytest.mark.parametrize("args", [dc.UP_ARGS, dc.DOWN_ARGS])
 def test_mutating_commands_pin_the_project_and_never_remove_more(args):
     argv = dc.compose_argv(*args)
+    assert argv[:3] == PINNED
     assert argv[argv.index("--project-name") + 1] == dc.PROJECT
     assert argv[argv.index("--file") + 1] == str(ROOT / "compose.test.yaml")
     assert argv[argv.index("--project-directory") + 1] == str(ROOT)
@@ -85,18 +98,38 @@ def test_any_deviation_is_rejected(change, fragment):
     assert problems and any(fragment in p for p in problems), problems
 
 
-def _fake_runner(config: dict, labelled: str = "", owner: str | None = None, health: str = ""):
-    """Daemon simulado. `owner`: etiqueta de proyecto del contenedor con el nombre fijo (None: no
-    existe; "": existe sin etiqueta). `health`: el `{{.Status}}` que devuelve `docker ps`."""
+GOOD_PORTS = {"19141/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19141"}], "7000/tcp": None}
+
+
+def _fake_runner(
+    config: dict,
+    labelled: str = "",
+    owner: str | None = None,
+    *,
+    context: str = f"default\t{dc.DOCKER_ENDPOINT}",
+    daemon: str = "daemon-local",
+    container: str | None = None,
+):
+    """Docker simulado. `owner`: etiqueta de proyecto del contenedor con el nombre fijo (None: no
+    existe; "": existe sin etiqueta). `container`: salida de `container inspect` (None: no existe).
+    `daemon=None`: el daemon no responde."""
     calls = []
 
     def run(argv, env):
         calls.append(list(argv))
         text = " ".join(argv)
-        if "config" in argv:
+        if argv[:3] == ["docker", "context", "inspect"]:
+            out = context
+        elif "info" in argv:
+            if daemon is None:
+                raise subprocess.CalledProcessError(1, argv, stderr="Cannot connect to the daemon")
+            out = daemon
+        elif "config" in argv:
             out = json.dumps(config)
-        elif "{{.Status}}" in text:
-            out = health
+        elif "inspect" in argv:
+            if container is None:
+                raise subprocess.CalledProcessError(1, argv, stderr="No such container")
+            out = container
         elif "label=" in text:
             out = labelled
         else:
@@ -106,26 +139,40 @@ def _fake_runner(config: dict, labelled: str = "", owner: str | None = None, hea
     return run, calls
 
 
+def _healthy(ports=None, health="healthy", project=dc.PROJECT) -> str:
+    return f"{health}\t{project}\t{json.dumps(GOOD_PORTS if ports is None else ports)}"
+
+
+def _reads_are_pinned(calls) -> bool:
+    """Toda lectura va al daemon admitido; la única excepción es leer el contexto (local)."""
+    return all(c[:3] == ["docker", "context", "inspect"] or c[:3] == PINNED for c in calls)
+
+
+def _socket_ok(_path) -> bool:
+    return True
+
+
 def test_preflight_rejects_before_any_mutation():
     """Configuración académica o contenedores ajenos con la etiqueta: aborta tras solo leer."""
     bad = copy.deepcopy(GOOD)
     bad["name"] = dc.ACADEMIC_PROJECT
     run, calls = _fake_runner(bad, labelled="cb-cassandra-1\ncb-test-cassandra\n")
     with pytest.raises(dc.UnsafeConfig) as err:
-        dc.preflight(run, env={})
+        dc.preflight(run, env={}, is_socket=_socket_ok)
     assert any("cb-cassandra-1" in p for p in err.value.problems)
-    assert all(c[:3] == ["docker", "ps", "-a"] or "config" in c for c in calls)
+    assert _reads_are_pinned(calls) and not any(set(c) & {"up", "down"} for c in calls)
 
 
 def test_container_name_owned_by_another_project_is_rejected():
     run, _ = _fake_runner(GOOD, owner=dc.ACADEMIC_PROJECT)
     with pytest.raises(dc.UnsafeConfig, match="pertenece al proyecto"):
-        dc.preflight(run, env={})
+        dc.preflight(run, env={}, is_socket=_socket_ok)
 
 
 def test_preflight_passes_for_the_disposable_project():
-    run, _ = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT)
-    assert dc.preflight(run, env={})["name"] == dc.PROJECT
+    run, calls = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT)
+    cfg, daemon = dc.preflight(run, env={}, is_socket=_socket_ok)
+    assert cfg["name"] == dc.PROJECT and daemon == "daemon-local" and _reads_are_pinned(calls)
 
 
 def _hostile_dir(tmp_path: Path) -> tuple[Path, dict[str, str]]:
@@ -146,8 +193,13 @@ def _hostile_dir(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 
 @docker
 def test_plain_invocation_is_redirected_by_inherited_environment(tmp_path):
-    """El peligro original, reproducido sin mutar nada: `config` resuelve al proyecto académico."""
+    """El peligro original (F01), reproducido sin daemon: `config` resuelve al proyecto académico.
+
+    `DOCKER_HOST` apunta a un socket que no existe: si resolver la configuración contactara al
+    daemon, esto fallaría. Así la suite por omisión no depende de un daemon (R09).
+    """
     cwd, env = _hostile_dir(tmp_path)
+    env["DOCKER_HOST"] = f"unix://{tmp_path / 'no-hay-daemon.sock'}"
     out = subprocess.run(
         ["docker", "compose", "-f", str(ROOT / "compose.test.yaml"), "config", "--format", "json"],
         cwd=cwd, env=env, capture_output=True, text=True, check=True,
@@ -156,7 +208,20 @@ def test_plain_invocation_is_redirected_by_inherited_environment(tmp_path):
 
 
 @docker
-def test_wrapper_resolves_the_disposable_project_under_hostile_environment(tmp_path):
+def test_wrapper_compose_arguments_resolve_the_disposable_project_without_a_daemon(tmp_path):
+    """Los argumentos que arma el envoltorio, con todo el entorno hostil y sin daemon (R09)."""
+    _, env = _hostile_dir(tmp_path)
+    env = dc.docker_env(env)
+    env["DOCKER_HOST"] = f"unix://{tmp_path / 'no-hay-daemon.sock'}"  # solo para esta lectura
+    argv = dc.compose_argv("config", "--format", "json")
+    argv[argv.index("--host") + 1] = env["DOCKER_HOST"]
+    out = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
+    assert dc.verify_config(json.loads(out.stdout)) == []
+
+
+@pytest.mark.docker_daemon
+def test_wrapper_config_against_the_local_daemon_under_hostile_compose_environment(tmp_path):
+    """Pregunta al daemon local admitido (solo lecturas): `-m docker_daemon`, fuera de la suite."""
     cwd, env = _hostile_dir(tmp_path)
     out = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "disposable_cluster.py"), "config"],
@@ -164,41 +229,107 @@ def test_wrapper_resolves_the_disposable_project_under_hostile_environment(tmp_p
     )  # fmt: skip
     assert out.returncode == 0, out.stderr
     assert f"proyecto {dc.PROJECT}" in out.stdout and "verificado" in out.stdout
-    # Y la configuración que resolvería cualquier subcomando es la del clúster desechable.
-    cfg = dc.resolved_config(env=dc.compose_env(env))
-    assert dc.verify_config(cfg) == []
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [("DOCKER_HOST", "tcp://192.0.2.10:2376"), ("DOCKER_HOST", "ssh://otro"),
+     ("DOCKER_HOST", "unix:///run/otro.sock"), ("DOCKER_CONTEXT", "remoto"),
+     ("DOCKER_TLS_VERIFY", "1"), ("DOCKER_CERT_PATH", "/certs")],
+)  # fmt: skip
+def test_real_script_rejects_inherited_destinations_before_docker(tmp_path, variable, value):
+    """R01 con el script real. Sin `docker` en PATH: si intentara llamarlo, el error sería otro."""
+    env = {"PATH": str(tmp_path), "HOME": str(tmp_path), variable: value}
+    out = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "disposable_cluster.py"), "up"],
+        env=env, capture_output=True, text=True,
+    )  # fmt: skip
+    assert out.returncode == 1 and "ABORTADO" in out.stderr and variable in out.stderr, out.stderr
 
 
 def test_container_name_outside_compose_is_rejected():
     """Un `cb-test-cassandra` sin etiqueta de proyecto (de un `docker run`) también es ajeno."""
     run, _ = _fake_runner(GOOD, owner="")
     with pytest.raises(dc.UnsafeConfig, match="fuera de Compose"):
-        dc.preflight(run, env={})
+        dc.preflight(run, env={}, is_socket=_socket_ok)
+
+
+# --- R01: el destino Docker se establece antes de todo y se fija en cada llamada -----------------
 
 
 class _Recorder:
-    def __init__(self):
+    def __init__(self, returncode=0, junit=None):
         self.calls = []
+        self.returncode = returncode
+        self.junit = junit  # texto del informe JUnit que «escribe» pytest
 
     def __call__(self, cmd, **kw):
         self.calls.append((list(cmd), kw))
-        return 0
+        junit = next((a.split("=", 1)[1] for a in cmd if a.startswith("--junitxml=")), None)
+        if junit and self.junit is not None:
+            Path(junit).write_text(self.junit, encoding="utf-8")
+        return self.returncode
+
+
+def _main(argv, run, call, environ=None, **kw):
+    kw.setdefault("is_socket", _socket_ok)
+    kw.setdefault("port_open", lambda: True)
+    environ = {"PATH": "/usr/bin"} if environ is None else environ
+    return dc.main(argv, run=run, call=call, environ=environ, **kw)
+
+
+@pytest.mark.parametrize(
+    "environ",
+    [{"DOCKER_HOST": "tcp://192.0.2.10:2376"}, {"DOCKER_HOST": "unix:///otro.sock"},
+     {"DOCKER_CONTEXT": "remoto"}, {"DOCKER_TLS_VERIFY": "1"}],
+)  # fmt: skip
+def test_inherited_destination_is_rejected_before_any_docker_call(environ):
+    run, calls = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT)
+    call = _Recorder()
+    for command in ("config", "up", "test", "down"):
+        with pytest.raises(dc.UnsafeConfig):
+            _main([command], run, call, environ=environ)
+    assert calls == [] and call.calls == []
+
+
+def test_inherited_endpoint_equal_to_the_approved_one_is_accepted():
+    run, calls = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT)
+    assert _main(["config"], run, _Recorder(), environ={"DOCKER_HOST": dc.DOCKER_ENDPOINT}) == 0
+    assert _reads_are_pinned(calls)
+
+
+@pytest.mark.parametrize(
+    ("runner_kw", "socket_ok", "fragment"),
+    [({"context": "remoto\ttcp://192.0.2.10:2376"}, True, "contexto activo"),
+     ({"context": "desktop\tunix:///home/x/.docker/desktop.sock"}, True, "contexto activo"),
+     ({"daemon": None}, True, "no se pudo establecer"),
+     ({"daemon": ""}, True, "no informó su ID"),
+     ({}, False, "no existe el socket")],
+)  # fmt: skip
+def test_unestablished_or_unexpected_destination_fails_closed(runner_kw, socket_ok, fragment):
+    run, calls = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT, **runner_kw)
+    call = _Recorder()
+    for command in ("up", "down"):
+        with pytest.raises(dc.UnsafeConfig, match=fragment):
+            _main([command], run, call, is_socket=lambda _p: socket_ok)
+    assert call.calls == [] and not any("config" in c for c in calls)
 
 
 @pytest.mark.parametrize("command", ["up", "down"])
-def test_main_verifies_before_the_single_mutating_call(monkeypatch, command):
-    """F01 por `main()`: primero las lecturas de preflight, luego una sola llamada que muta."""
-    monkeypatch.setenv("COMPOSE_PROJECT_NAME", dc.ACADEMIC_PROJECT)
-    monkeypatch.setenv("COMPOSE_REMOVE_ORPHANS", "true")
+def test_main_verifies_before_the_single_mutating_call(command):
+    """F01 + R01 por `main()`: lecturas fijadas al daemon admitido, luego UNA llamada que muta."""
+    hostile = {"COMPOSE_PROJECT_NAME": dc.ACADEMIC_PROJECT, "COMPOSE_REMOVE_ORPHANS": "true"}
     run, reads = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT)
     call = _Recorder()
-    assert dc.main([command], run=run, call=call) == 0
-    assert reads and all("config" in r or r[:3] == ["docker", "ps", "-a"] for r in reads)
+    assert _main([command], run, call, environ=hostile) == 0
+    assert reads and _reads_are_pinned(reads)
     [(cmd, kw)] = call.calls
-    assert cmd[cmd.index("--project-name") + 1] == dc.PROJECT and command in cmd
+    assert cmd[:3] == PINNED and command in cmd
+    assert cmd[cmd.index("--project-name") + 1] == dc.PROJECT
     assert not {"-v", "--volumes", "--remove-orphans", "--rmi"} & set(cmd)
     compose_vars = {k: v for k, v in kw["env"].items() if k.startswith("COMPOSE_")}
     assert compose_vars == {"COMPOSE_REMOVE_ORPHANS": "false"}
+    assert kw["env"]["DOCKER_HOST"] == dc.DOCKER_ENDPOINT and "DOCKER_CONTEXT" not in kw["env"]
 
 
 def test_main_mutates_nothing_when_preflight_fails():
@@ -208,34 +339,110 @@ def test_main_mutates_nothing_when_preflight_fails():
     call = _Recorder()
     for command in ("up", "test", "down"):
         with pytest.raises(dc.UnsafeConfig):
-            dc.main([command], run=run, call=call)
+            _main([command], run, call)
     assert call.calls == []
+
+
+# --- R10: `test` solo recoge tests/integration ---------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "argv",
     [["down", "-v"], ["up", "--remove-orphans"], ["test", "-m", "live_readonly"],
      ["test", "--noconftest"], ["test", "-p", "dashboard"], ["test", "-o", "addopts="],
-     ["test", "tests/dashboard"], ["test", "-c", "otro.ini"]],
+     ["test", "tests/dashboard"], ["test", "-c", "otro.ini"],
+     ["test", "tests/integration/../dashboard"], ["test", "tests/integration"],
+     ["test", "tests/integration/test_cassandra.py::test_roundtrip"], ["test", "--lf"],
+     ["test", "-k", "--noconftest"], ["test", "--rootdir=/"], ["test", "--pyargs", "dashboard"]],
 )  # fmt: skip
 def test_main_rejects_arguments_that_could_retarget(argv):
-    """Ni `-m` extra (pytest usa el último) ni `--noconftest` (salta la barrera), entre otros."""
+    """Ni `-m` extra (pytest usa el último), ni `--noconftest`, ni rutas: ni siquiera dentro de
+    tests/integration, porque `..` y los nodos `::` permitirían salir o achicar la suite."""
     run, reads = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT)
     call = _Recorder()
-    assert dc.main(argv, run=run, call=call) == 2
+    assert _main(argv, run, call) == 2
     assert call.calls == [] and reads == []
 
 
-def test_main_test_requires_a_healthy_cluster_and_clean_pytest_env(monkeypatch):
-    monkeypatch.setenv("PYTEST_ADDOPTS", "--noconftest")
-    run, _ = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT, health="")
-    call = _Recorder()
-    assert dc.main(["test"], run=run, call=call) == 3  # abajo: no hay «0 pasaron = éxito»
-    assert call.calls == []
-    run, _ = _fake_runner(
-        GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT, health="Up 2 minutes (healthy)"
+def test_pytest_always_collects_only_the_integration_directory(tmp_path):
+    argv = dc.pytest_argv(tmp_path / "j.xml", ["-k", "roundtrip", "-q"])
+    paths = [a for a in argv[3:] if not a.startswith("-") and a not in ("integration", "roundtrip")]
+    assert paths == [str(ROOT / "tests" / "integration")]
+    assert argv[argv.index("integration") - 1] == "-m" and argv.count("-m") == 2  # `python -m`
+
+
+# --- R02: éxito = pruebas ejecutadas de verdad contra el contenedor verificado -------------------
+
+
+def _junit(tests=5, skipped=0, failures=0, errors=0) -> str:
+    return (
+        '<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" '
+        f'tests="{tests}" skipped="{skipped}" failures="{failures}" errors="{errors}"/>'
+        "</testsuites>"
     )
-    assert dc.main(["test", "-k", "roundtrip", "-p", "no:cacheprovider"], run=run, call=call) == 0
+
+
+def _test_run(container=None, port_open=True, returncode=0, junit=None, environ=None):
+    run, _ = _fake_runner(
+        GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT,
+        container=_healthy() if container is None else container,
+    )  # fmt: skip
+    call = _Recorder(returncode, _junit() if junit is None else junit)
+    code = _main(["test", "-q"], run, call, environ=environ, port_open=lambda: port_open)
+    return code, call
+
+
+@pytest.mark.parametrize(
+    ("container", "fragment"),
+    [("starting\tcoinbase-pipeline-test\t" + json.dumps(GOOD_PORTS), "starting"),
+     (_healthy(project="coinbase-pipeline"), "pertenece al proyecto"),
+     (_healthy(ports={"19141/tcp": [{"HostIp": "0.0.0.0", "HostPort": "19141"}]}), "publica"),
+     (_healthy(ports={"19141/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19041"}]}), "publica"),
+     (_healthy(ports={**GOOD_PORTS, "9042/tcp": [{"HostIp": "127.0.0.1", "HostPort": "9042"}]}),
+      "publica")],
+)  # fmt: skip
+def test_test_requires_the_verified_container_and_its_single_binding(container, fragment, capsys):
+    code, call = _test_run(container=container)
+    assert code == 3 and call.calls == [] and fragment in capsys.readouterr().err
+
+
+def test_test_fails_when_the_container_does_not_exist():
+    run, _ = _fake_runner(GOOD, labelled="", owner=None, container=None)
+    call = _Recorder()
+    assert _main(["test"], run, call) == 3 and call.calls == []
+
+
+def test_healthy_container_with_unreachable_cql_port_is_a_failure_not_a_skip(capsys):
+    """Lo que reprodujo Codex: contenedor sano, puerto publicado inalcanzable → antes, 0."""
+    code, call = _test_run(port_open=False)
+    assert code == 3 and call.calls == [] and "no acepta conexiones" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("returncode", "junit", "expected"),
+    [(0, _junit(tests=0), 4),                       # nada recogido o todo deseleccionado
+     (0, _junit(tests=5, skipped=5), 4),            # todo saltado
+     (0, _junit(tests=5, skipped=1), 4),            # un salto inesperado
+     (0, "", 4),                                    # sin informe legible
+     (1, _junit(tests=5, failures=1), 1),           # identidad/autenticación fallida → error
+     (3, _junit(tests=0), 3),                       # pytest.exit de la barrera (identidad o CQL)
+     (0, _junit(tests=5), 0)],
+)  # fmt: skip
+def test_success_requires_executed_tests_and_nothing_skipped(returncode, junit, expected, capsys):
+    code, call = _test_run(returncode=returncode, junit=junit)
+    assert code == expected
+    out = capsys.readouterr()
+    if expected == 0:
+        assert "5 ejecutadas, 5 pasaron, 0 saltadas" in out.out
+    [(cmd, _)] = call.calls
+    assert cmd[cmd.index("integration") - 1] == "-m" and str(ROOT / "tests" / "integration") in cmd
+
+
+def test_pytest_runs_strict_with_the_pinned_docker_env_and_no_inherited_pytest_options():
+    code, call = _test_run(environ={"PYTEST_ADDOPTS": "--noconftest", "PATH": "/usr/bin"})
+    assert code == 0
     [(cmd, kw)] = call.calls
-    assert cmd[-6:] == ["-m", "integration", "-k", "roundtrip", "-p", "no:cacheprovider"]
     assert not any(k.startswith("PYTEST_") for k in kw["env"])
+    assert kw["env"]["CB_INTEGRATION_STRICT"] == "1"
+    assert kw["env"]["DOCKER_HOST"] == dc.DOCKER_ENDPOINT  # setup_db hace `docker exec`
+    assert cmd[-1] == "-q"

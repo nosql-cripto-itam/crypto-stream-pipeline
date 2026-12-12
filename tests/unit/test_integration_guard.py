@@ -38,12 +38,15 @@ class _Clock:
         self.t += s
 
 
-def _sequence(*outcomes):
+def _sequence(*outcomes, clock=None, cost=0.0):
+    """Intentos simulados; con `clock`, cada uno consume `cost` s de ese reloj."""
     calls = []
 
-    def attempt():
-        outcome = outcomes[min(len(calls), len(outcomes) - 1)]
-        calls.append(outcome)
+    def attempt(remaining_s):
+        calls.append(remaining_s)
+        outcome = outcomes[min(len(calls) - 1, len(outcomes) - 1)]
+        if clock is not None:
+            clock.t += cost
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
@@ -87,3 +90,61 @@ def test_other_errors_are_not_treated_as_transient():
     with pytest.raises(ValueError):
         wait_for_identity(attempt, timeout_s=60, sleep=lambda s: None)
     assert len(calls) == 1
+
+
+# --- R03: el plazo de identidad es absoluto ------------------------------------------------------
+
+
+def test_a_correct_identity_that_arrives_after_the_deadline_is_rejected():
+    """Lo que reprodujo Codex: plazo 10 s; el 2.º intento empieza a los 8 s y responde a los 14."""
+    clock = _Clock()
+    attempt, calls = _sequence(
+        NotReady("servidor no disponible", "x"), "cb-test-cluster", clock=clock, cost=6.0
+    )
+    with pytest.raises(RuntimeError, match="después del plazo de 10 s"):
+        wait_for_identity(attempt, timeout_s=10, retry_s=2, clock=clock, sleep=clock.sleep)
+    assert clock.t == 14.0 and len(calls) == 2
+
+
+def test_each_attempt_gets_only_the_remaining_time_and_sleeps_are_clipped():
+    clock = _Clock()
+    attempt, calls = _sequence(NotReady("servidor no disponible", "x"), clock=clock, cost=3.0)
+    with pytest.raises(RuntimeError, match="en 10 s"):
+        wait_for_identity(attempt, timeout_s=10, retry_s=2, clock=clock, sleep=clock.sleep)
+    # 0→3, duerme 2; 5→8, duerme 2; 10: sin tiempo, no hay un tercer intento.
+    assert calls == [10.0, 5.0] and clock.t == 10.0
+
+
+def test_no_attempt_starts_without_remaining_time():
+    clock = _Clock()
+    attempt, calls = _sequence(NotReady("servidor no disponible", "x"), clock=clock, cost=9.5)
+    with pytest.raises(RuntimeError):
+        wait_for_identity(attempt, timeout_s=10, retry_s=2, clock=clock, sleep=clock.sleep)
+    assert calls == [10.0] and clock.t == 10.0  # la espera se recortó a 0.5 s; no hubo otro
+
+
+def test_unexpected_identity_on_time_is_still_returned_at_once_for_the_terminal_abort():
+    clock = _Clock()
+    attempt, calls = _sequence("cb-cluster", clock=clock, cost=1.0)
+    name = wait_for_identity(attempt, timeout_s=10, retry_s=2, clock=clock, sleep=clock.sleep)
+    assert name == "cb-cluster" and len(calls) == 1
+    with pytest.raises(pytest.exit.Exception):
+        require_test_cluster(name)
+
+
+# --- R02: con el envoltorio, un CQL inalcanzable es un fallo -------------------------------------
+
+from integration.conftest import STRICT_ENV, on_unreachable  # noqa: E402
+
+
+def test_unreachable_cluster_fails_the_session_in_strict_mode(monkeypatch):
+    monkeypatch.setenv(STRICT_ENV, "1")
+    with pytest.raises(pytest.exit.Exception, match="modo estricto") as err:
+        on_unreachable()
+    assert err.value.returncode == 3
+
+
+def test_unreachable_cluster_only_skips_outside_the_wrapper(monkeypatch):
+    monkeypatch.delenv(STRICT_ENV, raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        on_unreachable()
