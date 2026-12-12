@@ -141,3 +141,30 @@ def test_capture_gaps_are_per_product():
 )
 def test_span_text(seconds, text):
     assert claims.span_text(seconds) == text
+
+
+# --- Vista de resiliencia: titular y línea de tiempo -------------------------------------------
+
+
+def test_resilience_headline_follows_the_evidence():
+    exps = list(data.load_experiments().values())
+    one, two = (claims.fault_summary(e.steps) for e in exps)
+    assert (one["down"], one["max_pending"], two["down"], two["end_pending"]) == (1, 0, 2, 960)
+    assert round(one["down_s"]) == 70 and round(two["down_s"]) == 41
+    text = claims.resilience_headline(one, two, 0, 3, 2)
+    assert "sin pendientes" in text and "960 tickers" in text and "(0 faltantes)" in text
+    worse = claims.resilience_headline({**one, "max_pending": 5}, two, 3, 3, 2)
+    assert "quedaron 5 pendientes" in worse and "faltan 3" in worse
+
+
+def test_fault_timeline_draws_only_what_the_logs_record():
+    from dashboard.views.resilience import fault_timeline_svg
+
+    exps = data.load_experiments()
+    svg = fault_timeline_svg(exps, ("960", "0"))
+    assert svg.startswith("<svg") and "960 → 0" in svg
+    assert "sin registro" in svg  # el hueco entre experimentos no se rellena
+    assert "70 s con 1 caído · 0 pendientes" in svg and "41 s con 2 caídos" in svg
+    assert svg.count("cb-cassandra-3: detenido") == 2  # una vez por experimento
+    assert svg.count("cb-cassandra-1: detenido") == 0
+    assert ">675<" in svg and ">960<" in svg

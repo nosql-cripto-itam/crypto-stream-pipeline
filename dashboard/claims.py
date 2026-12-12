@@ -190,3 +190,36 @@ def step_basis(nodetool: list, kind: str) -> str:
     if kind in ("stop", "start"):
         return "según el comando docker de este paso"
     return "sin nodetool en este paso: estado supuesto a partir del paso anterior"
+
+
+def fault_summary(steps: list) -> dict:
+    """Nodos caídos, segundos caído y pendientes máximos de un experimento (pasos parseados)."""
+    stop = next((s for s in steps if s.kind == "stop" and s.at), None)
+    start = next((s for s in steps if s.kind == "start" and s.at), None)
+    down = max((sum(v == "down" for v in s.node_state.values()) for s in steps), default=0)
+    pending = [s.counters["pending"] for s in steps if s.counters]
+    return {
+        "down": down,
+        "down_s": (start.at - stop.at).total_seconds() if stop and start else None,
+        "max_pending": max(pending, default=None),
+        "end_pending": pending[-1] if pending else None,
+    }
+
+
+def resilience_headline(one: dict, two: dict, missing_after: int, rf: int, quorum: int) -> str:
+    """La conclusión de los experimentos en una frase; cada parte depende de su cifra."""
+    first = (
+        f"Con {one['down']} de {rf} nodos caído la ingesta siguió escribiendo sin pendientes"
+        if one["max_pending"] == 0
+        else f"Con {one['down']} de {rf} nodos caído quedaron {fmt_int(one['max_pending'])} pendientes"
+    )
+    second = (
+        f"con {two['down']} caídos ya no hay {quorum} réplicas para LOCAL_QUORUM: las escrituras "
+        f"se rechazaron y el diario guardó {fmt_int(two['end_pending'] or 0)} tickers"
+    )
+    tail = (
+        ", que cb replay llevó después a Cassandra (0 faltantes)."
+        if missing_after == 0
+        else f"; tras cb replay faltan {fmt_int(missing_after)}."
+    )
+    return f"{first}; {second}{tail}"

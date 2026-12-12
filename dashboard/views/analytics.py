@@ -95,7 +95,7 @@ def _q1() -> None:
     ui.style_fig(fig, height=330)
     fig.update_layout(hovermode="closest")
     fig.update_traces(cliponaxis=False, textfont=dict(color=ui.INK_2))
-    fig.update_yaxes(title=dict(text="σ de retornos de 10 s (bps)", font=dict(size=11)))
+    fig.update_yaxes(title=dict(text="σ de retornos de 10 s (bps)", font=dict(size=13)))
     ui.chart(fig)
     meta = data.load_json(data.RESULTS / "analytics_meta.json")
     ui.banner(ui.esc(claims.q1_note(q1, meta)), "warn")
@@ -174,7 +174,7 @@ def _q3() -> None:
     fig.update_xaxes(tickformat="%H:%M", hoverformat="%H:%M:%S UTC")
     fig.update_yaxes(
         range=claims.q3_range(z["z"].dropna(), meta["threshold"]),
-        title=dict(text="z", font=dict(size=11)),
+        title=dict(text="z", font=dict(size=13)),
     )
     ui.chart(fig)
     k = claims.q3_kpis(by, meta)
@@ -212,7 +212,7 @@ def _q4() -> None:
         ))  # fmt: skip
         ui.style_fig(fig, height=330, legend=True)
         fig.update_layout(hovermode="closest")
-        fig.update_yaxes(title=dict(text="bps", font=dict(size=11)))
+        fig.update_yaxes(title=dict(text="bps", font=dict(size=13)))
         ui.chart(fig)
     with right:
         fig = go.Figure()
@@ -226,8 +226,8 @@ def _q4() -> None:
             ))  # fmt: skip
         ui.style_fig(fig, height=330)
         fig.update_layout(hovermode="closest")
-        fig.update_xaxes(title=dict(text="σ de retornos de 10 s (bps)", font=dict(size=11)))
-        fig.update_yaxes(title=dict(text="spread mediano (bps)", font=dict(size=11)))
+        fig.update_xaxes(title=dict(text="σ de retornos de 10 s (bps)", font=dict(size=13)))
+        fig.update_yaxes(title=dict(text="spread mediano (bps)", font=dict(size=13)))
         ui.chart(fig)
     closes = data.market_summary(runtime.bars()).set_index("product_id")["last_close"].to_dict()
     ui.banner(ui.esc(claims.q4_note(q4, closes)), "gold")

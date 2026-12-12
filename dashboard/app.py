@@ -1,4 +1,4 @@
-"""Crypto Market Command Center: tablero de demostración del pipeline Coinbase → Cassandra → Spark.
+"""Monitor de mercado cripto: tablero de demostración del pipeline Coinbase → Cassandra → Spark.
 
 Arranque: `bash scripts/dashboard.sh` (equivale a `uv run --group dashboard streamlit run
 dashboard/app.py`). Solo lectura: no hay controles que escriban, detengan nodos ni ejecuten replay.
@@ -20,7 +20,7 @@ from dashboard import runtime  # noqa: E402
 from dashboard.data import ModeKind  # noqa: E402
 
 st.set_page_config(
-    page_title="Crypto Market Command Center",
+    page_title="Monitor de mercado cripto",
     page_icon="◆",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -53,9 +53,9 @@ def header() -> None:
         window = "Captura no disponible"
     ui.html_block(
         f"""<div class="cc-top"><div class="l">
-        <div class="cc-brand">ITAM · Bases de Datos No Relacionales</div>
-        <div class="cc-title">Crypto Market Command Center</div>
-        <div class="cc-sub">Coinbase WebSocket → colector → Cassandra 3 nodos (RF=3) → Spark 3.5 → Parquet → Q1–Q5</div>
+        <div class="cc-brand">Proyecto final de Bases de Datos No Relacionales, ITAM</div>
+        <div class="cc-title">Monitor de mercado cripto</div>
+        <div class="cc-sub">Coinbase WebSocket → colector → Cassandra (3 nodos, RF=3) → Spark 3.5 → Parquet → Q1–Q5</div>
         </div><div class="r">{ui.pill(MODE_PILL[mode.kind], mode.label)}
         <div class="cc-sub">{ui.esc(mode.detail)}</div>
         <div class="cc-sub">{ui.esc(window)}</div></div></div>"""
@@ -92,7 +92,7 @@ def sidebar() -> None:
 
 pages = [
     st.Page("views/market.py", title="Mercado", icon=":material/candlestick_chart:", url_path="mercado", default=True),
-    st.Page("views/resilience.py", title="Infraestructura y resiliencia", icon=":material/hub:", url_path="resiliencia"),
+    st.Page("views/resilience.py", title="Cassandra ante fallas", icon=":material/hub:", url_path="resiliencia"),
     st.Page("views/analytics.py", title="Analítica Spark", icon=":material/insights:", url_path="analitica"),
     st.Page("views/trace.py", title="Traza de un evento", icon=":material/route:", url_path="traza"),
 ]  # fmt: skip

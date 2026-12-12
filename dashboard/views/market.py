@@ -119,7 +119,7 @@ def _price_chart(bars: pd.DataFrame, product: str) -> go.Figure:
         col=1,
     )
     ui.style_fig(fig, height=470)
-    fig.update_annotations(font=dict(size=11, color=ui.MUTED), x=0, xanchor="left")
+    fig.update_annotations(font=dict(size=13, color=ui.MUTED), x=0, xanchor="left")
     fig.update_xaxes(tickformat="%H:%M:%S", hoverformat="%H:%M:%S UTC", row=2, col=1)
     fig.update_yaxes(tickprefix="$", row=1, col=1)
     fig.update_layout(bargap=0.15)
