@@ -125,7 +125,11 @@ def overall_mode(
     detuvo si lo que falta son los ticks o la lectura de precios.
     """
     if forced_recorded:
-        return Mode(ModeKind.RECORDED, "GRABADO", "Modo grabado forzado desde la barra lateral")
+        return Mode(
+            ModeKind.RECORDED,
+            "GRABADO",
+            "Modo grabado forzado (barra lateral o scripts/dashboard.sh): no se consulta la red",
+        )
     if not cassandra_ok:
         if connecting:
             return Mode(
