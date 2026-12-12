@@ -1,0 +1,77 @@
+$ uv run --locked python scripts/disposable_cluster.py config
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
+→ exit 0
+
+$ uv run --locked python scripts/disposable_cluster.py test
+cb-test-cassandra no existe en unix:///var/run/docker.sock; primero `disposable_cluster.py up`
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
+→ exit 3
+
+$ env DOCKER_HOST=tcp://192.0.2.10:2376 uv run --locked python scripts/disposable_cluster.py up
+ABORTADO, no se ejecutó ninguna acción de Docker que cambie algo:
+  - DOCKER_HOST heredado = 'tcp://192.0.2.10:2376'; solo se admite el daemon local unix:///var/run/docker.sock
+→ exit 1
+
+$ env DOCKER_CONTEXT=remoto uv run --locked python scripts/disposable_cluster.py down
+ABORTADO, no se ejecutó ninguna acción de Docker que cambie algo:
+  - DOCKER_CONTEXT heredado = 'remoto'; solo se admite 'default'
+→ exit 1
+
+$ env DOCKER_TLS_VERIFY=1 uv run --locked python scripts/disposable_cluster.py test
+ABORTADO, no se ejecutó ninguna acción de Docker que cambie algo:
+  - variables TLS de Docker heredadas ['DOCKER_TLS_VERIFY']: indican un daemon remoto
+→ exit 1
+
+$ uv run --locked python scripts/disposable_cluster.py test tests/integration/../dashboard
+test no acepta estos argumentos de pytest: ['tests/integration/../dashboard']
+→ exit 2
+
+$ uv run --locked python scripts/disposable_cluster.py up
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ docker --host unix:///var/run/docker.sock compose --project-name coinbase-pipeline-test --project-directory <repo> --file <repo>/compose.test.yaml --env-file /dev/null up -d --wait
+ Network coinbase-pipeline-test_cbtest Creating 
+ Network coinbase-pipeline-test_cbtest Creating 
+ Network coinbase-pipeline-test_cbtest Created 
+ Network coinbase-pipeline-test_cbtest Created 
+ Container cb-test-cassandra Creating 
+ Container cb-test-cassandra Created 
+ Container cb-test-cassandra Starting 
+ Container cb-test-cassandra Started 
+ Container cb-test-cassandra Waiting 
+ Container cb-test-cassandra Healthy 
+→ exit 0
+
+$ uv run --locked python scripts/disposable_cluster.py test
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ <repo>/.venv/bin/python3 -m pytest -m integration <repo>/tests/integration --junitxml=/tmp/cb-integration-XXXX/junit.xml
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: <repo>
+configfile: pyproject.toml
+plugins: hypothesis-6.170.17, anyio-4.16.0, asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 5 items
+
+tests/integration/test_cassandra.py .....                                [100%]
+
+---------- generated xml file: /tmp/cb-integration-XXXX/junit.xml ----------
+============================== 5 passed in 13.41s ==============================
+integración OK: 5 ejecutadas, 5 pasaron, 0 saltadas, 0 fallaron, 0 con error
+→ exit 0
+
+$ uv run --locked python scripts/disposable_cluster.py down
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ docker --host unix:///var/run/docker.sock compose --project-name coinbase-pipeline-test --project-directory <repo> --file <repo>/compose.test.yaml --env-file /dev/null down
+ Container cb-test-cassandra Stopping 
+ Container cb-test-cassandra Stopped 
+ Container cb-test-cassandra Removing 
+ Container cb-test-cassandra Removed 
+ Network coinbase-pipeline-test_cbtest Removing 
+ Network coinbase-pipeline-test_cbtest Removed 
+→ exit 0
+
+$ uv run --locked python scripts/disposable_cluster.py test
+cb-test-cassandra no existe en unix:///var/run/docker.sock; primero `disposable_cluster.py up`
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
+→ exit 3
+

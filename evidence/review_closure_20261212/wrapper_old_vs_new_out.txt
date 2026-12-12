@@ -1,0 +1,39 @@
+# python evidence/review_closure_20261212/wrapper_old_vs_new.py <raíz>   (dobles de Docker y pytest; nada real; código final ec9d9fa = script de 538f795)
+código: <copia de 012b075>
+proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ docker compose --project-name coinbase-pipeline-test --project-directory <copia de 012b075> --file <copia de 012b075>/compose.test.yaml --env-file /dev/null up -d --wait
+R01 up con DOCKER_HOST heredado (TEST-NET): exit 0; llamadas a Docker 4 (sin --host: 4), mutaciones 1, pytest 0
+proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ docker compose --project-name coinbase-pipeline-test --project-directory <copia de 012b075> --file <copia de 012b075>/compose.test.yaml --env-file /dev/null up -d --wait
+R01 up con DOCKER_CONTEXT heredado: exit 0; llamadas a Docker 4 (sin --host: 4), mutaciones 1, pytest 0
+proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ <código final>/.venv/bin/python -m pytest -m integration
+R02 test, contenedor sano y CQL inalcanzable (pytest salta las 5): exit 0; llamadas a Docker 4 (sin --host: 4), mutaciones 0, pytest 1
+proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ <código final>/.venv/bin/python -m pytest -m integration
+R02 test, pytest sale 0 con las 5 saltadas: exit 0; llamadas a Docker 4 (sin --host: 4), mutaciones 0, pytest 1
+proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ <código final>/.venv/bin/python -m pytest -m integration
+R02 test, 5 ejecutadas y pasan: exit 0; llamadas a Docker 4 (sin --host: 4), mutaciones 0, pytest 1
+R10 check_test_args(['tests/integration/../dashboard']) → rechazados: []
+R10 check_test_args(['tests/integration/../../tests/dashboard']) → rechazados: []
+R03 plazo 10 s: ACEPTÓ 'cb-test-cluster' a los 14 s (intentos a [0.0, 8.0])
+
+127.0.0.1:19141 no acepta conexiones aunque cb-test-cassandra está sano; primero `disposable_cluster.py up`
+código: <código final>
+R01 up con DOCKER_HOST heredado (TEST-NET): ABORTADO: DOCKER_HOST heredado = 'tcp://192.0.2.10:2376'; solo se admite el daemon local unix:///var/run/docker.sock; llamadas a Docker 0 (sin --host: 0), mutaciones 0, pytest 0
+R01 up con DOCKER_CONTEXT heredado: ABORTADO: DOCKER_CONTEXT heredado = 'remoto'; solo se admite 'default'; llamadas a Docker 0 (sin --host: 0), mutaciones 0, pytest 0
+daemon daemon-simulado en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
+R02 test, contenedor sano y CQL inalcanzable (pytest salta las 5): exit 3; llamadas a Docker 6 (sin --host: 0), mutaciones 0, pytest 0
+daemon daemon-simulado en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ <código final>/.venv/bin/python -m pytest -m integration <código final>/tests/integration --junitxml=/tmp/cb-integration-XXXX/junit.xml
+integración sin pruebas ejecutadas: 0 ejecutadas, 0 pasaron, 5 saltadas, 0 fallaron, 0 con error
+R02 test, pytest sale 0 con las 5 saltadas: exit 4; llamadas a Docker 6 (sin --host: 0), mutaciones 0, pytest 1
+daemon daemon-simulado en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ <código final>/.venv/bin/python -m pytest -m integration <código final>/tests/integration --junitxml=/tmp/cb-integration-XXXX/junit.xml
+integración OK: 5 ejecutadas, 5 pasaron, 0 saltadas, 0 fallaron, 0 con error
+R02 test, 5 ejecutadas y pasan: exit 0; llamadas a Docker 6 (sin --host: 0), mutaciones 0, pytest 1
+R10 check_test_args(['tests/integration/../dashboard']) → rechazados: ['tests/integration/../dashboard']
+R10 check_test_args(['tests/integration/../../tests/dashboard']) → rechazados: ['tests/integration/../../tests/dashboard']
+R03 plazo 10 s: rechazó a los 14 s: la identidad del clúster ('cb-test-cluster') llegó después del plazo de 10 s: no se acepta
+

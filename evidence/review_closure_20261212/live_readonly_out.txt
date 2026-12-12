@@ -1,0 +1,2 @@
+env -u PYTHONPATH uv run --locked --group dashboard pytest -q -p no:cacheprovider -m live_readonly
+1 passed, 1 skipped, 426 deselected in 4.87s

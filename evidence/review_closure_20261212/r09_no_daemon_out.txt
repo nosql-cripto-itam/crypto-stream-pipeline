@@ -1,0 +1,13 @@
+# R09: la suite por omisión sin daemon Docker utilizable (código final ec9d9fa)
+## archivo de pruebas de 012b075 (con su script), DOCKER_HOST=unix://<scratch>/no-hay-daemon.sock
+FAILED tests/unit/test_disposable_cluster_old.py::test_wrapper_resolves_the_disposable_project_under_hostile_environment
+1 failed, 29 passed in 1.19s
+## código final, suite por omisión completa, DOCKER_HOST=unix://<scratch>/no-hay-daemon.sock
+420 passed, 1 skipped, 7 deselected in 49.51s
+## código final, suite por omisión completa, sin `docker` en PATH (PATH=<scratch>/nobin) y DOCKER_HOST inexistente
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+SKIPPED [1] tests/unit/test_disposable_cluster.py:194: sin CLI de Docker
+SKIPPED [1] tests/unit/test_disposable_cluster.py:210: sin CLI de Docker
+418 passed, 3 skipped, 7 deselected in 49.80s
+## código final, camino explícito con daemon: pytest -m docker_daemon (lee el daemon local, no muta nada)
+1 passed, 1 skipped, 426 deselected in 2.16s

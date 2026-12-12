@@ -1,0 +1,26 @@
+# Chromium real (Playwright 1.60) contra bash scripts/dashboard.sh vivo --server.port 8531, clúster desechable sembrado (ec9d9fa)
+## browser_states.py sample http://127.0.0.1:8531/ 16 cierre-mercado
+{"t": "17:13:55.953", "modo": "EN VIVO", "ciclo_cabecera": "17:13:52.910", "ciclo_panel": "17:13:52.910", "iguales": true, "tarjetas": ["BTC EN VIVO hace 1 s", "ETH ALMACENADO hace 1 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 1 s sin corrida registrada"]}
+{"t": "17:13:57.459", "modo": "EN VIVO", "ciclo_cabecera": "17:13:52.910", "ciclo_panel": "17:13:52.910", "iguales": true, "tarjetas": ["BTC EN VIVO hace 1 s", "ETH ALMACENADO hace 1 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 1 s sin corrida registrada"]}
+{"t": "17:13:58.976", "modo": "EN VIVO", "ciclo_cabecera": "17:13:57.768", "ciclo_panel": "17:13:57.768", "iguales": true, "tarjetas": ["BTC EN VIVO hace 6 s", "ETH ALMACENADO hace 6 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 6 s sin corrida registrada"]}
+{"t": "17:14:00.482", "modo": "EN VIVO", "ciclo_cabecera": "17:13:57.768", "ciclo_panel": "17:13:57.768", "iguales": true, "tarjetas": ["BTC EN VIVO hace 6 s", "ETH ALMACENADO hace 6 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 6 s sin corrida registrada"]}
+{"t": "17:14:01.989", "modo": "EN VIVO", "ciclo_cabecera": "17:13:57.768", "ciclo_panel": "17:13:57.768", "iguales": true, "tarjetas": ["BTC EN VIVO hace 6 s", "ETH ALMACENADO hace 6 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 6 s sin corrida registrada"]}
+{"t": "17:14:03.496", "modo": "EN VIVO", "ciclo_cabecera": "17:14:02.817", "ciclo_panel": "17:14:02.817", "iguales": true, "tarjetas": ["BTC EN VIVO hace 0 s", "ETH ALMACENADO hace 0 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 0 s sin corrida registrada"]}
+{"t": "17:14:05.002", "modo": "EN VIVO", "ciclo_cabecera": "17:14:02.817", "ciclo_panel": "17:14:02.817", "iguales": true, "tarjetas": ["BTC EN VIVO hace 0 s", "ETH ALMACENADO hace 0 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 0 s sin corrida registrada"]}
+{"t": "17:14:06.513", "modo": "EN VIVO", "ciclo_cabecera": "17:14:02.817", "ciclo_panel": "17:14:02.817", "iguales": true, "tarjetas": ["BTC EN VIVO hace 0 s", "ETH ALMACENADO hace 0 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 0 s sin corrida registrada"]}
+{"t": "17:14:08.020", "modo": "EN VIVO", "ciclo_cabecera": "17:14:07.776", "ciclo_panel": "17:14:07.776", "iguales": true, "tarjetas": ["BTC EN VIVO hace 5 s", "ETH ALMACENADO hace 5 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 5 s sin corrida registrada"]}
+{"t": "17:14:09.527", "modo": "EN VIVO", "ciclo_cabecera": "17:14:07.776", "ciclo_panel": "17:14:07.776", "iguales": true, "tarjetas": ["BTC EN VIVO hace 5 s", "ETH ALMACENADO hace 5 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 5 s sin corrida registrada"]}
+{"t": "17:14:11.033", "modo": "EN VIVO", "ciclo_cabecera": "17:14:07.776", "ciclo_panel": "17:14:07.776", "iguales": true, "tarjetas": ["BTC EN VIVO hace 5 s", "ETH ALMACENADO hace 5 s corrida sin estado reciente (seed-B)", "SOL ALMACENADO hace 5 s sin corrida registrada"]}
+RESUMEN cierre-mercado: 11 muestras, 4 ciclos distintos; con panel vivo (comparables) 11, de ellas con cabecera = panel 11; sin panel vivo (p. ej. GRABADO) 0; lecturas entre elementos de un mismo refresco: 0 (asentadas a los 300 ms: 0)
+## browser_states.py text …/mercado
+OK    cierre-grafica: 'BTC-USD · últimos 15 min'
+OK    cierre-grafica: 'EN VIVO'
+  modo en la cabecera: EN VIVO
+## browser_states.py text …/analitica
+OK    cierre-analitica: 'Capas'
+OK    cierre-analitica: '16 266'
+OK    cierre-analitica: 'Fuera del análisis'
+  modo en la cabecera: EN VIVO
+## na_count.py (texto completo de la página: paneles «no disponible» y gráficas)
+http://127.0.0.1:8531/mercado · «no disponible»: 0 · gráficas plotly: 2
+http://127.0.0.1:8531/analitica · «no disponible»: 0 · gráficas plotly: 7
