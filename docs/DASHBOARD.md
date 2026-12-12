@@ -21,11 +21,13 @@ bash scripts/dashboard.sh revisar --vivo # además, una observación de solo lec
 
 | Modo (cabecera) | Cuándo | Qué se muestra |
 |---|---|---|
-| **EN VIVO** | La lectura de **este** ciclo tuvo éxito, `collector_status.updated_at` tiene ≤15 s, el tick más reciente tiene ≤30 s **y** ese tick es de una corrida cuyo colector está activo | Estado del colector, último precio por activo y los ticks de los últimos 15 min del activo elegido |
-| **CONECTADO · …** | Cassandra responde, pero falta una señal | Lo almacenado, con su edad; nunca se rotula como vivo. El sufijo nombra lo que falta: `COLECTOR DETENIDO` (estado con >15 s), `SIN TICKS RECIENTES`, `TICKS DE OTRA CORRIDA`, `LECTURA DE PRECIOS FALLÓ`, `LECTURA ACTUAL FALLÓ` (se muestra la última lectura válida, ≤30 s, con su edad) o `SIN COLECTOR` |
+| **EN VIVO** | La lectura de **este** ciclo tuvo éxito, `collector_status.updated_at` tiene ≤15 s, y hay un tick de ≤30 s cuyo `ingest_run_id` es el de una corrida con estado reciente (un `ingest_run_id` nulo no cuenta) | Estado del colector, último precio por activo (cada tarjeta con su corrida: solo las de esa corrida dicen EN VIVO; las demás, ALMACENADO con el motivo) y los ticks de los últimos 15 min del activo elegido (los de otra corrida o sin corrida, en gris) |
+| **CONECTADO · …** | Cassandra responde, pero falta una señal | Lo almacenado, con su edad; nunca se rotula como vivo. El sufijo nombra lo que falta: `SIN ESTADO RECIENTE DEL COLECTOR` (último estado con >15 s; no prueba que el proceso se haya detenido), `SIN TICKS RECIENTES`, `TICKS DE OTRA CORRIDA`, `LECTURA DE PRECIOS FALLÓ`, `LECTURA ACTUAL FALLÓ` (se muestra la última lectura válida, ≤30 s, con su edad) o `SIN COLECTOR` |
 | **GRABADO** | Cassandra no responde, faltan credenciales, la sesión se está abriendo (`GRABADO · CONECTANDO`) o el modo está forzado | Evidencia versionada, rotulada **HISTÓRICO**. El modo forzado no toca la red |
 
-La regla vive en `dashboard/data.py` (`classify_freshness`, `overall_mode`) y `dashboard/live.py` (`snapshot_mode`). Una marca de tiempo más de 5 s en el futuro no cuenta como viva (se toleran 5 s de desfase de reloj). Cada panel lleva un pie con su fuente y una etiqueta: **HISTÓRICO**, **EN VIVO**, **ÚLTIMO CONOCIDO** o **VERIFICADO**.
+La regla vive en `dashboard/data.py` (`classify_freshness`, `overall_mode`) y `dashboard/live.py` (`snapshot_mode`). Una marca de tiempo más de 5 s en el futuro no cuenta como viva (se toleran 5 s de desfase de reloj). Cada panel lleva un pie con su fuente y una etiqueta: **HISTÓRICO**, **EN VIVO**, **ÚLTIMO CONOCIDO**, **VERIFICADO** o, en el diagnóstico de nodos, **SONDEO ACTUAL** (infraestructura, nunca EN VIVO: dice si hubo TCP DISPONIBLE · CQL SIN VERIFICAR o LECTURA CQL CONFIRMADA).
+
+Una observación por ciclo: cada página dibuja primero `shell.page_top`, un único fragmento que cada 5 s observa una vez y comparte esa foto y esa hora de decisión entre la cabecera y los paneles vivos (atributo `data-cycle` en ambos). El resto de la página lee la misma observación guardada en la sesión del navegador. La lectura de ticks recientes tiene un plazo de 2 s de punta a punta; si se agota, solo la gráfica se degrada.
 
 Las cifras con texto (por ejemplo «960 pendientes → 0 tras replay» o «BTC–ETH es el par más correlacionado») se arman en `dashboard/claims.py` desde `results/` y `evidence/`; una igualdad solo se afirma si los datos la cumplen (`tests/dashboard/test_claims.py`).
 
@@ -34,7 +36,7 @@ Las cifras con texto (por ejemplo «960 pendientes → 0 tras replay» o «BTC�
 | Vista | Grabado (siempre disponible, versionado) | En vivo (opcional, solo lectura) |
 |---|---|---|
 | Mercado | `results/bars_10s.csv`, `results/q4_spread_vs_vol.csv`, `results/etl_summary.json`, `evidence/collect_20261123T184518Z.json` | Con Cassandra respondiendo, el estado vivo abre la vista: `crypto.collector_status` (`cb_monitor`), último tick con ≤2 lecturas puntuales por activo y, en EN VIVO, ticks de los últimos 15 min (`cb_analytics`). La línea se corta donde no hubo ticks por más de 60 s |
-| Cassandra ante fallas | `evidence/cassandra_node_down.txt`, `evidence/cassandra_two_nodes_down.txt`, `evidence/reconcile_capture*.json`, `evidence/collect_*.json` | Por nodo: TCP, un `SELECT` de `system.local` coordinado por ese nodo y las conexiones autenticadas del pool. El veredicto de quórum sale **solo** de una lectura `LOCAL_QUORUM` real de esa observación; nunca se dice «sin quórum» a partir de lo que el cliente ve de cada nodo |
+| Cassandra ante fallas | `evidence/cassandra_node_down.txt`, `evidence/cassandra_two_nodes_down.txt`, `evidence/reconcile_capture*.json`, `evidence/collect_*.json` | Por nodo: TCP, un `SELECT` de `system.local` coordinado por ese nodo y las conexiones autenticadas del pool. El veredicto de quórum sale **solo** de una lectura `LOCAL_QUORUM` real de esa observación (con su hora); una falla posterior de los metadatos no lo borra, y nunca se dice «sin quórum» a partir de lo que el cliente ve de cada nodo |
 | Analítica Spark | `results/etl_summary.json`, `results/q1…q5*.csv`, `results/analytics_meta.json` | — |
 | Traza | `docs/TRACE.md` (traza verificada) | Explorador: diario local → lectura puntual en Cassandra → silver (`data/lake`) → `results/` |
 
@@ -74,12 +76,13 @@ env -u PYTHONPATH uv run --locked --group dashboard pytest tests/dashboard      
 env -u PYTHONPATH uv run --locked --group dashboard pytest -m live_readonly          # lee el clúster académico (.env)
 ```
 
-Cubren: analizadores de evidencia, la regla de modos en sus bordes, cada frase con cifras contra su fuente, la línea de tiempo, la traza contra `TRACE.md`, presupuestos contra sockets que aceptan y callan, recursos acotados tras fallos repetidos, la revisión previa con evidencia faltante, corrupta o vacía, y cada página completa con `streamlit.testing.AppTest`. Sin el grupo `dashboard` se omiten.
+Cubren: analizadores de evidencia, la regla de modos en sus bordes, la procedencia por corrida, una observación por ciclo, el ciclo de vida del cliente (cierre, retiro sin bloqueo, plazo único) con dobles del driver, cada frase con cifras contra su fuente, la línea de tiempo, la traza contra `TRACE.md`, presupuestos contra sockets que aceptan y callan, recursos acotados tras fallos repetidos, la revisión previa con evidencia faltante, corrupta o vacía, y cada página completa con `streamlit.testing.AppTest`. Sin el grupo `dashboard` se omiten.
 
 ## Limitaciones
 
 - La salud por nodo es lo que ve este cliente; no sustituye a `nodetool status` (el tablero no ejecuta Docker).
 - Justo después de abrir la sesión, el driver tarda ~0.5 s en abrir el pool de cada nodo: el primer ciclo puede mostrar un nodo como «TCP sí · CQL no desde el tablero» (medido; se corrige en el siguiente ciclo de 5 s).
-- `COLECTOR DETENIDO` es una inferencia: el colector no publicó estado en >15 s.
+- Del colector solo se observa cuándo publicó estado: «sin estado reciente» no afirma que el proceso se detuvo.
+- Las capturas `docs/img/dashboard_v2_*.png` son anteriores a las correcciones de `docs/VERIFICATION.md` §11c: la leyenda lateral cambió de redacción («estado del colector ≤15 s, ticks ≤30 s que declaran esa corrida…»); el resto de lo que muestran en modo grabado no cambió.
 - El tablero no recalcula Spark; si cambian `results/`, muestra los archivos nuevos al recargar.
 - Capturas en `docs/img/dashboard_v2_*.png` (Chromium headless, 1920×1080, 2026-12-12, modo grabado).

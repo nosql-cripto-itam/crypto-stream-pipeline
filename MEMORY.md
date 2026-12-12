@@ -1,15 +1,21 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-12-12 05:20 UTC, al cerrar el sprint de confiabilidad de la demo. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-12-12 07:10 UTC, al cerrar la ronda de correcciones de la re-revisión. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
-- **Sprint «Demo Excellence & Reliability»: hecho y verificado; rama `feat/demo-reliability-sprint` (34d7fd6 → 72b995a + brief), sin publicar.**
+- **Correcciones previas a la fusión (revisión de Codex: CHANGES REQUIRED, F01–F14 aceptados): hechas y verificadas; rama `feat/demo-reliability-sprint`, sin publicar.**
+  - Base de la ronda `b747007`; código final `707a54c`; evidencia `bdea07c`; después, un commit de documentación (ver `git log`).
+  - Commits: A `1bb96bf` (F01 envoltorio `scripts/disposable_cluster.py`, F02 identidad con reintento), D `626c445` (F10–F13), B+C `88010c3` (F03–F09, F14; comparten `dashboard/live.py`), `707a54c` (regresión del lanzador grabado hallada en Chromium).
+  - Brief de re-revisión: `docs/review/demo_reliability_brief.md` §«Re-revisión». Matriz: `docs/VERIFICATION.md` §11c. Evidencia: `evidence/review_fixes_20261212/README.md`.
+  - Pruebas (2026-12-12): `uv run --locked --group dashboard pytest` → 325 passed, 1 skipped, 6 deselected; integración con el envoltorio → 5 passed; `live_readonly` → 1 passed; ruff limpio; clon limpio sin red OK (324 en el clon).
+  - Nuevo: `dashboard/shell.py` (`page_top`: un fragmento por página, una observación por ciclo), `runtime.observation`, `live.tick_status`, `tests/dashboard/conftest.py` (fuera de `live_readonly`, hosts al puerto 9).
+  - Incidente sin escritura: un doble incompleto abrió `cb_analytics` contra el clúster académico con una contraseña falsa (AuthenticationFailed). Corregido con la guardia de `conftest.py`.
+  - WSL2: el reloj de pared salta +3.58 s cada ~36 s respecto al monotónico (`wsl_clock_out.txt`); las duraciones medidas aquí son relativas.
+  - El clúster desechable quedó abajo (`disposable_cluster.py down`). Contenedores académicos: mismo Id y `StartedAt` (01:47:29Z) antes y después.
+- **Sprint «Demo Excellence & Reliability»: hecho; base `34d7fd6`, cierre `72b995a`/`b747007`.**
   - Especificación: el texto pegado «Gate 0 Accepted — Begin Implementation»; el prompt original que menciona no está disponible.
-  - Brief de revisión para Codex: `docs/review/demo_reliability_brief.md` (defectos, pruebas, comandos, mediciones, riesgos). Matriz: `docs/VERIFICATION.md` §11b.
-  - Tablero: `dashboard/live.py` (presupuesto de 2 s, apertura en segundo plano, quórum solo con lectura real), `claims.py` (cifras derivadas de su fuente), `preflight.py`; vista «Cassandra ante fallas» con línea de tiempo; lanzador `scripts/dashboard.sh [vivo|revisar]`, grabado por omisión.
-  - Guías: `docs/DEMO_DASHBOARD.md` (2–3 min, 5 min, respaldo, ensayo), separadas de `GUION.md`. Capturas `docs/img/dashboard_v2_*.png`.
-  - Evidencia nueva: `evidence/diag_20261212/` (L14), `evidence/dashboard_clean_checkout_20261212/` (clon limpio sin red, arranque 3.85–4.03 s), `evidence/dashboard_latency_20261212/` (12.01 s → 1.00 s / ≤0.01 s).
-  - Pruebas (2026-12-12): `uv run --locked --group dashboard pytest` → 266 passed, 1 skipped, 6 deselected; `-m integration` en `compose.test.yaml` → 5 passed; `-m live_readonly` → 1 passed. Ruff limpio.
+  - Tablero: `dashboard/live.py`, `claims.py`, `preflight.py`; vista «Cassandra ante fallas» con línea de tiempo; lanzador `scripts/dashboard.sh [vivo|revisar]`, grabado por omisión. Guías en `docs/DEMO_DASHBOARD.md`.
+  - Evidencia: `evidence/diag_20261212/` (L14), `evidence/dashboard_clean_checkout_20261212/`, `evidence/dashboard_latency_20261212/` (12.01 s → 1.00 s / ≤0.01 s; re-medido igual en la ronda de correcciones).
   - Sin CI (opcional; no se puede ejercitar sin publicar).
 - **Rediseño del deck «Dark Editorial» (2026-11-23): hecho y verificado; rama `feat/deck-dark-editorial`, PR a `main`.**
   - `docs/coinbase_monitor.pptx` tiene las 12 diapositivas nuevas. Render real en `data/render/` (12 PNG + `deck.pdf`), revisado uno por uno.
@@ -44,7 +50,7 @@ Actualizado: 2026-12-12 05:20 UTC, al cerrar el sprint de confiabilidad de la de
   - Render real con PowerPoint de Windows desde WSL: `bash presentation/render_powerpoint.sh` → `data/render/` (PNG por diapositiva + PDF). Las 12 diapositivas se revisaron ahí (L13).
   - Las gráficas (`docs/img/`) se regeneraron a escala 1:1 desde los mismos CSV; `results/` quedó byte a byte igual.
   - Una revisión independiente (hechos, código, visual) encontró errores que ya se corrigieron. Los principales: bronze es la corrida filtrada (16,266 de 16,504); no existe la prueba de «login anónimo»; el título de la diapositiva 6 sobreafirmaba.
-- **Pruebas:** ver el bloque del sprint arriba (266 + 5 de integración en el clúster desechable + 1 `live_readonly`). `tests/spark/test_etl.py` corre solo en el contenedor.
+- **Pruebas:** ver el bloque de correcciones arriba (325 + 5 de integración en el clúster desechable + 1 `live_readonly`). `tests/spark/test_etl.py` corre solo en el contenedor. Integración: solo con `scripts/disposable_cluster.py`.
 
 ## Decisiones (2026-11-23)
 1. Se usa un compose propio. `labs-setup` no se toca.
@@ -58,6 +64,6 @@ Actualizado: 2026-12-12 05:20 UTC, al cerrar el sprint de confiabilidad de la de
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Usuario: revisar la rama `feat/demo-reliability-sprint` y pasar `docs/review/demo_reliability_brief.md` a Codex (solo lectura). Publicar solo si el usuario lo decide.
+1. Usuario: pasar `docs/review/demo_reliability_brief.md` §«Re-revisión» a Codex (solo lectura) para la re-revisión de F01–F14. Publicar solo si el usuario lo decide.
 2. Equipo: decidir si se hace un reinicio escalonado del clúster académico antes de la demo (L14); no se ejecutó.
 3. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) con la lista de `docs/DEMO_DASHBOARD.md`; respaldo `data/render/deck.pdf`.

@@ -6,6 +6,64 @@ Para un revisor independiente (Codex). Revisar sin modificar nada: ni archivos, 
 
 El sprint se ejecutó a partir del texto pegado «Gate 0 Accepted — Begin Implementation». Ese texto menciona un «prompt original del sprint» que **no está disponible** en ninguna transcripción; no se reconstruyó ni se supuso. Todo requisito citado aquí viene del texto pegado.
 
+## Re-revisión: correcciones previas a la fusión (2026-12-12)
+
+La revisión anterior dio **CHANGES REQUIRED** y se aceptaron los 14 hallazgos. Esta sección es lo que hay que revisar ahora. Las secciones siguientes («Rango» en adelante) describen el sprint original y se conservan como historia.
+
+| | |
+|---|---|
+| Base de la ronda | `b7470078b79e1e7f615cedf9bcdb58447f39acea` (último commit de la revisión anterior) |
+| Fin del código | `707a54c2d4d3dffafd123d4d00df6a3997ed89fd` |
+| Fin de la evidencia | `bdea07cc94c90fa1e62710d0f16b03c569cdba93` |
+| Después | un commit de documentación (este brief, `VERIFICATION.md` §11c, `README.md`, `DASHBOARD.md`, `DEMO_DASHBOARD.md`, `MEMORY.md`) |
+
+```bash
+git log --oneline b747007..HEAD
+git diff --stat b747007..707a54c -- dashboard scripts tests compose.test.yaml AGENTS.md
+git diff --diff-filter=MDR --stat 34d7fd6..HEAD -- evidence results docs/GUION.md docs/coinbase_monitor.pptx   # vacío
+```
+
+Commits por frente: A `1bb96bf` (F01, F02), D `626c445` (F10–F13), B+C `88010c3` (F03–F09, F14; comparten `dashboard/live.py`, por eso van juntos), regresión hallada en la verificación `707a54c`, evidencia `036785a` y `bdea07c`.
+
+| # | Falla original | Causa | Arreglo | Prueba de regresión | Verificación | Límite que queda |
+|---|---|---|---|---|---|---|
+| F01 | `docker compose -f compose.test.yaml` con `COMPOSE_PROJECT_NAME=coinbase-pipeline` heredado resolvía al proyecto académico (reproducido con `config`) | El nombre del proyecto dependía del entorno, de `.env` y del directorio | `scripts/disposable_cluster.py`: `--project-name`, `--project-directory`, `--file` y `--env-file /dev/null` fijos; descarta `COMPOSE_*`; `COMPOSE_REMOVE_ORPHANS=false`; verifica la configuración resuelta (nombre, servicio, contenedor, clúster, puerto, sin volúmenes) y el daemon antes de `up`, `test` y `down` | `tests/unit/test_disposable_cluster.py` (16, incluye `docker compose config` real con entorno hostil) | arranque en frío y `test` con el envoltorio (5 passed) | `up` se ejecutó solo con el entorno normal; la hostilidad se probó con `config` y con dobles del daemon, sin intentos destructivos |
+| F02 | La barrera de identidad fallaba si el rol `cassandra` aún no existía (se crea ~10 s después del puerto) | Un solo intento, que no distinguía «auth sin inicializar» de «identidad equivocada» | `wait_for_identity`: reintento acotado (120 s) solo de `NotReady` (servidor no disponible / autenticación sin inicializar); una identidad inesperada aborta de inmediato | 4 pruebas nuevas en `test_integration_guard.py` | `identity_wait_out.txt`: 33 reintentos con superusuario retrasado 45 s; `coldstart_compose_out.txt` | — |
+| F03 | Una conexión que terminaba de abrir después de `close()` quedaba publicada y viva | `_open` publicaba sin mirar si el cliente se había cerrado | Estado `_closed`; `_start` rechaza trabajo; `_open` cierra el resultado tardío en su hilo; `close()`/`reset()` repetibles | `test_connection_opened_after_close_is_shut_down_not_published` | `lifecycle_old_vs_new_out.txt` (anterior: publicada, 0 shutdown; ahora: no publicada, cerrada) | dobles del driver |
+| F04 | Retirar una sesión rota bloqueaba el refresco durante el `shutdown()` del driver (351 ms medidos) | `reset()` cerraba en línea | `_retire`: se quita bajo el candado y el cierre va al mismo executor, máx. una tarea por rol; una falla tardía de una sesión ya retirada no retira a la nueva; `cache_resource(on_release=close)` | `test_failed_read_does_not_wait_for_driver_shutdown`, `test_late_failure_of_a_retired_session_spares_its_replacement`, `test_repeated_refresh_stress_keeps_work_bounded` | 0 ms; `stress_disposable_out.txt` (driver real, 200 refrescos, hilos 10 → 2, `close` True) | si el executor ya está cerrado, el cierre cae a un hilo daemon |
+| F05 | `recent_ticks` podía tardar 3 s por cubeta y más con paginación | `timeout=3.0` por consulta; el driver reinicia el plazo en cada página | Un plazo de 2 s de punta a punta (sesión, las dos cubetas a la vez, materialización revisada cada 100 filas); `fetch_size=None`; al agotarse, `SourceMissing` y solo la gráfica se degrada, sin retirar la sesión | `test_recent_ticks_respects_one_end_to_end_deadline` (consulta lenta, solo la cubeta anterior lenta, tabla lenta) | anterior 3.64 s, ahora 2.00 s (`lifecycle_old_vs_new_out.txt`) | sin paginación, una partición enorme llega entera (tope `LIMIT 30000`) |
+| F06 | Un tick reciente de otra corrida, o sin `ingest_run_id`, podía sostener EN VIVO | El modo miraba el tick más reciente y el colector por separado | `newest_tick(..., runs)` y `tick_status`: EN VIVO exige un tick de ≤30 s que declare una corrida con estado reciente; nulo no es evidencia; tarjetas con su corrida; gráfica con otras corridas en gris | 5 pruebas F06 en `test_live.py` + AppTest | Chromium: BTC EN VIVO, ETH «corrida sin estado reciente (seed-B)», SOL «sin corrida registrada» | — |
+| F07 | Cabecera y panel de mercado podían mostrar fotos u horas distintas | Dos fragmentos con temporizador propio, cada uno con su `now` | `shell.page_top`: un fragmento por página con cabecera, título y paneles vivos; `runtime.observation` guarda la observación de la sesión; `data-cycle` en ambos | `test_observation_is_reused_within_a_cycle…`, `test_header_and_market_panel_share_one_observation` | 17/17 y 94/94 muestras en Chromium | es un muestreo; no demuestra que una lectura cruzada sea imposible |
+| F08 | Un sondeo TCP del diagnóstico decía EN VIVO; el colector decía «activo/detenido» | Etiquetas de dato de mercado aplicadas a infraestructura | SONDEO ACTUAL / TCP DISPONIBLE · CQL SIN VERIFICAR / LECTURA CQL CONFIRMADA; ESTADO RECIENTE / SIN ESTADO RECIENTE DEL COLECTOR | `test_infrastructure_probe_without_cql_is_never_labeled_live` y pruebas de etiquetas | Chromium con nodos mudos (`tcp_sin_cql`) y con CQL | `VERIFICATION.md` §11 conserva las etiquetas de entonces, anotadas |
+| F09 | Una falla de `system.local`/`peers_v2` después de una lectura LOCAL_QUORUM correcta descartaba el quórum | Las tres consultas compartían un `try` | El veredicto sale solo de la lectura de estado (con su hora); los metadatos fallidos quedan «sin dato» en `meta_error`; `Unavailable` en la lectura replicada es un veredicto negativo | `test_quorum_read_survives_a_later_metadata_failure` (4), `test_unavailable_on_the_replicated_read_is_a_negative_quorum_verdict` | — | una lectura confirmada no garantiza las siguientes |
+| F10 | Sin un registro de falla, la reconciliación 960 → 0 desaparecía | `_reconcile` dependía de `runtime.experiments()` | `_exp2_pending()` tolera la falla | `test_reconciliation_survives_a_missing_or_invalid_fault_log` (2 registros × ausente/vacío/inválido) | clon limpio sin `cassandra_two_nodes_down.txt` | — |
+| F11 | La revisión previa daba OK con CSV sin columnas o registros sin pasos | Solo comprobaba existencia | Contratos por CSV (`CSV_CONTRACT`), `validate_experiment`, `InvalidSource`; FALLA (falta / inválida / no se pudo leer), AVISO para opcionales; exit 1 solo con FALLA | 8 pruebas nuevas en `test_preflight.py` | clon limpio: FALLA y exit 1 sin el registro; exit 0 completo | — |
+| F12 | El explorador exigía `docs/TRACE.md` para preseleccionar | Valor inicial leído de la traza verificada | Sugerencia desde Q3, o sin preselección y aviso | `test_trace_explorer_works_without_the_verified_trace` | — | (también se corrigió `parse_trace_md`, cuyo argumento por omisión se fijaba al importar) |
+| F13 | «Ningún movimiento abrupto» sin decir sobre qué muestra | Texto fijo | `q3_counts`: 317 retornos (Q1), 217 evaluados (ventana de hasta 30, mínimo 20), 100 sin evaluar, 0 sobre \|z\| > 3; también el guion de demo | `test_q3_counts_…`, `test_q3_negative_result_is_scoped_…` | Chromium en el clon limpio | — |
+| F14 | La prueba de sondeo en paralelo pasaba aunque fuera secuencial | Medía tiempos, no superposición | `threading.Barrier(3)` en `create_connection`; pico 3 | `test_probe_runs_in_parallel` | — | — |
+
+**Encontrado durante la verificación (no estaba en la revisión):** al mover la cabecera, el toggle «Forzar modo grabado» se creaba antes de fijar su valor inicial y `scripts/dashboard.sh` (grabado) dejó de arrancar en grabado. Lo mostró Chromium sobre el clon limpio. Se corrigió en `707a54c`, con `test_recorded_launcher_starts_each_session_in_forced_recorded_mode`, que falla sin el arreglo.
+
+**Incidente de seguridad durante el desarrollo (sin escritura):** un doble de prueba incompleto hizo que `observe` abriera `cb_analytics` contra el clúster académico con una contraseña falsa: `AuthenticationFailed`, solo lectura. Desde entonces `tests/dashboard/conftest.py` apunta `CB_CASSANDRA_HOSTS` al puerto 9 en toda prueba que no sea `live_readonly`, y `_client_with` reemplaza `_connect`.
+
+### Resultados
+
+- `uv run --locked ruff check .` y `ruff format --check .`: limpio.
+- `uv run --locked --group dashboard pytest`: 325 passed, 1 skipped, 6 deselected.
+- Integración (envoltorio, clúster desechable): 5 passed. `live_readonly`: 1 passed.
+- Pruebas nuevas contra `b747007`: 43 failed y 2 errores de colección; parte son solo de interfaz (`old_code_tests_out.txt` lo separa). F03/F04/F05 se mostraron con la API común (`lifecycle_old_vs_new_out.txt`).
+- Clon limpio de `707a54c` sin red: 4 vistas en GRABADO con 0 paneles «no disponible»; arranque en frío 4.15 / 5.11 / 4.00 s (antes 4.01 / 3.85 / 4.03); 324 pruebas pasan en el clon.
+- Latencia con nodos mudos, re-medida: 12.01 s (anterior) contra 1.00 s y luego 0.00 s, igual que antes.
+- Los contenedores académicos tienen el mismo Id y `StartedAt` antes y después; nada escribió en ellos.
+
+### Dónde mirar en esta ronda
+
+- `dashboard/live.py`: `_open` / `_retire` / `close` (carreras entre el hilo de apertura, el retiro y el cierre), `recent_ticks` (plazo), `_collect_status` (quórum separado de los metadatos), `tick_status` / `snapshot_mode` (procedencia).
+- `dashboard/shell.py` y `dashboard/runtime.py` (`observation`): que ningún panel vivo observe por su cuenta, y que el grabado forzado no toque la red.
+- `scripts/disposable_cluster.py`: que ninguna ruta llegue a `docker compose` sin `preflight`.
+- `dashboard/preflight.py`: que el código de salida coincida siempre con el veredicto.
+- Mediciones: el reloj monotónico de esta VM avanza ~10 % más lento que el de pared (`evidence/review_fixes_20261212/wsl_clock_out.txt`); los «intervalos de 8.57 s» del navegador eran saltos del reloj de pared.
+
 ## Rango
 
 | | |
@@ -54,10 +112,10 @@ git diff --diff-filter=MDR --stat 34d7fd6..72b995a -- evidence results docs/GUIO
 ```bash
 uv sync --locked --group dashboard
 uv run ruff check . && uv run ruff format --check .
-uv run --locked --group dashboard pytest                    # esperado: 266 passed, 1 skipped, 6 deselected
+uv run --locked --group dashboard pytest                    # esperado tras la re-revisión: 325 passed, 1 skipped, 6 deselected (266 en 72b995a)
 bash scripts/dashboard.sh revisar                           # esperado: termina en «el modo grabado está listo»
 # Opcionales, con infraestructura:
-docker compose -f compose.test.yaml up -d --wait && uv run pytest -m integration   # 5 passed en 72b995a; escribe SOLO en el clúster desechable
+uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test   # 5 passed; escribe SOLO en el clúster desechable (antes de F01: docker compose -f compose.test.yaml …, sin proyecto fijo)
 uv run --group dashboard pytest -m live_readonly            # 1 passed en 72b995a; lee el clúster académico con .env
 ```
 
@@ -75,7 +133,7 @@ No ejecutar `pytest -m integration` con `CB_CASSANDRA_HOSTS` apuntando a 19041�
 ## Riesgos y límites que siguen abiertos
 
 1. **L14 sin causa confirmada.** La autenticación a `LOCAL_QUORUM` falla de forma intermitente porque se descartan lecturas entre réplicas (`evidence/diag_20261212/README.md`). La hipótesis de relojes no está confirmada. Hubo ventanas sanas, no recuperación demostrada. No se reinició nada: un reinicio escalonado es decisión del equipo.
-2. `CONECTADO · COLECTOR DETENIDO` es una inferencia (sin estado en >15 s), no una observación del proceso. La etiqueta se mantuvo por ser contrato probado.
+2. `CONECTADO · COLECTOR DETENIDO` era una inferencia (sin estado en >15 s), no una observación del proceso. Desde F08 dice `SIN ESTADO RECIENTE DEL COLECTOR`.
 3. El primer ciclo tras abrir la sesión puede mostrar un nodo como «TCP sí · CQL no» mientras el driver abre su pool (~0.5 s, medido). La revisión previa espera 1 s; el tablero se corrige en el siguiente ciclo.
 4. Un solo equipo (WSL2) y un solo navegador (Chromium headless). El modo EN VIVO del diseño nuevo se vio solo contra el clúster desechable con un colector escribiendo; esas capturas no se versionaron.
 5. El gancho de auditoría del clon limpio ve aperturas hechas desde Python, no las de bibliotecas nativas.

@@ -9,14 +9,14 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 | 1 | Stream real, ≥10 atributos y ≥1 evento/s | **passed** | `uv run cb probe --seconds 600` | `evidence/probe_20261123T163130Z.json` |
 | 2 | BD NoSQL distribuida, con replicación y particionamiento | **passed** | `docker compose up -d --wait`; `nodetool status / describecluster / getendpoints` | `evidence/cassandra_distribution.txt` |
 | 3 | Procesamiento OLAP | **passed** | `docker compose -f compose.spark.yaml run --rm spark …` | `results/etl_summary.json` |
-| 4 | Controles de acceso | **passed** | `uv run cb setup-db`; `uv run pytest -m integration` (desde 2026-12-12, en el clúster desechable de `compose.test.yaml`) | `evidence/cassandra_setup_db.json`, `tests/integration/test_cassandra.py` |
+| 4 | Controles de acceso | **passed** | `uv run cb setup-db`; `uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test` (desde 2026-12-12, en el clúster desechable de `compose.test.yaml`) | `evidence/cassandra_setup_db.json`, `tests/integration/test_cassandra.py` |
 | 5 | Ingesta directa del stream | **passed** | `uv run cb collect --seconds 720` | `evidence/collect_<ts>.json` (captura real) |
 | 6 | Consultas operativas | **passed** | `uv run cb latest --bench 200` | `evidence/cassandra_latest_latency.json` |
 | 7 | Throughput y resiliencia medidos | **passed** (alcance acotado) | node-down durante la captura; `cb replay` a `crypto_load`; `cb reconcile` | `evidence/cassandra_node_down.txt`, `evidence/cassandra_load_replay.json`, `evidence/reconcile_capture.json` |
 | 8 | Limpieza, enriquecimiento y transformación | **passed** | `spark_jobs/etl.py` | `results/etl_summary.json` |
 | 9 | ≥5 consultas analíticas complejas | **passed** (ventana de 12 min) | `spark_jobs/analytics.py` | `results/`, `docs/img/` |
 | 10 | Trazabilidad de evento crudo a información estratégica | **passed** | `spark_jobs/trace.py` | `docs/TRACE.md` |
-| 11 | Extra (no exigido): tablero de demostración de solo lectura | **passed** (alcance acotado) | `bash scripts/dashboard.sh [revisar]`; `uv run --locked --group dashboard pytest` | `docs/DASHBOARD.md`, `docs/img/dashboard_v2_*.png`, `evidence/dashboard_clean_checkout_20261212/`, `evidence/dashboard_latency_20261212/` |
+| 11 | Extra (no exigido): tablero de demostración de solo lectura | **passed** (alcance acotado) | `bash scripts/dashboard.sh [revisar]`; `uv run --locked --group dashboard pytest` | `docs/DASHBOARD.md`, `docs/img/dashboard_v2_*.png`, `evidence/dashboard_clean_checkout_20261212/`, `evidence/dashboard_latency_20261212/`, `evidence/review_fixes_20261212/` |
 
 ## Detalle
 
@@ -74,10 +74,10 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 
 ### Pruebas automatizadas
 - `uv run ruff check . && uv run ruff format --check .`: limpio (2026-12-12; `evidence/` se excluye para conservar los scripts tal como se ejecutaron).
-- `uv run --locked --group dashboard pytest`: 266 passed, 1 skipped (`pyspark` solo existe en el contenedor), 6 deselected (2026-12-12). `pytest.ini_options` excluye por omisión `integration`, `live_readonly` y `spark`.
-- `uv run pytest -m integration`: 5 passed contra el clúster desechable (`docker compose -f compose.test.yaml up -d --wait`). Antes de escribir, `tests/integration/conftest.py` exige que el clúster se llame `cb-test-cluster`; si no, la sesión termina con código 3.
+- `uv run --locked --group dashboard pytest`: 325 passed, 1 skipped (`pyspark` solo existe en el contenedor), 6 deselected (2026-12-12, tras las correcciones de §11c). `pytest.ini_options` excluye por omisión `integration`, `live_readonly` y `spark`.
+- `uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test`: 5 passed contra el clúster desechable (`evidence/review_fixes_20261212/integration_out.txt`). El envoltorio fija el proyecto Compose (`coinbase-pipeline-test`), ignora `COMPOSE_*` heredadas y `.env`, y verifica la configuración resuelta y el daemon antes de mutar (F01). Antes de escribir, `tests/integration/conftest.py` espera la identidad con reintento acotado y exige `cb-test-cluster`; si no, la sesión termina con código 3 (F02).
 - `uv run --group dashboard pytest -m live_readonly`: 1 passed contra el clúster académico, solo lectura (`.env`).
-- Historial: el 2026-11-23 eran 153 passed y 5 de integración contra el clúster académico.
+- Historial: el 2026-11-23 eran 153 passed y 5 de integración contra el clúster académico; al cerrar §11b, 266 passed.
 
 ### Spark (3, 8, 9, 10)
 - **Fuente:** Cassandra, vía Spark Cassandra Connector 3.5.1 (assembly verificado por SHA-1 de Maven y SHA-256 fijado), en `apache/spark:3.5.8-scala2.12-java17-python3-ubuntu`. Lectura a LOCAL_QUORUM como `cb_analytics`.
@@ -118,7 +118,7 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
   - grabado forzado;
   - Cassandra inalcanzable (AppTest);
   - conectado con el colector detenido;
-  - **EN VIVO** con una corrida real de `cb collect --seconds 100` (`collect-20261124T000432Z`, 1 944 tickers, 0 pendientes; diario y reporte en `data/demo-dashboard/`, no versionados). La cabecera pasó de EN VIVO a «CONECTADO · COLECTOR DETENIDO» al terminar la corrida.
+  - **EN VIVO** con una corrida real de `cb collect --seconds 100` (`collect-20261124T000432Z`, 1 944 tickers, 0 pendientes; diario y reporte en `data/demo-dashboard/`, no versionados). La cabecera pasó de EN VIVO a «CONECTADO · COLECTOR DETENIDO» al terminar la corrida (etiqueta de entonces; desde §11c dice «CONECTADO · SIN ESTADO RECIENTE DEL COLECTOR»).
 - **Acceso desde Windows:** `powershell.exe Invoke-WebRequest http://localhost:8501/_stcore/health` → `ok`, 200 (comprobación manual del 2026-11-23/24; la salida no se versionó).
 - **Revisión independiente:** 3 lentes con verificación adversarial (los conteos de hallazgos de esa revisión no tienen salida versionada). Los principales corregidos:
   - la gráfica viva se truncaba por `LIMIT`;
@@ -141,10 +141,34 @@ Cada punto lista comando y evidencia. Las capturas de pantalla no son evidencia 
 | Cada frase con cifras se deriva de su fuente | **passed** | `pytest tests/dashboard/test_claims.py` | `dashboard/claims.py`; `evidence/` y `results/` sin cambios (`git diff --diff-filter=MDR 34d7fd6..HEAD -- evidence results` vacío) |
 | Modo grabado en un clon limpio, sin red, sin `.env` ni `data/` | **passed** | clon + `uv sync --locked --group dashboard`; servidor con gancho de auditoría | `evidence/dashboard_clean_checkout_20261212/` (0 aperturas del directorio original, 0 peticiones fuera de 127.0.0.1, 252 pruebas en el clon) |
 | Evidencia faltante, corrupta o vacía degrada solo su panel | **passed** | `pytest tests/dashboard/test_preflight.py tests/dashboard/test_dashboard.py` | revisión previa falla y nombra la fuente; `test_broken_evidence_never_kills_a_page`: las 4 vistas con reporte de captura y registros de falla vacíos, inválidos o de forma equivocada (esta prueba encontró y corrigió una caída de la vista Mercado) |
-| Las pruebas que escriben no tocan el clúster académico | **passed** | `docker compose -f compose.test.yaml up -d --wait`; `pytest -m integration` | barrera `cb-test-cluster` (`tests/unit/test_integration_guard.py`) |
+| Las pruebas que escriben no tocan el clúster académico | **passed** | `uv run python scripts/disposable_cluster.py up` / `test` (hasta §11c: `docker compose -f compose.test.yaml …`, sin proyecto fijo: ver F01) | barrera `cb-test-cluster` (`tests/unit/test_integration_guard.py`, `tests/unit/test_disposable_cluster.py`) |
 | Diagnóstico acotado del fallo de autenticación (L14) | **unverified** (causa) | lecturas y conexiones de solo lectura | `evidence/diag_20261212/README.md`: hechos confirmados e hipótesis sin confirmar; sin reinicios |
-| Lanzador grabado primero y revisión previa | **passed** | `bash scripts/dashboard.sh revisar [--vivo]` | `tests/dashboard/test_preflight.py`; prueba manual con el clúster académico: `CONECTADO · COLECTOR DETENIDO`, 3 nodos con CQL |
+| Lanzador grabado primero y revisión previa | **passed** | `bash scripts/dashboard.sh revisar [--vivo]` | `tests/dashboard/test_preflight.py`; prueba manual con el clúster académico: `CONECTADO · COLECTOR DETENIDO` (etiqueta de entonces), 3 nodos con CQL |
 | Rediseño para proyector, sin fuentes remotas | **passed** (revisión visual) | Playwright 1.60, 1920×1080 | `docs/img/dashboard_v2_*.png` (modo grabado); capturas antes/después fuera del repositorio |
 
-Límites: un solo equipo (WSL2) y un solo navegador (Chromium headless); el modo EN VIVO del diseño nuevo se vio solo contra el clúster desechable con un colector escribiendo (capturas no versionadas); `COLECTOR DETENIDO` es una inferencia por edad del estado.
+Límites: un solo equipo (WSL2) y un solo navegador (Chromium headless); el modo EN VIVO del diseño nuevo se vio solo contra el clúster desechable con un colector escribiendo (capturas no versionadas); `COLECTOR DETENIDO` era una inferencia por edad del estado (por eso §11c lo cambió a «sin estado reciente»).
+
+### 11c. Correcciones previas a la fusión (revisión de Codex, F01–F14; 2026-12-12)
+La revisión dio CHANGES REQUIRED y se aceptaron los 14 hallazgos. Commits: `1bb96bf` (A), `626c445` (D), `88010c3` (B y C comparten `dashboard/live.py`), `707a54c` (regresión hallada en la verificación) y la evidencia en `036785a` y `bdea07c`. Detalle por hallazgo (falla, causa, arreglo, prueba, verificación y límite) en `docs/review/demo_reliability_brief.md`; evidencia en `evidence/review_fixes_20261212/README.md`.
+
+| # | Requisito | Estado | Comando | Evidencia |
+|---|---|---|---|---|
+| F01 | El flujo de integración no puede apuntar al proyecto académico | **passed** | `pytest tests/unit/test_disposable_cluster.py` (incluye `docker compose config` real con entorno hostil) | proyecto, archivo, directorio, `.env` y huérfanos fijados; configuración resuelta y daemon verificados antes de mutar. No se intentó ninguna operación destructiva contra el proyecto académico |
+| F02 | Arranque en frío sin carrera con la autenticación | **passed** | `evidence/review_fixes_20261212/identity_wait.py`; envoltorio `up` + `test` en frío | 33 reintentos (servidor no disponible → autenticación sin inicializar) y luego identidad confirmada; una identidad inesperada aborta sin reintento (`test_integration_guard.py`) |
+| F03 | Una conexión que termina después de `close()` no se publica | **passed** | `pytest tests/dashboard/test_live.py`; `lifecycle_old_vs_new.py` | anterior: publicada y viva; ahora: cerrada y no publicada |
+| F04 | Retirar una sesión no espera al shutdown del driver | **passed** | ídem | anterior: 351 ms bloqueado; ahora: 0 ms, cierre en el executor (máx. una tarea por rol); estrés de 200 refrescos acotado |
+| F05 | `recent_ticks` respeta un plazo total | **passed** | ídem | anterior: 3.64 s con páginas lentas; ahora: 2.00 s y solo la gráfica se degrada; sin paginación |
+| F06 | EN VIVO exige un tick de la corrida con estado reciente | **passed** | `pytest tests/dashboard`; Chromium sobre el clúster desechable | `browser_live_provenance_final_out.txt`: ETH de otra corrida y SOL sin corrida, ALMACENADO; la gráfica separa en gris |
+| F07 | Cabecera y paneles: una observación por ciclo | **passed** (muestreo) | `test_observation_is_reused_within_a_cycle…`; Chromium `sample` | 17/17 y 94/94 muestras con `data-cycle` igual en cabecera y panel |
+| F08 | Un sondeo TCP no se rotula EN VIVO | **passed** | `test_infrastructure_probe_without_cql_is_never_labeled_live`; Chromium con nodos mudos | SONDEO ACTUAL · TCP DISPONIBLE · CQL SIN VERIFICAR |
+| F09 | Una lectura LOCAL_QUORUM sobrevive a una falla de metadatos posterior | **passed** | `test_quorum_read_survives_a_later_metadata_failure` (4 casos) | `Unavailable` en la lectura replicada → veredicto negativo; metadatos «sin dato» |
+| F10 | La reconciliación no depende de los registros de falla | **passed** | `test_reconciliation_survives_a_missing_or_invalid_fault_log`; clon limpio | 960 → 0 visible sin `cassandra_two_nodes_down.txt` |
+| F11 | La revisión previa valida contratos y su veredicto coincide con el código de salida | **passed** | `pytest tests/dashboard/test_preflight.py`; clon limpio | FALLA (falta / inválida / no se pudo leer) → exit 1; Q3 sin movimientos es válido; opcionales → AVISO |
+| F12 | El explorador de trazas no depende de `TRACE.md` | **passed** | `test_trace_explorer_works_without_the_verified_trace` | sugiere un evento de Q3 o no preselecciona |
+| F13 | El texto de Q3 queda acotado a la muestra evaluada | **passed** | `pytest tests/dashboard/test_claims.py`; Chromium en el clon limpio | 317 retornos, 217 evaluados (ventana de hasta 30, mínimo 20), 100 sin evaluar, 0 sobre el umbral; cifras derivadas de `results/` |
+| F14 | La prueba de sondeo en paralelo demuestra la superposición | **passed** | `test_probe_runs_in_parallel` | barrera de 3 hilos; pico 3 |
+
+Verificación adicional: el clon limpio de `707a54c`, sin red, muestra las 4 vistas en GRABADO con 0 paneles «no disponible» y arranca en frío en 4.00–5.11 s (antes 3.85–4.03 s); 324 pruebas pasan en el clon. La re-medición de latencia da las mismas cifras que §11b. `live_readonly`: 1 passed. Las pruebas nuevas contra `b747007`: 43 failed y 2 errores de colección (`old_code_tests_out.txt`, con la parte que es solo de interfaz).
+
+Límites de §11c: un solo equipo WSL2, cuyo reloj monotónico avanza ~10 % más lento que el de pared (`wsl_clock_out.txt`), así que las duraciones son relativas a ese reloj. Los datos vivos del navegador vienen de un clúster desechable de un nodo con filas sintéticas: no prueban la disponibilidad del clúster académico. El muestreo de F07 no demuestra que una lectura cruzada sea imposible. La causa de L14 sigue sin confirmar y no se reparó.
 
