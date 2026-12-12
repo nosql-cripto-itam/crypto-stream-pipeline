@@ -267,6 +267,17 @@ def test_missing_evidence_file(tmp_path):
         data.parse_fault_log(tmp_path / "no_existe.txt")
 
 
+def test_capture_report_from_another_run_is_rejected(monkeypatch, tmp_path):
+    """El resumen de captura junta el reporte del colector y el ETL: deben ser la misma corrida."""
+    report = json.loads(data.CAPTURE_REPORT.read_text(encoding="utf-8"))
+    report["run_id"] = "collect-otra-corrida"
+    other = tmp_path / "collect.json"
+    other.write_text(json.dumps(report), encoding="utf-8")
+    monkeypatch.setattr(data, "CAPTURE_REPORT", other)
+    with pytest.raises(data.SourceMissing, match=r"collect-otra-corrida.*analizó"):
+        data.load_capture()
+
+
 def test_no_destructive_code_in_dashboard():
     """El tablero no ejecuta procesos, no habla con Docker y no escribe en Cassandra."""
     source = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "dashboard").rglob("*.py"))

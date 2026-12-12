@@ -74,7 +74,7 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 
 ### Pruebas automatizadas
 - `uv run ruff check . && uv run ruff format --check .`: limpio (2026-12-12; `evidence/` se excluye para conservar los scripts tal como se ejecutaron).
-- `uv run --locked --group dashboard pytest`: 253 passed, 1 skipped (`pyspark` solo existe en el contenedor), 6 deselected (2026-12-12). `pytest.ini_options` excluye por omisión `integration`, `live_readonly` y `spark`.
+- `uv run --locked --group dashboard pytest`: 254 passed, 1 skipped (`pyspark` solo existe en el contenedor), 6 deselected (2026-12-12). `pytest.ini_options` excluye por omisión `integration`, `live_readonly` y `spark`.
 - `uv run pytest -m integration`: 5 passed contra el clúster desechable (`docker compose -f compose.test.yaml up -d --wait`). Antes de escribir, `tests/integration/conftest.py` exige que el clúster se llame `cb-test-cluster`; si no, la sesión termina con código 3.
 - `uv run --group dashboard pytest -m live_readonly`: 1 passed contra el clúster académico, solo lectura (`.env`).
 - Historial: el 2026-11-23 eran 153 passed y 5 de integración contra el clúster académico.
