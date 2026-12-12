@@ -1,0 +1,19 @@
+{"opened": ["19041:monitor", "19041:analytics", "19042:monitor", "19042:analytics", "19043:monitor", "19043:analytics"]}
+{"at": "02:17:22", "19041": "m:9 a:8 new:159", "19042": "m:9 a:8 new:156", "19043": "m:9 a:8 new:146"}
+{"at": "02:17:32", "19041": "m:9 a:10 new:180", "19042": "m:12 a:10 new:188", "19043": "m:11 a:11 new:181"}
+{"at": "02:17:43", "19041": "m:11 a:10 new:162", "19042": "m:12 a:12 new:186", "19043": "m:13 a:11 new:181"}
+{"at": "02:17:56", "19041": "m:12 a:11 new:181", "19042": "m:13 a:12 new:183", "19043": "m:FAIL-OperationTimedOut a:FAIL-OperationTimedOut new:FAIL-auth-timeout"}
+{"at": "02:18:18", "19041": "m:11 a:10 new:159", "19042": "m:11 a:10 new:166", "19043": "m:FAIL-OperationTimedOut a:FAIL-OperationTimedOut new:187"}
+{"at": "02:18:37", "19041": "m:FAIL-OperationTimedOut a:FAIL-OperationTimedOut new:FAIL-auth-timeout", "19042": "m:12 a:11 new:183", "19043": "m:12 a:12 new:183"}
+{"at": "02:19:02", "19041": "m:FAIL-OperationTimedOut a:FAIL-OperationTimedOut new:FAIL-auth-timeout", "19042": "m:12 a:13 new:184", "19043": "m:13 a:12 new:185"}
+{"at": "02:19:23", "19041": "m:FAIL-OperationTimedOut a:FAIL-OperationTimedOut new:FAIL-auth-timeout", "19042": "m:13 a:11 new:176", "19043": "m:11 a:10 new:172"}
+{"at": "02:19:47", "19041": "m:FAIL-OperationTimedOut a:FAIL-OperationTimedOut new:FAIL-auth-timeout", "19042": "m:15 a:11 new:170", "19043": "m:12 a:11 new:178"}
+{"at": "02:20:12", "19041": "m:24 a:11 new:158", "19042": "m:11 a:10 new:163", "19043": "m:FAIL-OperationTimedOut a:8 new:FAIL-auth-timeout"}
+{"at": "02:20:30", "19041": "m:14 a:13 new:193", "19042": "m:12 a:11 new:190", "19043": "m:12 a:9 new:196"}
+{"at": "02:20:44", "19041": "m:11 a:10 new:182", "19042": "m:12 a:10 new:181", "19043": "m:12 a:12 new:191"}
+{"at": "02:20:54", "19041": "m:16 a:10 new:161", "19042": "m:11 a:9 new:176", "19043": "m:13 a:11 new:172"}
+{"at": "02:21:05", "19041": "m:13 a:10 new:162", "19042": "m:12 a:10 new:167", "19043": "m:12 a:11 new:168"}
+{"at": "02:21:18", "19041": "m:14 a:12 new:190", "19042": "m:12 a:11 new:180", "19043": "m:11 a:11 new:185"}
+{"at": "02:21:29", "19041": "m:22 a:12 new:164", "19042": "m:10 a:10 new:159", "19043": "m:11 a:11 new:163"}
+{"at": "02:21:40", "19041": "m:25 a:11 new:161", "19042": "m:12 a:11 new:215", "19043": "m:11 a:10 new:166"}
+{"at": "02:21:53", "19041": "m:13 a:12 new:202", "19042": "m:11 a:10 new:179", "19043": "m:12 a:11 new:172"}

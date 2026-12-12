@@ -1,8 +1,14 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-11-24 01:13 UTC, tras revisar el guion nuevo y abrir el PR del deck. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-12-12 04:45 UTC, durante el sprint de confiabilidad de la demo. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
+- **Sprint «Demo Excellence & Reliability» (en curso, rama `feat/demo-reliability-sprint` desde `34d7fd6`, sin publicar).**
+  - Especificación: el texto pegado «Gate 0 Accepted — Begin Implementation». El prompt original del sprint que menciona no está disponible en ninguna transcripción; se trabaja con el texto pegado.
+  - Hecho y verificado: prueba del feed sin puerto 1 (inyección en `connect`); `dashboard/live.py` con presupuesto de 2 s y modo veraz (una foto reutilizada ya no es EN VIVO); veredicto de quórum solo con lectura real; clúster de pruebas desechable (`compose.test.yaml`, `cb-test-cassandra`, 127.0.0.1:19141, tmpfs) y barrera de identidad (`cb-test-cluster`) antes de escribir.
+  - Pruebas: `uv run --group dashboard pytest` → 226 passed, 1 skipped, 6 deselected; `-m integration` (clúster de pruebas) → 5 passed; `-m live_readonly` (académico, solo lectura) → 1 passed.
+  - Diagnóstico L14: `evidence/diag_20261212/README.md` (falla la autenticación a `LOCAL_QUORUM` entre réplicas; hipótesis de relojes sin confirmar). Sin reinicios.
+  - Pendiente: correcciones de la auditoría cifra-fuente (lista en el brief de revisión), modo grabado en checkout limpio, rediseño visual con capturas antes/después, lanzador + preflight + guías de demo, VERIFICATION.md y brief para Codex.
 - **Rediseño del deck «Dark Editorial» (2026-11-23): hecho y verificado; rama `feat/deck-dark-editorial`, PR a `main`.**
   - `docs/coinbase_monitor.pptx` tiene las 12 diapositivas nuevas. Render real en `data/render/` (12 PNG + `deck.pdf`), revisado uno por uno.
   - **Guion y notas:** el usuario reescribió `docs/GUION.md` (formato nuevo: `## Diapositiva N. …`, sin marcadores `notas:inicio`) y pegó ese texto a mano en las notas del .pptx, que quedó guardado por PowerPoint. Revisado: las 12 notas coinciden con el guion y lo visible es idéntico a la construcción del generador (mismos PNG).
