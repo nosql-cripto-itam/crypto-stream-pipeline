@@ -33,6 +33,8 @@ build-backend = "uv_build"
 line-length = 100
 target-version = "py312"
 src = ["src", "tests", "spark_jobs"]
+# evidence/ guarda los scripts de diagnóstico tal como se ejecutaron: no se reformatean.
+extend-exclude = ["evidence"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
@@ -41,6 +43,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
 # El tablero arma HTML/CSS en plantillas largas y su texto de interfaz usa tipografía
 # deliberada (σ, ×, –, ≤): no son caracteres ambiguos sino contenido.
 "dashboard/**/*.py" = ["E501", "RUF001", "RUF002", "RUF003"]
+"tests/dashboard/*.py" = ["E501", "RUF001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
