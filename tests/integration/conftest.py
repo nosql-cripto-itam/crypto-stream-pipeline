@@ -63,6 +63,16 @@ def _cluster_name() -> str:
     raise RuntimeError(f"no se pudo identificar el clúster de pruebas: {last}")
 
 
+def require_test_cluster(name: str) -> None:
+    """Aborta TODA la sesión de pruebas si el clúster no es el desechable."""
+    if name != TEST_CLUSTER_NAME:
+        pytest.exit(
+            f"{TEST_HOSTS} es el clúster {name!r}, no {TEST_CLUSTER_NAME!r}: "
+            "se aborta antes de escribir nada",
+            returncode=3,
+        )
+
+
 @pytest.fixture(scope="session", autouse=True)
 def isolated_cluster():
     """Fija el entorno de pruebas, verifica la identidad y aplica `setup_db` (idempotente)."""
@@ -72,12 +82,7 @@ def isolated_cluster():
         if not _reachable():
             pytest.skip(f"clúster de pruebas apagado en {TEST_HOSTS}: `{START}`")
         name = _cluster_name()
-        if name != TEST_CLUSTER_NAME:
-            pytest.exit(
-                f"{TEST_HOSTS} es el clúster {name!r}, no {TEST_CLUSTER_NAME!r}: "
-                "se aborta antes de escribir nada",
-                returncode=3,
-            )
+        require_test_cluster(name)
         from coinbase_pipeline.ops import setup_db
 
         setup_db()
