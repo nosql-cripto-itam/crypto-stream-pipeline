@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
 import socket
 from pathlib import Path
 
@@ -12,6 +14,8 @@ pytest.importorskip("pandas")
 pytest.importorskip("streamlit")
 
 from dashboard import data, preflight
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _run(**kw) -> tuple[int, str]:
@@ -30,7 +34,8 @@ def test_recorded_mode_is_ready_with_the_versioned_evidence(monkeypatch):
     code, text = _run()
     assert code == 0 and "FALLA" not in text
     assert "960 pendientes → 0 tras replay" in text and "16 266 tickers" in text
-    assert text.endswith("el modo grabado está listo")
+    # En un clon sin data/ el diario y el lago locales son avisos, no fallas.
+    assert re.search(r"el modo grabado está listo(, con \d+ aviso\(s\))?$", text)
 
 
 @pytest.mark.parametrize("target", ["missing", "corrupt", "empty"])
@@ -43,7 +48,7 @@ def test_broken_evidence_fails_the_check_and_names_the_source(monkeypatch, tmp_p
     monkeypatch.setattr(data, "CAPTURE_REPORT", report)
     code, text = _run()
     assert code == 1
-    assert re.search(r"FALLA captura \(colector \+ ETL\): .+", text)
+    assert re.search(r"FALLA captura \(colector \+ ETL\) \((falta|inválida)\): .+", text)
     assert "el modo grabado NO está listo" in text
 
 
@@ -65,3 +70,120 @@ def test_preflight_source_never_writes():
         r"open\([^)]*['\"]w",
     ):
         assert not re.search(pattern, source), pattern
+
+
+# --- Contratos de las fuentes (F11): existir y parsear no basta ---------------------------------
+
+
+def _copy(tmp_path: Path, name: str) -> Path:
+    target = tmp_path / name
+    shutil.copytree(ROOT / name, target, ignore=shutil.ignore_patterns("*/"))
+    return target
+
+
+def _use_results(monkeypatch, tmp_path) -> Path:
+    results = _copy(tmp_path, "results")
+    monkeypatch.setattr(data, "RESULTS", results)
+    return results
+
+
+def _use_evidence(monkeypatch, tmp_path) -> Path:
+    evidence = _copy(tmp_path, "evidence")
+    monkeypatch.setattr(data, "EVIDENCE", evidence)
+    monkeypatch.setattr(data, "CAPTURE_REPORT", evidence / data.CAPTURE_REPORT.name)
+    return evidence
+
+
+def test_q1_without_its_columns_fails(monkeypatch, tmp_path):
+    """Repro de Codex: un CSV válido sin las columnas que la vista lee pasaba la revisión."""
+    results = _use_results(monkeypatch, tmp_path)
+    (results / "q1_volatility.csv").write_text("product_id,otra\nBTC-USD,1\n", encoding="utf-8")
+    code, text = _run()
+    assert code == 1
+    assert re.search(
+        r"FALLA análisis Q1–Q5 \(inválida\): \S*results/q1_volatility.csv: faltan columnas "
+        r"n_returns, std_10s",
+        text,
+    )
+    assert text.endswith("NO está listo (1 fuente(s) obligatoria(s) con FALLA)")
+
+
+def test_empty_second_fault_log_fails(monkeypatch, tmp_path):
+    """Repro de Codex: un registro vacío del experimento 2 pasaba la revisión."""
+    evidence = _use_evidence(monkeypatch, tmp_path)
+    (evidence / "cassandra_two_nodes_down.txt").write_text("", encoding="utf-8")
+    code, text = _run()
+    assert code == 1
+    assert re.search(
+        r"FALLA experimentos de falla \(inválida\): \S*evidence/cassandra_two_nodes_down.txt: "
+        r"sin pasos reconocibles",
+        text,
+    )
+    assert "AVISO experimento 2 vs reconciliación" in text  # no se pudo comparar: solo avisa
+    assert text.endswith("NO está listo (1 fuente(s) obligatoria(s) con FALLA)")
+    # La reconciliación tiene su propia evidencia y sigue OK (F10).
+    assert "OK    reconciliación diario vs Cassandra: 960 pendientes → 0 tras replay" in text
+
+
+def test_fault_log_without_the_stop_step_fails(monkeypatch, tmp_path):
+    evidence = _use_evidence(monkeypatch, tmp_path)
+    log = evidence / "cassandra_node_down.txt"
+    kept = [
+        line for line in log.read_text(encoding="utf-8").splitlines() if "docker stop" not in line
+    ]
+    log.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    code, text = _run()
+    assert code == 1 and "sin paso «docker stop» con marca de tiempo" in text
+
+
+def test_missing_mandatory_file_is_reported_as_missing(monkeypatch, tmp_path):
+    results = _use_results(monkeypatch, tmp_path)
+    (results / "q4_spread_vs_vol.csv").unlink()
+    code, text = _run()
+    assert code == 1
+    assert re.search(
+        r"FALLA análisis Q1–Q5 \(falta\): No se encontró \S*results/q4_spread_vs_vol", text
+    )
+
+
+def test_q3_rows_without_rows_or_with_zero_hits_are_valid_results(monkeypatch, tmp_path):
+    """Cero retornos sobre el umbral es un resultado; un archivo de |z| altos sin filas también."""
+    results = _use_results(monkeypatch, tmp_path)
+    moves = results / "q3_abrupt_moves.csv"
+    moves.write_text(moves.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
+    code, text = _run()
+    assert code == 0
+    assert "Q3: 0 de 217 evaluados superan |z| > 3 (resultado válido, no falta de datos)" in text
+
+
+def test_required_rows_cannot_be_empty(monkeypatch, tmp_path):
+    results = _use_results(monkeypatch, tmp_path)
+    by = results / "q3_abrupt_by_product.csv"
+    by.write_text(by.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
+    code, text = _run()
+    assert code == 1 and "results/q3_abrupt_by_product.csv: sin filas" in text
+
+
+def test_optional_local_sources_only_warn(monkeypatch, tmp_path):
+    evidence = _use_evidence(monkeypatch, tmp_path)
+    rec = json.loads((evidence / "reconcile_capture.json").read_text(encoding="utf-8"))
+    rec["journal_dir"] = "data/no-existe"
+    (evidence / "reconcile_capture.json").write_text(json.dumps(rec), encoding="utf-8")
+    monkeypatch.setattr(data, "LAKE", tmp_path / "sin-lago")
+    code, text = _run()
+    assert code == 0
+    assert "AVISO diario local (opcional): data/no-existe no existe" in text
+    assert "AVISO lago local (opcional):" in text
+    assert re.search(r"el modo grabado está listo, con [2-9] aviso\(s\)$", text)
+
+
+def test_unequal_experiment_and_reconciliation_is_a_warning(monkeypatch, tmp_path):
+    evidence = _use_evidence(monkeypatch, tmp_path)
+    path = evidence / "reconcile_capture_before_replay.json"
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    product = next(iter(rec["by_product"]))
+    rec["by_product"][product]["cassandra"] -= 1
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    code, text = _run()
+    assert code == 0
+    assert "AVISO experimento 2 vs reconciliación: el experimento 2 terminó con 960" in text

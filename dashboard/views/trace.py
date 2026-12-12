@@ -165,8 +165,11 @@ def _verified() -> None:
 
 
 def _suggestions(bars: pd.DataFrame) -> list[tuple[str, str, int]]:
-    """Eventos reales con interés: el cierre de las barras con mayor |z| (Q3)."""
-    moves = runtime.csv("q3_abrupt_moves.csv").head(3)
+    """Eventos reales con interés: el cierre de las barras con mayor |z| (Q3). Opcionales."""
+    try:
+        moves = runtime.csv("q3_abrupt_moves.csv").head(3)
+    except data.SourceMissing:
+        return []
     out = []
     for m in moves.itertuples():
         bar = bars[
@@ -205,17 +208,22 @@ def _explorer() -> None:
             if col.button(label, key=f"sugg::{product}::{tid}", width="stretch"):
                 st.session_state["tr_product"], st.session_state["tr_tid"] = product, tid
                 st.session_state["tr_last"] = (product, tid)
-    st.session_state.setdefault("tr_product", "BTC-USD")
-    st.session_state.setdefault(
-        "tr_tid", int(json.loads(runtime.trace_sections()[1].code)["trade_id"])
-    )
+    # Valor inicial: la primera sugerencia (sale de las barras y de Q3, las entradas de este
+    # explorador); sin sugerencias, ninguno. No depende de docs/TRACE.md (la traza verificada).
+    if "tr_tid" not in st.session_state and sugg:
+        st.session_state["tr_product"], st.session_state["tr_tid"] = sugg[0][1], sugg[0][2]
+    st.session_state.setdefault("tr_product", data.PRODUCTS[0])
+    preset = {} if "tr_tid" in st.session_state else {"value": None}
     with st.form("trace_form", border=False):
         c1, c2, c3 = st.columns([1, 1.4, 0.8])
         product = c1.selectbox("Producto", data.PRODUCTS, key="tr_product")
         lo, hi = cap.trade_id_range[product]
-        tid = c2.number_input(f"trade_id ({lo}–{hi})", min_value=0, step=1, key="tr_tid")
+        tid = c2.number_input(f"trade_id ({lo}–{hi})", min_value=0, step=1, key="tr_tid", **preset)
         c3.write("")
         submitted = c3.form_submit_button("Rastrear", width="stretch", type="primary")
+    if submitted and tid is None:
+        ui.banner("Escribe un <code>trade_id</code> para rastrear.", "warn")
+        return
     if not submitted and "tr_last" not in st.session_state:
         return
     if submitted:

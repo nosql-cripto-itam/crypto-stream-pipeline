@@ -462,3 +462,56 @@ def test_empty_bars_are_counted_from_null_close():
 def test_malformed_hosts_do_not_crash_probe(monkeypatch):
     monkeypatch.setenv("CB_CASSANDRA_HOSTS", "sin-puerto")
     assert not any(n.reachable for n in live.probe_nodes(timeout=0.1))
+
+
+# --- Fuentes independientes: una evidencia ausente no apaga paneles que no la necesitan --------
+
+FAULT_LOGS = ("cassandra_node_down.txt", "cassandra_two_nodes_down.txt")
+
+
+def _evidence_copy(tmp_path: Path) -> Path:
+    import shutil
+
+    target = tmp_path / "evidence"
+    shutil.copytree(ROOT / "evidence", target, ignore=shutil.ignore_patterns("*/"))
+    return target
+
+
+@pytest.mark.parametrize("damage", ["ausente", "vacío", "inválido"])
+@pytest.mark.parametrize("log", FAULT_LOGS)
+def test_reconciliation_survives_a_missing_or_invalid_fault_log(log, damage, monkeypatch, tmp_path):
+    """F10: la reconciliación 960 → 0 tiene su propia evidencia; el registro de falla es aparte."""
+    evidence = _evidence_copy(tmp_path)
+    if damage == "ausente":
+        (evidence / log).unlink()
+    else:
+        (evidence / log).write_text("" if damage == "vacío" else "basura\nsin pasos\n", "utf-8")
+    monkeypatch.setattr(data, "EVIDENCE", evidence)
+    monkeypatch.setattr(data, "CAPTURE_REPORT", evidence / data.CAPTURE_REPORT.name)
+    at = _run("views/resilience.py", forced=True)
+    assert not at.exception
+    text = _all_text(at)
+    assert "Experimentos de falla</b> · no disponible" in text  # este sí depende de los registros
+    assert "Reconciliación</b> · no disponible" not in text
+    assert "Faltantes antes del replay" in text and "Faltantes después de cb replay" in text
+    assert ">960<" in text and "pendientes registrados en el diario" in text  # sin comparación
+    assert "960 pendientes → 0 tras replay" in text  # el flujo de ingesta también sigue
+    assert len(at.get("plotly_chart")) >= 1
+
+
+def test_trace_explorer_works_without_the_verified_trace(monkeypatch, tmp_path):
+    """F12: sin docs/TRACE.md, la traza verificada falla sola y el explorador sigue usable."""
+    monkeypatch.setattr(data, "TRACE_MD", tmp_path / "TRACE.md")
+    at = _run("views/trace.py", forced=True)
+    assert not at.exception
+    assert "Traza</b> · no disponible" in _all_text(at)  # la verificada nombra lo que falta
+    at.segmented_control(key="trace_view").set_value("Rastrear otro evento").run()
+    assert not at.exception
+    assert "no disponible" not in _all_text(at)
+    # Valor inicial: la primera sugerencia de Q3 (XRP, el |z| más alto), no la traza verificada.
+    assert at.session_state["tr_product"] == "XRP-USD"
+    submit = next(b for b in at.get("button") if getattr(b, "label", "") == "Rastrear")
+    submit.click().run()
+    assert not at.exception
+    text = _all_text(at)
+    assert "Etapa 1" in text and "Traza</b> · no disponible" not in text

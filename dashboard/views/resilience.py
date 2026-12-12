@@ -330,8 +330,16 @@ def _cluster_now() -> None:
 
 
 def _exp2_pending() -> int | None:
-    """Pendientes del último contador registrado en el experimento de dos nodos caídos."""
-    exp = next((e for k, e in runtime.experiments().items() if "dos nodos" in k), None)
+    """Pendientes del último contador registrado en el experimento de dos nodos caídos.
+
+    Solo complementa la reconciliación (que tiene su propia evidencia): si los registros de los
+    experimentos faltan o son inválidos, devuelve None y la comparación simplemente no se hace.
+    """
+    try:
+        experiments = runtime.experiments()
+    except Exception:  # SourceMissing, InvalidSource o un registro ilegible
+        return None
+    exp = next((e for k, e in experiments.items() if "dos nodos" in k), None)
     last = next((s for s in reversed(exp.steps) if s.counters), None) if exp else None
     return last.counters["pending"] if last else None
 

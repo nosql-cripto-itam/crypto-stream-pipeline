@@ -40,18 +40,41 @@ def test_q1_note_reads_the_bar_length_and_the_smallest_sample():
     assert "√(segundos por año / 10)" in text and "DOGE tiene n = 29 retornos" in text
 
 
-def test_q3_negative_result_is_only_claimed_when_no_return_crossed_the_threshold():
-    by, meta = _csv("q3_abrupt_by_product.csv"), _json("analytics_meta.json")["q3"]
-    assert by["n_abs_z_gt_3"].sum() == 0
-    assert claims.q3_note(by, meta).startswith("Resultado negativo legítimo")
-    k = claims.q3_kpis(by, meta)
-    assert (k["events_label"], k["events_sub"], k["scored_sub"]) == (
+def test_q3_counts_come_from_q1_and_q3_and_match_the_review():
+    """F13: 317 retornos en Q1, 217 evaluados en Q3, 100 sin evaluar, 0 sobre el umbral."""
+    q1, by = _csv("q1_volatility.csv"), _csv("q3_abrupt_by_product.csv")
+    assert claims.q3_counts(by, q1) == {"scored": 217, "total": 317, "unscored": 100, "exceeded": 0}
+    # Cada activo pierde exactamente sus retornos sin historia mínima (min_obs = 20).
+    meta = _json("analytics_meta.json")["q3"]
+    merged = q1.merge(by, on="product_id")
+    assert ((merged["n_returns"] - merged["n_scored"]) == meta["min_obs"]).all()
+
+
+def test_q3_negative_result_is_scoped_to_the_evaluated_sample():
+    q1, by, meta = (
+        _csv("q1_volatility.csv"),
+        _csv("q3_abrupt_by_product.csv"),
+        _json("analytics_meta.json")["q3"],
+    )
+    text = claims.q3_note(by, meta, q1)
+    assert text.startswith("Resultado negativo legítimo, acotado a la muestra evaluada.")
+    assert "De los 317 retornos de 10 s (Q1), 217 tenían historia suficiente" in text
+    assert "(ventana de hasta 30, mínimo 20)" in text
+    assert "Los otros 100 no se evaluaron" in text and "ninguno superó |z| > 3" in text
+    # Ya no afirma que «ningún retorno» superó el umbral ni que «cada retorno» se evaluó.
+    assert "ningún retorno" not in text and "Cada retorno" not in text
+    # Sin Q1, solo dice lo evaluado.
+    assert claims.q3_note(by, meta).count("217") == 1 and "317" not in claims.q3_note(by, meta)
+    k = claims.q3_kpis(by, meta, q1)
+    assert (k["events_label"], k["events_value"], k["scored_value"], k["scored_sub"]) == (
         "Eventos |z| > 3",
-        "en los 5 activos",
-        "DOGE: 9 (pocos datos)",
+        "0",
+        "217",
+        "de 317 · DOGE: 9 (pocos datos)",
     )
     crossed = by.assign(n_abs_z_gt_3=[0, 2, 0, 0, 0])
-    assert claims.q3_note(crossed, meta).startswith("2 retornos superaron |z| > 3")
+    assert "; 2 superaron |z| > 3." in claims.q3_note(crossed, meta, q1)
+    assert not claims.q3_note(crossed, meta, q1).startswith("Resultado negativo")
 
 
 def test_q3_axis_always_shows_the_threshold_and_never_clips_a_point():

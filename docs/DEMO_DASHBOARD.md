@@ -7,7 +7,7 @@ Instrucciones del tablero, separadas de la presentación aceptada (`docs/coinbas
 ## Antes de entrar al salón (5 min)
 
 ```bash
-bash scripts/dashboard.sh revisar          # debe terminar en «el modo grabado está listo»
+bash scripts/dashboard.sh revisar          # debe terminar en «el modo grabado está listo» (sin FALLA)
 bash scripts/dashboard.sh                  # modo grabado; abrir http://localhost:8501
 ```
 
@@ -46,8 +46,8 @@ Igual que el corto, con estas paradas extra:
 
 1. **Mercado (+45 s), al inicio.** Las tarjetas dicen HISTÓRICO y la ventana real de cada activo. Elegir ETH, pasar el cursor por la gráfica: cierre por barra, banda de máximo y mínimo muestreados, spread abajo. Si hay un colector corriendo, la vista abre con el estado vivo: el colector **ACTIVO** y los precios con su edad.
 2. **Paso a paso del experimento 2 (+45 s).** Elegir «Experimento 2» y avanzar con «Siguiente ▶» hasta el paso 3 («tras ~30 s»); la línea dorada se para en el punto 675. Bajar un poco: el anillo con dos nodos caídos y el contador con 675 pendientes. Luego el paso 5 («nodos 2 y 3 sanos»): 960 pendientes aunque los nodos ya volvieron: lo que no se pudo escribir queda pendiente en el diario hasta `cb replay`. Bajar a **Reconciliación**: faltantes por producto antes y después.
-3. **Q3 (+20 s).** «Ningún retorno superó |z| > 3 en esta ventana: es un resultado negativo, no una alerta inventada.»
-4. **Explorador de trazas (+30 s).** «Rastrear otro evento» → la primera sugerencia (el |z| más alto de Q3). Las etapas sin fuente dicen por qué; el diario no se versiona, así que en otro equipo esa etapa aparece como no disponible.
+3. **Q3 (+20 s).** «De los 317 retornos de 10 s, 217 tenían al menos 20 previos para compararse; ninguno de esos 217 superó |z| > 3. Es un resultado negativo acotado a esa muestra, no una alerta inventada; de los otros 100 no se concluye nada.» (Las cifras están en la nota de la pestaña Q3.)
+4. **Explorador de trazas (+30 s).** «Rastrear otro evento»: el campo ya trae la primera sugerencia (el |z| más alto de Q3); «Rastrear». Las etapas sin fuente dicen por qué; el diario no se versiona, así que en otro equipo esa etapa aparece como no disponible.
 
 ## Respaldo: si algo falla
 
@@ -62,7 +62,7 @@ Igual que el corto, con estas paradas extra:
 
 ## Lista de ensayo
 
-- [ ] `bash scripts/dashboard.sh revisar` termina en «el modo grabado está listo».
+- [ ] `bash scripts/dashboard.sh revisar` termina en «el modo grabado está listo» (los AVISO de diario y lago locales son normales en otro equipo; una FALLA no).
 - [ ] La cabecera dice **GRABADO** y las cuatro vistas cargan sin «no disponible».
 - [ ] La frase de la vista de fallas dice 960 tickers y 0 faltantes; la línea de tiempo muestra «960 → 0».
 - [ ] Botones «Siguiente ▶» y «◀ Anterior» mueven la línea dorada.

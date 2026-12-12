@@ -59,6 +59,10 @@ class SourceMissing(Exception):
     """Falta una fuente (archivo, credencial o servicio). El mensaje se muestra tal cual."""
 
 
+class InvalidSource(SourceMissing):
+    """El archivo existe pero no cumple su contrato (columnas, filas, pasos o claves)."""
+
+
 # ---------------------------------------------------------------------------------------------
 # Frescura y modo
 # ---------------------------------------------------------------------------------------------
@@ -220,12 +224,54 @@ def rel(path: Path) -> str:
 
 
 def load_json(path: Path) -> dict[str, Any]:
-    return json.loads(_require(path).read_text(encoding="utf-8"))
+    try:
+        return json.loads(_require(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise InvalidSource(f"{rel(path)}: JSON inválido (línea {exc.lineno})") from None
+
+
+# Contrato de cada resultado: columnas que el tablero lee y si un archivo sin filas es un
+# resultado válido. Lo comparten las vistas y la revisión previa (`preflight`): un CSV que se lee
+# pero no trae lo que la vista necesita es evidencia inválida, no un panel vacío.
+CSV_CONTRACT: dict[str, tuple[tuple[str, ...], bool]] = {
+    "bars_10s.csv": (
+        ("product_id", "bar_start", "open", "high_sampled", "low_sampled", "close", "n_ticks",
+         "last_trade_id", "mean_rel_spread_bps"),
+        False,
+    ),
+    "q1_volatility.csv": (("product_id", "n_returns", "std_10s"), False),
+    "q2_correlation.csv": (("product_id", *PRODUCTS), False),
+    "q2_pair_n.csv": (("product_id", *PRODUCTS), False),
+    "q3_abrupt_by_product.csv": (("product_id", "n_scored", "n_abs_z_gt_3", "max_abs_z"), False),
+    # Los |z| más altos; sin filas solo si no hubo retornos evaluados. No es una lista de alertas.
+    "q3_abrupt_moves.csv": (("product_id", "bar_start", "z"), True),
+    "q3_zscore_series.csv": (("product_id", "bar_start", "log_return", "z"), False),
+    "q4_spread_vs_vol.csv": (("product_id", "n_quotes", "median_bps", "p95_bps", "std_10s"), False),
+    "q5_crossovers.csv": (
+        ("product_id", "sma_crossovers", "ema_crossovers", "bull_bars", "bear_bars"),
+        False,
+    ),
+    "q5_ma_series.csv": (
+        ("product_id", "bar_start", "close", "sma_fast", "sma_slow", "regime_sma"),
+        False,
+    ),
+}  # fmt: skip
 
 
 def load_csv(name: str) -> pd.DataFrame:
-    """Un CSV de `results/` tal cual lo escribió Spark (sin recalcular nada)."""
-    return pd.read_csv(_require(RESULTS / name))
+    """Un CSV de `results/` tal cual lo escribió Spark (sin recalcular nada), validado contra su contrato."""
+    path = _require(RESULTS / name)
+    try:
+        frame = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        raise InvalidSource(f"{rel(path)} está vacío (ni siquiera encabezado)") from None
+    columns, may_be_empty = CSV_CONTRACT.get(name, ((), True))
+    missing = [c for c in columns if c not in frame.columns]
+    if missing:
+        raise InvalidSource(f"{rel(path)}: faltan columnas {', '.join(missing)}")
+    if frame.empty and not may_be_empty:
+        raise InvalidSource(f"{rel(path)}: sin filas")
+    return frame
 
 
 def _utc_column(frame: pd.DataFrame, column: str) -> pd.DataFrame:
@@ -465,34 +511,58 @@ def _derive_node_states(steps: list[FaultStep]) -> None:
         step.node_state = dict(state)
 
 
+def validate_experiment(exp: FaultExperiment) -> FaultExperiment:
+    """Lo mínimo que la vista y el guion afirman de un experimento: falla, regreso y contadores."""
+    problems = []
+    if not exp.steps:
+        problems.append("sin pasos reconocibles")
+    else:
+        for kind, text in (("stop", "docker stop"), ("start", "docker start")):
+            if not any(s.kind == kind and s.at for s in exp.steps):
+                problems.append(f"sin paso «{text}» con marca de tiempo")
+        if not any(s.counters for s in exp.steps):
+            problems.append("sin contadores del colector")
+    if problems:
+        raise InvalidSource(f"{exp.source}: {'; '.join(problems)}")
+    return exp
+
+
 def load_experiments() -> dict[str, FaultExperiment]:
     return {
-        "Experimento 1 · un nodo caído": parse_fault_log(EVIDENCE / "cassandra_node_down.txt"),
-        "Experimento 2 · dos nodos caídos": parse_fault_log(
-            EVIDENCE / "cassandra_two_nodes_down.txt"
+        "Experimento 1 · un nodo caído": validate_experiment(
+            parse_fault_log(EVIDENCE / "cassandra_node_down.txt")
+        ),
+        "Experimento 2 · dos nodos caídos": validate_experiment(
+            parse_fault_log(EVIDENCE / "cassandra_two_nodes_down.txt")
         ),
     }
 
 
 def load_reconcile() -> pd.DataFrame:
     """Diario vs Cassandra por producto, antes y después del replay (evidencia de `cb reconcile`)."""
-    before = load_json(EVIDENCE / "reconcile_capture_before_replay.json")
-    after = load_json(EVIDENCE / "reconcile_capture.json")
+    paths = (EVIDENCE / "reconcile_capture_before_replay.json", EVIDENCE / "reconcile_capture.json")
+    before, after = (load_json(p) for p in paths)
     rows = []
-    for product in PRODUCTS:
-        b, a = before["by_product"].get(product), after["by_product"].get(product)
-        if not b or not a:
-            continue
-        rows.append(
-            {
-                "product_id": product,
-                "journal": b["journal"],
-                "cassandra_before": b["cassandra"],
-                "missing_before": b["journal"] - b["cassandra"],
-                "cassandra_after": a["cassandra"],
-                "missing_after": a["journal"] - a["cassandra"],
-            }
-        )
+    try:
+        for product in PRODUCTS:
+            b, a = before["by_product"].get(product), after["by_product"].get(product)
+            if not b or not a:
+                continue
+            rows.append(
+                {
+                    "product_id": product,
+                    "journal": int(b["journal"]),
+                    "cassandra_before": int(b["cassandra"]),
+                    "missing_before": int(b["journal"]) - int(b["cassandra"]),
+                    "cassandra_after": int(a["cassandra"]),
+                    "missing_after": int(a["journal"]) - int(a["cassandra"]),
+                }
+            )
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        names = " / ".join(rel(p) for p in paths)
+        raise InvalidSource(f"{names}: estructura inválida ({type(exc).__name__}: {exc})") from None
+    if not rows:
+        raise InvalidSource(f"{rel(paths[0])}: ningún producto con diario y Cassandra")
     return pd.DataFrame(rows)
 
 
@@ -513,8 +583,9 @@ class TraceSection:
     table: dict[str, str] = field(default_factory=dict)
 
 
-def parse_trace_md(path: Path = TRACE_MD) -> dict[int, TraceSection]:
+def parse_trace_md(path: Path | None = None) -> dict[int, TraceSection]:
     """Secciones de `docs/TRACE.md`: texto, bloque JSON y tabla `columna | valor`, sin reinterpretar."""
+    path = TRACE_MD if path is None else path  # se resuelve al llamar (las pruebas lo sustituyen)
     sections: dict[int, TraceSection] = {}
     current: TraceSection | None = None
     in_code = False

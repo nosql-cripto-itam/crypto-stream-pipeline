@@ -101,35 +101,62 @@ def q2_note(corr: pd.DataFrame, pair_n: pd.DataFrame) -> str:
     )
 
 
-def q3_kpis(by: pd.DataFrame, meta: dict) -> dict[str, str]:
-    threshold = f"{meta['threshold']:g}"
-    total = int(by["n_abs_z_gt_3"].sum())
-    worst = by.loc[by["max_abs_z"].idxmax()]
-    product, n = thinnest(by, "n_scored")
+def q3_counts(by: pd.DataFrame, q1: pd.DataFrame | None = None) -> dict[str, int | None]:
+    """Retornos evaluados por Q3 frente al total de Q1 (los demás no tenían historia suficiente)."""
+    scored = int(by["n_scored"].sum())
+    total = int(q1["n_returns"].sum()) if q1 is not None else None
     return {
-        "events_label": f"Eventos |z| > {threshold}",
-        "events_value": str(total),
-        "events_sub": f"en los {len(by)} activos",
-        "max_value": f"{worst['max_abs_z']:.2f}",
-        "max_sub": str(worst["product_id"]),
-        "scored_value": fmt_int(by["n_scored"].sum()),
-        "scored_sub": f"{short(product)}: {n} (pocos datos)",
+        "scored": scored,
+        "total": total,
+        "unscored": total - scored if total is not None else None,
+        "exceeded": int(by["n_abs_z_gt_3"].sum()),
     }
 
 
-def q3_note(by: pd.DataFrame, meta: dict) -> str:
-    total = int(by["n_abs_z_gt_3"].sum())
+def q3_kpis(by: pd.DataFrame, meta: dict, q1: pd.DataFrame | None = None) -> dict[str, str]:
     threshold = f"{meta['threshold']:g}"
-    if total == 0:
-        return (
-            f"Resultado negativo legítimo: ningún retorno superó |z| > {threshold} frente a sus "
-            f"{meta['window_rows']} retornos previos en esta ventana. Cada retorno se evaluó con al "
-            f"menos {meta['min_obs']} previos; no se inventan alertas."
-        )
-    return (
-        f"{total} retornos superaron |z| > {threshold} frente a sus {meta['window_rows']} retornos "
-        f"previos (mínimo {meta['min_obs']} previos por evaluación)."
+    counts = q3_counts(by, q1)
+    worst = by.loc[by["max_abs_z"].idxmax()]
+    product, n = thinnest(by, "n_scored")
+    of_total = f"de {fmt_int(counts['total'])} · " if counts["total"] is not None else ""
+    return {
+        "events_label": f"Eventos |z| > {threshold}",
+        "events_value": str(counts["exceeded"]),
+        "events_sub": f"entre los retornos evaluados de los {len(by)} activos",
+        "max_value": f"{worst['max_abs_z']:.2f}",
+        "max_sub": str(worst["product_id"]),
+        "scored_value": fmt_int(counts["scored"]),
+        "scored_sub": f"{of_total}{short(product)}: {n} (pocos datos)",
+    }
+
+
+def q3_note(by: pd.DataFrame, meta: dict, q1: pd.DataFrame | None = None) -> str:
+    """Conclusión de Q3 acotada a la muestra evaluada: no a todos los retornos de la captura."""
+    c = q3_counts(by, q1)
+    threshold = f"{meta['threshold']:g}"
+    window = (
+        f"la media y la desviación de sus retornos previos (ventana de hasta "
+        f"{meta['window_rows']}, mínimo {meta['min_obs']})"
     )
+    if c["total"] is not None:
+        sample = (
+            f"De los {fmt_int(c['total'])} retornos de 10 s (Q1), {fmt_int(c['scored'])} tenían "
+            f"historia suficiente y se compararon con {window}"
+        )
+        rest = (
+            f" Los otros {fmt_int(c['unscored'])} no se evaluaron: no hay conclusión sobre ellos."
+            if c["unscored"]
+            else ""
+        )
+    else:
+        sample = f"Se evaluaron {fmt_int(c['scored'])} retornos de 10 s contra {window}"
+        rest = ""
+    if c["exceeded"] == 0:
+        return (
+            f"Resultado negativo legítimo, acotado a la muestra evaluada. {sample}; ninguno superó "
+            f"|z| > {threshold}.{rest} No se inventan alertas."
+        )
+    return f"{sample}; {fmt_int(c['exceeded'])} superaron |z| > {threshold}.{rest}"
 
 
 def q3_range(z: pd.Series, threshold: float) -> tuple[float, float]:

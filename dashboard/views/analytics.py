@@ -177,7 +177,11 @@ def _q3() -> None:
         title=dict(text="z", font=dict(size=13)),
     )
     ui.chart(fig)
-    k = claims.q3_kpis(by, meta)
+    try:  # el total de retornos (Q1) solo acota el texto; sin Q1, se dice solo lo evaluado
+        q1 = runtime.csv("q1_volatility.csv")
+    except data.SourceMissing:
+        q1 = None
+    k = claims.q3_kpis(by, meta, q1)
     c1, c2, c3 = st.columns(3)
     c1.markdown(
         ui.kpi(k["events_label"], k["events_value"], k["events_sub"]), unsafe_allow_html=True
@@ -186,7 +190,7 @@ def _q3() -> None:
     c3.markdown(
         ui.kpi("Retornos evaluados", k["scored_value"], k["scored_sub"]), unsafe_allow_html=True
     )
-    ui.banner(ui.esc(claims.q3_note(by, meta)), "hist")
+    ui.banner(ui.esc(claims.q3_note(by, meta, q1)), "hist")
     _caption("results/q3_zscore_series.csv · results/q3_abrupt_by_product.csv")
 
 
