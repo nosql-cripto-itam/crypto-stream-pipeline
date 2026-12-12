@@ -12,13 +12,13 @@ El sprint se ejecutó a partir del texto pegado «Gate 0 Accepted — Begin Impl
 |---|---|
 | Rama | `feat/demo-reliability-sprint` (no publicada; sin push ni PR) |
 | Inicio | `34d7fd6ce0312ae4fef005f3c03952b06dec07a7` |
-| Fin (código, pruebas y documentación) | `76998fe7366d54e8f0b4e4a5301e982947c19ae7` |
-| Después del fin | un commit que solo agrega este brief y actualiza `MEMORY.md` |
+| Fin (código, pruebas y documentación) | `72b995a8a929d3896f84105815d04f1319cbf152` |
+| Después del fin | un commit que solo actualiza este brief, `VERIFICATION.md`, `README.md` y `MEMORY.md` con el SHA y los conteos finales |
 
 ```bash
-git log --oneline 34d7fd6..76998fe          # 17 commits
-git diff --stat 34d7fd6..76998fe            # 54 archivos, +3649 / −853
-git diff --diff-filter=MDR --stat 34d7fd6..76998fe -- evidence results docs/GUION.md docs/coinbase_monitor.pptx   # debe salir vacío
+git log --oneline 34d7fd6..72b995a          # 20 commits
+git diff --stat 34d7fd6..72b995a            # 55 archivos, +3771 / −855
+git diff --diff-filter=MDR --stat 34d7fd6..72b995a -- evidence results docs/GUION.md docs/coinbase_monitor.pptx   # debe salir vacío
 ```
 
 `a695f6d` introdujo una regresión de prueba que `07240bd` corrige (no se pudo enmendar el commit). `2467df8` excluye `evidence/` de ruff para conservar los scripts de diagnóstico tal como se ejecutaron.
@@ -29,7 +29,7 @@ git diff --diff-filter=MDR --stat 34d7fd6..76998fe -- evidence results docs/GUIO
 - **Paquete:** `src/coinbase_pipeline/config.py` (`replication_factor()`, `node_containers()`), `src/coinbase_pipeline/ops.py` (`setup_db` y `schema_statements` aceptan RF ≠ 3 solo para el clúster de pruebas de un nodo). Con las variables sin definir, el comportamiento es el de antes (RF 3, `cb-cassandra-1..3`).
 - **Pruebas:** `compose.test.yaml`, `tests/integration/conftest.py` (nuevo), `tests/integration/test_cassandra.py`, `tests/unit/test_integration_guard.py`, `tests/unit/test_feed.py`, `tests/unit/test_store.py`, `tests/dashboard/{test_live,test_claims,test_preflight}.py` (nuevos), `tests/dashboard/test_dashboard.py`, `pyproject.toml` (marcadores `integration`, `live_readonly`; `addopts`).
 - **Evidencia nueva** (nada existente se modificó): `evidence/diag_20261212/`, `evidence/dashboard_clean_checkout_20261212/`, `evidence/dashboard_latency_20261212/`.
-- **Documentación:** `docs/DASHBOARD.md`, `docs/DEMO_DASHBOARD.md`, `docs/VERIFICATION.md` (§11 fechada, §11b nueva), `README.md`, `AGENTS.md`, `LESSONS.md` (L14), `MEMORY.md`, `docs/img/dashboard_v2_*.png` (nuevas; las capturas anteriores siguen sin cambios).
+- **Documentación:** `docs/DASHBOARD.md`, `docs/DEMO_DASHBOARD.md`, `docs/VERIFICATION.md` (§11 fechada, §11b nueva), `README.md`, `AGENTS.md`, `LESSONS.md` (L14), `MEMORY.md`, `docs/img/dashboard_v2_*.png` (nuevas; las capturas anteriores siguen sin cambios), este brief (`docs/review/`).
 
 ## Defectos reproducidos y su prueba de regresión
 
@@ -45,19 +45,20 @@ git diff --diff-filter=MDR --stat 34d7fd6..76998fe -- evidence results docs/GUIO
 | 8 | Un reporte de captura de otra corrida se mezclaba con el ETL sin aviso | `load_capture` exige el mismo `run_id` | `test_dashboard.py::test_capture_report_from_another_run_is_rejected` (agregada al final del sprint) |
 | 9 | La gráfica de ticks recientes unía con una recta los huecos del colector | `gap_broken` corta la línea a partir de 60 s sin ticks | `test_recent_ticks_line_breaks_across_collector_gaps` |
 | 10 | Mensajes con puertos 19041–19043 fijos aunque `CB_CASSANDRA_HOSTS` apuntara a otro lado | `hosts_text()` | `test_unreachable_message_names_the_configured_hosts` |
-| 11 | En un clon limpio sin `.env`, una prueba de presupuesto fallaba antes de tocar la red | Credenciales falsas explícitas en esas pruebas | corrida completa en el clon limpio (252 passed en `f0af423`) |
+| 11 | En un clon limpio sin `.env`, una prueba de presupuesto fallaba antes de tocar la red | Credenciales falsas explícitas en esas pruebas | corrida completa en el clon limpio (252 passed en `07240bd`) |
 | 12 | El tablero cargaba fuentes de Google (falla sin red) | Source Sans y Source Code servidas por Streamlit | `evidence/dashboard_clean_checkout_20261212/` (0 peticiones fuera de 127.0.0.1) |
+| 13 | Con el reporte de captura vacío, inválido o sin `stream`, la vista Mercado entera fallaba (el aviso de modo grabado leía la fecha fuera de un panel aislado). Encontrado al cerrar el sprint | La fecha se lee con respaldo, como en la barra lateral | `test_dashboard.py::test_broken_evidence_never_kills_a_page` (4 vistas × 3 daños) |
 
 ## Comandos
 
 ```bash
 uv sync --locked --group dashboard
 uv run ruff check . && uv run ruff format --check .
-uv run --locked --group dashboard pytest                    # esperado: 254 passed, 1 skipped, 6 deselected
+uv run --locked --group dashboard pytest                    # esperado: 266 passed, 1 skipped, 6 deselected
 bash scripts/dashboard.sh revisar                           # esperado: termina en «el modo grabado está listo»
 # Opcionales, con infraestructura:
-docker compose -f compose.test.yaml up -d --wait && uv run pytest -m integration   # 5 passed; escribe SOLO en el clúster desechable
-uv run --group dashboard pytest -m live_readonly            # 1 passed; lee el clúster académico con .env
+docker compose -f compose.test.yaml up -d --wait && uv run pytest -m integration   # 5 passed en 72b995a; escribe SOLO en el clúster desechable
+uv run --group dashboard pytest -m live_readonly            # 1 passed en 72b995a; lee el clúster académico con .env
 ```
 
 No ejecutar `pytest -m integration` con `CB_CASSANDRA_HOSTS` apuntando a 19041–19043: la barrera debe abortar (código 3), y eso es lo único que conviene comprobar ahí.

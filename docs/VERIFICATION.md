@@ -74,7 +74,7 @@ Entorno: un solo host WSL2 (Ubuntu 24.04, 12 CPU, 15 GiB) con Docker. Por eso lo
 
 ### Pruebas automatizadas
 - `uv run ruff check . && uv run ruff format --check .`: limpio (2026-12-12; `evidence/` se excluye para conservar los scripts tal como se ejecutaron).
-- `uv run --locked --group dashboard pytest`: 254 passed, 1 skipped (`pyspark` solo existe en el contenedor), 6 deselected (2026-12-12). `pytest.ini_options` excluye por omisión `integration`, `live_readonly` y `spark`.
+- `uv run --locked --group dashboard pytest`: 266 passed, 1 skipped (`pyspark` solo existe en el contenedor), 6 deselected (2026-12-12). `pytest.ini_options` excluye por omisión `integration`, `live_readonly` y `spark`.
 - `uv run pytest -m integration`: 5 passed contra el clúster desechable (`docker compose -f compose.test.yaml up -d --wait`). Antes de escribir, `tests/integration/conftest.py` exige que el clúster se llame `cb-test-cluster`; si no, la sesión termina con código 3.
 - `uv run --group dashboard pytest -m live_readonly`: 1 passed contra el clúster académico, solo lectura (`.env`).
 - Historial: el 2026-11-23 eran 153 passed y 5 de integración contra el clúster académico.
@@ -140,7 +140,7 @@ Cada punto lista comando y evidencia. Las capturas de pantalla no son evidencia 
 | Recursos acotados tras aperturas fallidas repetidas | **passed** | `pytest tests/dashboard/test_live.py` | hilos y descriptores medidos antes y después |
 | Cada frase con cifras se deriva de su fuente | **passed** | `pytest tests/dashboard/test_claims.py` | `dashboard/claims.py`; `evidence/` y `results/` sin cambios (`git diff --diff-filter=MDR 34d7fd6..HEAD -- evidence results` vacío) |
 | Modo grabado en un clon limpio, sin red, sin `.env` ni `data/` | **passed** | clon + `uv sync --locked --group dashboard`; servidor con gancho de auditoría | `evidence/dashboard_clean_checkout_20261212/` (0 aperturas del directorio original, 0 peticiones fuera de 127.0.0.1, 252 pruebas en el clon) |
-| Evidencia faltante, corrupta o vacía degrada solo su panel | **passed** | `pytest tests/dashboard/test_preflight.py tests/dashboard/test_dashboard.py` | revisión previa falla y nombra la fuente; las demás vistas siguen |
+| Evidencia faltante, corrupta o vacía degrada solo su panel | **passed** | `pytest tests/dashboard/test_preflight.py tests/dashboard/test_dashboard.py` | revisión previa falla y nombra la fuente; `test_broken_evidence_never_kills_a_page`: las 4 vistas con reporte de captura y registros de falla vacíos, inválidos o de forma equivocada (esta prueba encontró y corrigió una caída de la vista Mercado) |
 | Las pruebas que escriben no tocan el clúster académico | **passed** | `docker compose -f compose.test.yaml up -d --wait`; `pytest -m integration` | barrera `cb-test-cluster` (`tests/unit/test_integration_guard.py`) |
 | Diagnóstico acotado del fallo de autenticación (L14) | **unverified** (causa) | lecturas y conexiones de solo lectura | `evidence/diag_20261212/README.md`: hechos confirmados e hipótesis sin confirmar; sin reinicios |
 | Lanzador grabado primero y revisión previa | **passed** | `bash scripts/dashboard.sh revisar [--vivo]` | `tests/dashboard/test_preflight.py`; prueba manual con el clúster académico: `CONECTADO · COLECTOR DETENIDO`, 3 nodos con CQL |
