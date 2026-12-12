@@ -26,12 +26,12 @@ El enunciado vigente está en `Proyecto Final.pdf` (5 etapas; repositorio 40 %, 
 ```bash
 uv sync                                         # entorno reproducible (uv.lock)
 uv run ruff check . && uv run ruff format --check .
-uv run pytest -m "not integration and not spark"   # pruebas unitarias, de propiedades y de contrato
-docker compose up -d --wait                     # clúster Cassandra propio (a partir del paso 4)
-uv run pytest -m integration                    # requiere el clúster
+uv run --group dashboard pytest                 # sin infraestructura (excluye integration, live_readonly y spark)
+docker compose up -d --wait                     # clúster Cassandra académico (datos de la entrega)
+docker compose -f compose.test.yaml up -d --wait && uv run pytest -m integration   # escriben: solo clúster desechable
+uv run --group dashboard pytest -m live_readonly   # lee el clúster académico, nunca escribe
 uv run cb --help                                # probe, setup-db, collect, replay, reconcile, ...
-bash scripts/dashboard.sh                       # tablero de demo en 127.0.0.1:8501 (grupo uv `dashboard`, solo lectura)
-uv run --group dashboard pytest tests/dashboard # pruebas del tablero (sin el grupo se omiten)
+bash scripts/dashboard.sh [vivo|revisar]        # tablero en 127.0.0.1:8501; grabado por omisión (docs/DEMO_DASHBOARD.md)
 ```
 
 ## Documentación detallada

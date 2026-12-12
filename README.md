@@ -305,8 +305,8 @@ Hallazgo de la prueba de dos nodos: el error final fue `Unauthorized … Cannot 
 
 - `cb setup-db` es idempotente: replica `system_auth` a NTS `dc1:3` (con `nodetool repair --full system_auth` en los 3 nodos), crea `cb_admin`, elimina el rol `cassandra`, aplica el esquema y otorga los permisos.
 - `cb_ingest` también tiene `MODIFY` sobre `crypto_load`, un keyspace con el mismo esquema reservado para pruebas de carga, para no mezclarlas con la captura real.
-- **Verificado:** [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json) es una re-ejecución idempotente como `cb_admin` y muestra `system_auth` en NTS `dc1:3` y los permisos otorgados. Que el rol por defecto `cassandra` se eliminó, y que su inicio de sesión es **rechazado**, lo verifican las pruebas de integración (`uv run pytest -m integration`).
-- **Pruebas negativas** (`uv run pytest -m integration`: 5 pasan, 4 negativas de permisos y 1 de ida y vuelta con idempotencia; detalle en [`docs/VERIFICATION.md`](docs/VERIFICATION.md)): `cb_analytics` no puede hacer `INSERT` ni `DROP`; `cb_monitor` y `cb_ingest` no pueden leer los ticks; `cassandra/cassandra` y una contraseña incorrecta son rechazados.
+- **Verificado:** [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json) es una re-ejecución idempotente como `cb_admin` y muestra `system_auth` en NTS `dc1:3` y los permisos otorgados. Que el rol por defecto `cassandra` se eliminó, y que su inicio de sesión es **rechazado**, lo verificaron las pruebas de integración contra el clúster académico el 2026-11-23. Desde el 2026-12-12 esas pruebas corren en un clúster desechable (`compose.test.yaml`) con el mismo `cb setup-db`, para que nada que escriba toque los datos académicos.
+- **Pruebas negativas** (`uv run pytest -m integration`, hoy en el clúster desechable: 5 pasan, 4 negativas de permisos y 1 de ida y vuelta con idempotencia; detalle en [`docs/VERIFICATION.md`](docs/VERIFICATION.md)): `cb_analytics` no puede hacer `INSERT` ni `DROP`; `cb_monitor` y `cb_ingest` no pueden leer los ticks; `cassandra/cassandra` y una contraseña incorrecta son rechazados.
 - Sin TLS de cliente (limitación documentada); mitigación: puertos solo en `127.0.0.1`.
 
 ---
@@ -360,16 +360,16 @@ Un evento real se sigue de punta a punta: línea del diario NDJSON (payload exac
 
 ## Tablero de demostración
 
-`bash scripts/dashboard.sh` abre un tablero local de **solo lectura** en http://localhost:8501. Tiene cuatro vistas:
+`bash scripts/dashboard.sh` abre un tablero local de **solo lectura** en http://localhost:8501, en **modo grabado** por omisión (no usa la red; funciona desde un clon limpio). `bash scripts/dashboard.sh vivo` intenta Cassandra y `bash scripts/dashboard.sh revisar` hace la revisión previa. Tiene cuatro vistas:
 
-- **Mercado:** precios de la captura y, si hay conexión, el último dato almacenado.
-- **Infraestructura y resiliencia:** el anillo de 3 nodos, el flujo diario → Cassandra y los dos experimentos de falla paso a paso, con su evidencia.
+- **Mercado:** precios de la captura y, si Cassandra responde, el estado vivo primero.
+- **Cassandra ante fallas:** los dos experimentos en una línea de tiempo (carriles por nodo, pendientes del diario, `960 → 0` tras replay), el paso a paso con su evidencia y la reconciliación.
 - **Analítica Spark:** las capas y Q1–Q5.
 - **Traza de un evento:** la traza verificada y un explorador para otros eventos de la captura.
 
-La cabecera distingue **EN VIVO**, **CONECTADO · COLECTOR DETENIDO** y **GRABADO**. Sin Cassandra o sin `.env`, todo se muestra desde la evidencia versionada, rotulada como histórica. Detalles, fuentes por vista y límites: [`docs/DASHBOARD.md`](docs/DASHBOARD.md). Guion de 2–3 min: [`docs/DEMO_DASHBOARD.md`](docs/DEMO_DASHBOARD.md).
+La cabecera distingue **EN VIVO**, **CONECTADO · <señal que falta>** y **GRABADO**. Sin `.env`, todo es histórico salvo el sondeo TCP de los nodos; en modo grabado no se toca la red. Cada frase con cifras se deriva de `results/` y `evidence/` (`dashboard/claims.py`). Detalles, fuentes, presupuestos de latencia y límites: [`docs/DASHBOARD.md`](docs/DASHBOARD.md). Guion de 2–3 min, versión de 5 min, respaldo y lista de ensayo: [`docs/DEMO_DASHBOARD.md`](docs/DEMO_DASHBOARD.md).
 
-![Tablero: vista de resiliencia](docs/img/dashboard_resiliencia.png)
+![Tablero en modo grabado, vista de fallas (captura del 2026-12-12)](docs/img/dashboard_v2_resiliencia.png)
 
 ---
 
@@ -380,8 +380,8 @@ Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria 
 | Paso | Comando | Estado |
 |---|---|---|
 | Entorno Python reproducible | `uv sync` | verificado |
-| Pruebas sin infraestructura | `uv run pytest -m "not integration and not spark"` | verificado (153 pasan) |
-| Pruebas de integración (clúster arriba) | `uv run pytest -m integration` | verificado (5 pasan) |
+| Pruebas sin infraestructura | `uv run pytest` (por omisión excluye `integration`, `live_readonly` y `spark`) | verificado el 2026-12-12: 253 pasan con `--group dashboard` (ver `docs/VERIFICATION.md`) |
+| Pruebas de integración (escriben) | `docker compose -f compose.test.yaml up -d --wait` y `uv run pytest -m integration` | verificado el 2026-12-12: 5 pasan en el clúster desechable `cb-test-cassandra` (127.0.0.1:19141, datos en tmpfs). Antes del 2026-12-12 corrían contra el clúster académico |
 | Medir el stream | `uv run cb probe --seconds 600` | verificado |
 | Contraseñas | `cp .env.example .env` y editar (o generar valores aleatorios) | verificado: en esta entrega se usaron contraseñas aleatorias, en un `.env` no versionado |
 | Clúster Cassandra | `docker compose up -d --wait` | verificado |
