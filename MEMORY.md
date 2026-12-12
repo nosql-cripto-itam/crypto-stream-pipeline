@@ -1,14 +1,16 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-12-12 04:45 UTC, durante el sprint de confiabilidad de la demo. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-12-12 05:20 UTC, al cerrar el sprint de confiabilidad de la demo. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
-- **Sprint «Demo Excellence & Reliability» (en curso, rama `feat/demo-reliability-sprint` desde `34d7fd6`, sin publicar).**
-  - Especificación: el texto pegado «Gate 0 Accepted — Begin Implementation». El prompt original del sprint que menciona no está disponible en ninguna transcripción; se trabaja con el texto pegado.
-  - Hecho y verificado: prueba del feed sin puerto 1 (inyección en `connect`); `dashboard/live.py` con presupuesto de 2 s y modo veraz (una foto reutilizada ya no es EN VIVO); veredicto de quórum solo con lectura real; clúster de pruebas desechable (`compose.test.yaml`, `cb-test-cassandra`, 127.0.0.1:19141, tmpfs) y barrera de identidad (`cb-test-cluster`) antes de escribir.
-  - Pruebas: `uv run --group dashboard pytest` → 226 passed, 1 skipped, 6 deselected; `-m integration` (clúster de pruebas) → 5 passed; `-m live_readonly` (académico, solo lectura) → 1 passed.
-  - Diagnóstico L14: `evidence/diag_20261212/README.md` (falla la autenticación a `LOCAL_QUORUM` porque se descartan lecturas entre réplicas; hipótesis de relojes sin confirmar; hubo ventanas sanas pero no recuperación demostrada). Sin reinicios.
-  - Pendiente: correcciones de la auditoría cifra-fuente (lista en el brief de revisión), modo grabado en checkout limpio, rediseño visual con capturas antes/después, lanzador + preflight + guías de demo, VERIFICATION.md y brief para Codex.
+- **Sprint «Demo Excellence & Reliability»: hecho y verificado; rama `feat/demo-reliability-sprint` (34d7fd6 → 76998fe + brief), sin publicar.**
+  - Especificación: el texto pegado «Gate 0 Accepted — Begin Implementation»; el prompt original que menciona no está disponible.
+  - Brief de revisión para Codex: `docs/review/demo_reliability_brief.md` (defectos, pruebas, comandos, mediciones, riesgos). Matriz: `docs/VERIFICATION.md` §11b.
+  - Tablero: `dashboard/live.py` (presupuesto de 2 s, apertura en segundo plano, quórum solo con lectura real), `claims.py` (cifras derivadas de su fuente), `preflight.py`; vista «Cassandra ante fallas» con línea de tiempo; lanzador `scripts/dashboard.sh [vivo|revisar]`, grabado por omisión.
+  - Guías: `docs/DEMO_DASHBOARD.md` (2–3 min, 5 min, respaldo, ensayo), separadas de `GUION.md`. Capturas `docs/img/dashboard_v2_*.png`.
+  - Evidencia nueva: `evidence/diag_20261212/` (L14), `evidence/dashboard_clean_checkout_20261212/` (clon limpio sin red, arranque 3.85–4.03 s), `evidence/dashboard_latency_20261212/` (12.01 s → 1.00 s / ≤0.01 s).
+  - Pruebas (2026-12-12): `uv run --locked --group dashboard pytest` → 254 passed, 1 skipped, 6 deselected; `-m integration` en `compose.test.yaml` → 5 passed; `-m live_readonly` → 1 passed. Ruff limpio.
+  - Sin CI (opcional; no se puede ejercitar sin publicar).
 - **Rediseño del deck «Dark Editorial» (2026-11-23): hecho y verificado; rama `feat/deck-dark-editorial`, PR a `main`.**
   - `docs/coinbase_monitor.pptx` tiene las 12 diapositivas nuevas. Render real en `data/render/` (12 PNG + `deck.pdf`), revisado uno por uno.
   - **Guion y notas:** el usuario reescribió `docs/GUION.md` (formato nuevo: `## Diapositiva N. …`, sin marcadores `notas:inicio`) y pegó ese texto a mano en las notas del .pptx, que quedó guardado por PowerPoint. Revisado: las 12 notas coinciden con el guion y lo visible es idéntico a la construcción del generador (mismos PNG).
@@ -16,7 +18,7 @@ Actualizado: 2026-12-12 04:45 UTC, durante el sprint de confiabilidad de la demo
   - Generador: una función por diapositiva; las cifras en pantalla se leen de `results/`, `evidence/`, `docs/TRACE.md` y `docs/VERIFICATION.md` y se registran con `cite()`. `presentation/numbers.json` ya solo aporta equipo, curso y profesor. El anterior quedó en `presentation/v1/`. La serie de BTC de la 10 se genera en `presentation/img/`; `docs/img/` no se tocó.
   - Detalles menores avisados al usuario, sin corregir: asteriscos literales en «*replay*» (notas de la 6); las notas de la 2 dicen «tres cosas» y la pantalla lista cuatro; el spread medio 0.17 / 3.87 que se dice en la 10 solo está en `results/q4_spread_vs_vol.csv`.
 - **Tablero de demostración:** hecho y verificado (`docs/VERIFICATION.md` #11).
-  - Archivos: `dashboard/` (Streamlit + Plotly, solo lectura), `scripts/dashboard.sh`, `.streamlit/config.toml`, grupo uv `dashboard`, `tests/dashboard/` (45 pruebas).
+  - Archivos: `dashboard/` (Streamlit + Plotly, solo lectura), `scripts/dashboard.sh`, `.streamlit/config.toml`, grupo uv `dashboard`, `tests/dashboard/`.
   - Documentación: `docs/DASHBOARD.md`, `docs/DEMO_DASHBOARD.md` y capturas en `docs/img/dashboard_*.png`.
   - Modos: EN VIVO, CONECTADO · <señal> y GRABADO; la regla está en `data.classify_freshness`/`overall_mode`. «Forzar modo grabado» sirve de respaldo para la clase.
   - Una corrida real de 100 s (`collect-20261124T000432Z`) quedó en `data/demo-dashboard/`, no en `evidence/`.
@@ -42,7 +44,7 @@ Actualizado: 2026-12-12 04:45 UTC, durante el sprint de confiabilidad de la demo
   - Render real con PowerPoint de Windows desde WSL: `bash presentation/render_powerpoint.sh` → `data/render/` (PNG por diapositiva + PDF). Las 12 diapositivas se revisaron ahí (L13).
   - Las gráficas (`docs/img/`) se regeneraron a escala 1:1 desde los mismos CSV; `results/` quedó byte a byte igual.
   - Una revisión independiente (hechos, código, visual) encontró errores que ya se corrigieron. Los principales: bronze es la corrida filtrada (16,266 de 16,504); no existe la prueba de «login anónimo»; el título de la diapositiva 6 sobreafirmaba.
-- **Pruebas:** ver el bloque del sprint arriba (226 + 5 de integración en el clúster desechable + 1 `live_readonly`). `tests/spark/test_etl.py` corre solo en el contenedor.
+- **Pruebas:** ver el bloque del sprint arriba (254 + 5 de integración en el clúster desechable + 1 `live_readonly`). `tests/spark/test_etl.py` corre solo en el contenedor.
 
 ## Decisiones (2026-11-23)
 1. Se usa un compose propio. `labs-setup` no se toca.
@@ -56,6 +58,6 @@ Actualizado: 2026-12-12 04:45 UTC, durante el sprint de confiabilidad de la demo
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Sprint (Claude): auditoría cifra-fuente (3E) en su propio commit → rediseño visual con capturas antes/después a 1920×1080 → modo grabado en un `git clone` limpio → lanzador, preflight y guías de demo → VERIFICATION.md y brief de revisión para Codex. Sin publicar la rama.
+1. Usuario: revisar la rama `feat/demo-reliability-sprint` y pasar `docs/review/demo_reliability_brief.md` a Codex (solo lectura). Publicar solo si el usuario lo decide.
 2. Equipo: decidir si se hace un reinicio escalonado del clúster académico antes de la demo (L14); no se ejecutó.
-3. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) con la demo del tablero y el PDF de `data/render/deck.pdf` como respaldo.
+3. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) con la lista de `docs/DEMO_DASHBOARD.md`; respaldo `data/render/deck.pdf`.
