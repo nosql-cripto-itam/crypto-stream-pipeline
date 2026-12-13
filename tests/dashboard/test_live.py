@@ -925,6 +925,45 @@ def test_chart_request_that_expired_waiting_for_another_session_sends_no_cql(mon
         client.close(wait_s=1)
 
 
+def test_chart_request_that_expired_inspecting_the_previous_chart_sends_no_cql(monkeypatch):
+    """Repro de Codex (C03 residual): el plazo de B vence mientras `current.done()` está bloqueado
+    (la gráfica de A ya terminó). Antes, B encolaba trabajo nuevo al volver de `done()`."""
+    from concurrent.futures import Future
+
+    from dashboard import components
+
+    client, session, clock = _chart_client_with_clock(monkeypatch)
+    budget = 1.0
+    expired = clock.now + budget + 0.5
+    inspected = []
+
+    class SlowDone(Future):
+        """La gráfica de A, terminada; mirarla tarda lo suficiente para que venza el plazo de B."""
+
+        def done(self):
+            if not inspected:  # solo la primera mirada (la de B); close() ve la real
+                inspected.append(clock.now)
+                clock.now = expired
+            return super().done()
+
+    previous = SlowDone()
+    previous.set_result((None, False))
+    client._chart_job, client._chart_deadline = previous, clock.now + 10
+    shown = []
+    monkeypatch.setattr(components, "unavailable", lambda title, why: shown.append((title, why)))
+    try:
+        with components.guard("Ticks recientes"):  # el mismo aislamiento de la vista Mercado
+            client.recent_ticks("BTC-USD", budget_s=budget)
+        assert len(inspected) == 1  # B sí miró la gráfica anterior
+        assert client._chart_job is previous  # no se encoló trabajo nuevo
+        assert not client._chart_pool._threads  # ni llegó a haber hilo de gráfica
+        assert session.sent == []  # cero consultas CQL
+        [(title, why)] = shown  # solo la gráfica degrada, con el motivo del plazo
+        assert title == "Ticks recientes" and "presupuesto" in why
+    finally:
+        client.close(wait_s=1)
+
+
 def test_chart_job_that_starts_after_its_deadline_sends_no_cql(monkeypatch):
     """Encolado a tiempo, empezado tarde: el trabajo mira el plazo antes de pedir sesión o CQL."""
     client, session, clock = _chart_client_with_clock(monkeypatch)

@@ -303,6 +303,84 @@ def test_late_thread_after_session_teardown_never_reaches_the_driver(stubbed):
     assert "'cb-tardio-al-salir'" in result.stderr.str()  # después de pytest: solo stderr
 
 
+RACE = """
+import threading
+from pathlib import Path
+
+import latehooks
+import pytest
+from cassandra.cluster import Cluster
+
+OUTCOME = Path(__file__).resolve().parent / "resultado.txt"
+
+
+class Point:
+    \"\"\"Contact point doble: resolver su dirección avisa `entered` y espera `release`.\"\"\"
+
+    port = 9  # loopback y fuera de FORBIDDEN_PORTS: con la ventana abierta, `real_driver` pasa
+
+    def __init__(self, entered, release):
+        self.entered, self.release = entered, release
+
+    @property
+    def address(self):
+        self.entered.set()
+        assert self.release.wait(30)
+        return "127.0.0.1"
+
+
+def connect_in_thread(tag, release):
+    \"\"\"Hilo que entra a `Cluster.connect` y queda detenido resolviendo los destinos.\"\"\"
+    entered = threading.Event()
+
+    def run():
+        if not getattr(Cluster, "CB_STUB", False):  # nunca contra el driver real
+            outcome = "SIN DOBLE: no se intentó"
+        else:
+            try:
+                Cluster(contact_points=[Point(entered, release)]).connect(tag)
+                outcome = "PERMITIDA"
+            except Exception as exc:
+                outcome = type(exc).__name__
+        with OUTCOME.open("a", encoding="utf-8") as f:
+            f.write(f"{tag} {outcome}\\n")
+
+    thread = threading.Thread(target=run, name=f"cb-carrera-{tag}")
+    thread.start()
+    assert entered.wait(10)  # ya está dentro de guarded_connect, resolviendo el destino
+    return thread
+
+
+@pytest.mark.real_driver
+def test_connect_blocked_while_resolving_targets():
+    # Control: liberado con la ventana abierta, llega al doble (la prueba no es vacía).
+    release = threading.Event()
+    inside = connect_in_thread("dentro-de-la-ventana", release)
+    release.set()
+    inside.join(10)
+    # La carrera de Codex: se libera en pytest_sessionfinish, con la ventana ya cerrada.
+    latehooks.JOIN.append(connect_in_thread("ventana-cerrada", latehooks.SESSION_FINISH))
+"""
+
+
+def test_connect_resumed_after_its_window_closed_never_reaches_the_driver(stubbed):
+    """Repro de Codex (C02 residual): un hilo entra a `guarded_connect` con la ventana abierta,
+    se bloquea resolviendo los destinos y sigue cuando la ventana ya se cerró. Antes la política
+    se leía al entrar y la conexión llegaba al driver."""
+    stubbed.makepyfile(test_race=RACE)
+    result, outcome, received = _run_late(stubbed, "test_race.py")
+    assert outcome == {
+        "dentro-de-la-ventana": "PERMITIDA",
+        "ventana-cerrada": "RealConnectionBlocked",
+    }
+    assert received == ["dentro-de-la-ventana"]  # el intento prohibido nunca llegó al doble
+    result.assert_outcomes(passed=1)
+    assert result.ret == 1  # se informa en pytest_sessionfinish
+    out = result.stdout.str()
+    assert "conexiones reales bloqueadas fuera de las pruebas" in out
+    assert "'cb-carrera-ventana-cerrada'" in out and "('127.0.0.1', 9)" in out
+
+
 def test_integration_keeps_its_window_and_late_work_after_it_is_blocked(stubbed):
     stubbed.makepyfile(test_late_integration=LATE_INTEGRATION)
     result, outcome, received = _run_late(stubbed, "test_late_integration.py")

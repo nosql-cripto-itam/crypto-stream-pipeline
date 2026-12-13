@@ -31,6 +31,10 @@ heredadas y en modo estricto: si el CQL no responde, la sesión falla en vez de 
 Al terminar lee el informe JUnit: el éxito exige exactamente las cinco pruebas de `EXPECTED_TESTS`,
 cada una una sola vez y aprobada (ni faltantes, ni ajenas, ni duplicadas, ni saltadas, ni fallidas
 ni con error). Una prueba nueva o renombrada exige actualizar esa lista: hasta entonces, falla.
+Y el informe tiene que ser el que escribe esa invocación de pytest: `<testsuites name="pytest
+tests">` con un único `<testsuite name="pytest">` de `<testcase>` directos, cuyos totales
+(`tests`, `failures`, `errors`, `skipped`) coinciden con los casos; otra raíz, otra forma o totales
+contradictorios también fallan.
 La barrera de Python (`tests/integration/conftest.py`: `cluster_name` = `cb-test-cluster` antes de
 escribir) sigue vigente; esta es la de infraestructura, previa a ella.
 """
@@ -299,28 +303,65 @@ def pytest_argv(junit: Path) -> list[str]:
     ]  # fmt: skip
 
 
-def junit_cases(path: Path) -> list[tuple[str, str, str]] | None:
-    """(classname, name, resultado) de cada `<testcase>` del informe; None si no se puede leer.
+# Lo único que escribe `pytest --junitxml` (9.x) con esta invocación: una raíz, un testsuite, y en
+# cada testcase a lo sumo estos hijos de resultado (sin `junit_logging` ni `record_property`).
+JUNIT_OUTCOMES = ("skipped", "failure", "error")
+# Total del testsuite → hijo de resultado que cuenta (None: cada testcase). Como en pytest, se
+# cuentan testcases que TIENEN ese hijo: una prueba aprobada con error al cerrar es un testcase.
+JUNIT_TOTALS = {"tests": None, "failures": "failure", "errors": "error", "skipped": "skipped"}
 
-    resultado: «passed», o la etiqueta del primer hijo «skipped», «failure» o «error».
+Case = tuple[str, str, str]
+
+
+def junit_report(path: Path) -> tuple[list[Case], list[str]] | None:
+    """(casos, problemas de forma) del informe; None si no se puede leer.
+
+    Cada caso es (classname, name, resultado): «passed», o el primer hijo «skipped», «failure» o
+    «error». Problemas de forma: otra raíz, otro testsuite, elementos ajenos o totales que no
+    coinciden con los casos; con alguno, el informe no es el de la invocación soportada.
     """
     try:
         root = ET.parse(path).getroot()
     except (OSError, ET.ParseError):
         return None
-    cases = []
-    for case in root.iter("testcase"):
-        bad = [c.tag for c in case if c.tag in ("skipped", "failure", "error")]
-        cases.append((case.get("classname", ""), case.get("name", ""), bad[0] if bad else "passed"))
-    return cases
+    if root.tag != "testsuites" or root.get("name") != "pytest tests":
+        return [], [
+            f'raíz <{root.tag} name={root.get("name")!r}>, no <testsuites name="pytest tests">'
+        ]
+    suites = list(root)
+    if len(suites) != 1 or suites[0].tag != "testsuite" or suites[0].get("name") != "pytest":
+        found = [f"<{s.tag} name={s.get('name')!r}>" for s in suites]
+        return [], [f'se esperaba un único <testsuite name="pytest"> y hay {found}']
+    suite, cases, problems, has = suites[0], [], [], Counter()
+    for node in suite:
+        tags = [child.tag for child in node]
+        if (
+            node.tag != "testcase"
+            or not node.get("classname")
+            or not node.get("name")
+            or any(tag not in JUNIT_OUTCOMES for tag in tags)
+            or len(set(tags)) != len(tags)
+        ):
+            problems.append(f"elemento ajeno en el testsuite: <{node.tag}> con {tags}")
+            continue
+        cases.append((node.get("classname"), node.get("name"), tags[0] if tags else "passed"))
+        has.update(tags)  # cada etiqueta a lo sumo una vez por testcase: cuenta por presencia
+    for total, tag in JUNIT_TOTALS.items():
+        declared = suite.get(total)
+        actual = len(cases) if tag is None else has[tag]
+        if declared is None or not declared.isdigit() or int(declared) != actual:
+            problems.append(f"el testsuite declara {total}={declared!r} y los casos dan {actual}")
+    return cases, problems
 
 
 def integration_verdict(
-    returncode: int, cases: list[tuple[str, str, str]] | None
+    returncode: int, report: tuple[list[Case], list[str]] | None
 ) -> tuple[int, str]:
-    """(código de salida, explicación). Éxito = pytest 0 Y exactamente EXPECTED_TESTS aprobadas."""
-    if cases is None:
+    """(código de salida, explicación). Éxito = pytest 0, informe con la forma de pytest y
+    exactamente EXPECTED_TESTS aprobadas."""
+    if report is None:
         return (returncode or 4), "pytest no dejó informe JUnit: no se puede afirmar nada"
+    cases, malformed = report
     outcomes = Counter(outcome for *_, outcome in cases)
     counts = (
         f"{len(cases) - outcomes['skipped']} ejecutadas, {outcomes['passed']} pasaron, "
@@ -329,6 +370,8 @@ def integration_verdict(
     )
     if returncode != 0:  # el código de pytest (o de la barrera de identidad) manda
         return returncode, f"integración FALLÓ (pytest {returncode}): {counts}"
+    if malformed:  # sin la forma de pytest, ni los casos ni los totales son de fiar
+        return 4, "informe JUnit no válido: " + "; ".join(malformed)
     seen = Counter((module, name) for module, name, _ in cases)
     problems = []
     if missing := sorted(name for module, name in EXPECTED_TESTS - seen.keys()):
@@ -422,7 +465,7 @@ def main(
             print("+", " ".join(cmd), flush=True)
             # pytest vuelve a verificar la identidad del clúster (cluster_name) antes de escribir.
             code, message = integration_verdict(
-                call(cmd, cwd=ROOT, env=pytest_env(env)), junit_cases(junit)
+                call(cmd, cwd=ROOT, env=pytest_env(env)), junit_report(junit)
             )
         print(message, file=sys.stderr if code else sys.stdout)
         return code

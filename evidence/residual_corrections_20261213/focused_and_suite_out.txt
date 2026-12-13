@@ -1,0 +1,12 @@
+$ uv run --locked ruff check . && uv run --locked ruff format --check .
+All checks passed!
+71 files already formatted
+
+$ uv run --locked --group dashboard pytest -q -p no:cacheprovider tests/unit/test_disposable_cluster.py tests/unit/test_connection_guard.py tests/dashboard/test_live.py -k "contradictory or unexpected_report or malformed or supported_pytest or resumed_after or inspecting_the_previous"   # residuos
+21 passed, 141 deselected in 2.35s
+
+$ uv run --locked --group dashboard pytest -q -p no:cacheprovider tests/unit/test_disposable_cluster.py tests/unit/test_connection_guard.py tests/dashboard/test_live.py   # los tres archivos completos (C01–C03 y residuos)
+161 passed, 1 deselected in 29.62s
+
+$ uv run --locked --group dashboard pytest -q -p no:cacheprovider   # suite por omisión
+458 passed, 1 skipped, 7 deselected in 54.25s

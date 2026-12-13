@@ -381,22 +381,39 @@ SUITE = sorted(name for _, name in dc.EXPECTED_TESTS)
 ROUNDTRIP = "test_roundtrip_preserva_decimales_y_es_idempotente"
 
 
-def _junit(names=None, outcomes=None, module=MODULE) -> str:
-    """Informe JUnit como el de pytest: un `<testcase>` por prueba (por omisión, las 5 aprobadas).
-
-    `outcomes` mapea nombre → «skipped», «failure» o «error»; el resto aprueba.
-    """
+def _cases(names=None, outcomes=None, module=MODULE) -> str:
     names = SUITE if names is None else names
     outcomes = outcomes or {}
-    cases = "".join(
+    return "".join(
         f'<testcase classname="{module}" name="{n}" time="0.1">'
         + (f'<{outcomes[n]} message="x"/>' if n in outcomes else "")
         + "</testcase>"
         for n in names
     )
+
+
+def _junit(names=None, outcomes=None, module=MODULE, **totals) -> str:
+    """Informe JUnit con la forma del de pytest 9: un `<testcase>` por prueba (por omisión, las 5
+    aprobadas) y totales coherentes con los casos.
+
+    `outcomes` mapea nombre → «skipped», «failure» o «error»; el resto aprueba. `totals` reemplaza
+    atributos del testsuite (`tests`, `failures`, `errors`, `skipped`) para contradecir los casos.
+    """
+    names = SUITE if names is None else names
+    outcomes = outcomes or {}
+    count = {o: sum(1 for n in names if outcomes.get(n) == o) for o in dc.JUNIT_OUTCOMES}
+    attrs = {
+        "errors": count["error"],
+        "failures": count["failure"],
+        "skipped": count["skipped"],
+        "tests": len(names),
+        **totals,
+    }
+    suite_attrs = " ".join(f'{k}="{v}"' for k, v in attrs.items())
     return (
-        '<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" '
-        f'tests="{len(names)}">{cases}</testsuite></testsuites>'
+        '<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">'
+        f'<testsuite name="pytest" {suite_attrs} time="0.5" hostname="h">'
+        f"{_cases(names, outcomes, module)}</testsuite></testsuites>"
     )
 
 
@@ -494,3 +511,105 @@ def test_the_complete_suite_is_the_only_success(capsys):
     assert code == 0
     assert "integración OK: 5 ejecutadas, 5 pasaron, 0 saltadas" in out
     assert "exactamente las 5 esperadas" in out
+
+
+# --- C01 residual: el informe tiene que ser el que escribe pytest, con totales coherentes --------
+
+
+@pytest.mark.parametrize(
+    ("label", "junit"),
+    [("declara una falla y los casos aprueban", _junit(failures=1)),
+     ("declara un error y los casos aprueban", _junit(errors=1)),
+     ("declara un salto y los casos aprueban", _junit(skipped=1)),
+     ("declara 0 saltos y hay uno", _junit(outcomes={ROUNDTRIP: "skipped"}, skipped=0)),
+     ("declara 6 pruebas y hay 5", _junit(tests=6)),
+     ("declara 4 pruebas y hay 5", _junit(tests=4)),
+     ("total que no es un número", _junit(tests="cinco")),
+     ("total negativo", _junit(errors=-1))],
+)  # fmt: skip
+def test_contradictory_suite_totals_are_rejected(label, junit, capsys):
+    """Repro de Codex: cinco casos aprobados y totales que dicen otra cosa → antes, éxito (0)."""
+    code, _ = _test_run(returncode=0, junit=junit)
+    err = capsys.readouterr().err
+    assert code == 4, label
+    assert "informe JUnit no válido" in err and "el testsuite declara" in err, (label, err)
+
+
+SUITE_ATTRS = 'name="pytest" errors="0" failures="0" skipped="0" tests="5"'
+XML = '<?xml version="1.0" encoding="utf-8"?>'
+
+
+@pytest.mark.parametrize(
+    ("label", "junit", "fragment"),
+    [("otra raíz con los cinco casos", f"{XML}<report>{_cases()}</report>", "raíz <report"),
+     ("testsuite como raíz", f"{XML}<testsuite {SUITE_ATTRS}>{_cases()}</testsuite>",
+      "raíz <testsuite"),
+     ("testsuites sin el nombre de pytest",
+      f"{XML}<testsuites><testsuite {SUITE_ATTRS}>{_cases()}</testsuite></testsuites>",
+      "raíz <testsuites name=None>"),
+     ("dos testsuites",
+      f'{XML}<testsuites name="pytest tests"><testsuite {SUITE_ATTRS}>{_cases()}</testsuite>'
+      f"<testsuite {SUITE_ATTRS}/></testsuites>", "un único"),
+     ("testsuite con otro nombre",
+      f'{XML}<testsuites name="pytest tests"><testsuite name="otro" errors="0" failures="0" '
+      f'skipped="0" tests="5">{_cases()}</testsuite></testsuites>', "un único"),
+     ("casos anidados en otro elemento",
+      f'{XML}<testsuites name="pytest tests"><testsuite {SUITE_ATTRS}><grupo>{_cases()}</grupo>'
+      "</testsuite></testsuites>", "elemento ajeno en el testsuite: <grupo>"),
+     ("elemento ajeno junto a los casos",
+      f'{XML}<testsuites name="pytest tests"><testsuite {SUITE_ATTRS}><properties/>{_cases()}'
+      "</testsuite></testsuites>", "elemento ajeno en el testsuite: <properties>"),
+     ("hijo ajeno en un caso",
+      _junit().replace('time="0.1"></testcase>', 'time="0.1"><system-out/></testcase>', 1),
+      "['system-out']")],
+)  # fmt: skip
+def test_unexpected_report_structure_is_rejected(label, junit, fragment, capsys):
+    """Repro de Codex: otra raíz (los `<testcase>` se buscaban en todo el árbol) → antes 0."""
+    code, _ = _test_run(returncode=0, junit=junit)
+    err = capsys.readouterr().err
+    assert code == 4, label
+    assert "informe JUnit no válido" in err and fragment in err, (label, err)
+
+
+def test_pytest_failure_still_propagates_with_a_malformed_report(capsys):
+    code, _ = _test_run(returncode=1, junit=f"{XML}<report>{_cases()}</report>")
+    assert code == 1 and "integración FALLÓ (pytest 1)" in capsys.readouterr().err
+
+
+GENUINE_SUITE = """
+import pytest
+
+pytestmark = pytest.mark.integration
+SKIP = {skip!r}
+""" + "".join(
+    f"\n\ndef {name}():\n    if SKIP == {name!r}:\n        pytest.skip('x')\n" for name in SUITE
+)
+
+
+@pytest.mark.parametrize(
+    ("skip", "expected", "fragment"),
+    [(None, 0, "integración OK: 5 ejecutadas, 5 pasaron"),
+     (ROUNDTRIP, 4, "no aprobadas")],
+)  # fmt: skip
+def test_report_written_by_the_supported_pytest_invocation_is_accepted(
+    tmp_path, skip, expected, fragment, capsys
+):
+    """El informe de verdad: este mismo pytest, con la misma invocación (`-m integration
+    tests/integration --junitxml`), sobre cinco pruebas con los nombres de la suite. Su forma y sus
+    totales se aceptan; lo único que decide es el resultado de cada prueba."""
+    module = tmp_path / "tests" / "integration" / "test_cassandra.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(GENUINE_SUITE.format(skip=skip), encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers =\n    integration: x\n")
+    junit = tmp_path / "junit.xml"
+    argv = dc.pytest_argv(junit)
+    argv[argv.index(str(dc.INTEGRATION_DIR))] = "tests/integration"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    run = subprocess.run(
+        [*argv, "-p", "no:cacheprovider"], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    code, _ = _test_run(returncode=run.returncode, junit=junit.read_text(encoding="utf-8"))
+    out = capsys.readouterr()
+    assert code == expected
+    assert "no válido" not in out.err and fragment in (out.out + out.err)

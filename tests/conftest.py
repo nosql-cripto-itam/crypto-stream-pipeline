@@ -38,6 +38,13 @@ settings.load_profile("proyecto")
 # un hilo que sobreviviera a una prueba simulada heredaría el permiso de la siguiente. Se aborta
 # antes de la primera prueba.
 #
+# La autorización se decide al despachar: `guarded_connect` resuelve los destinos y solo entonces
+# lee la política, justo antes de llamar al `connect` real. La única sincronización es que `state`
+# se reemplaza entero (una tupla, lectura atómica); un candado no agregaría nada (soltarlo antes de
+# despachar deja el mismo hueco, y retenerlo durante `connect` bloquearía a los demás). Lo ya
+# despachado no se revoca: una conexión que el driver ya está abriendo termina aunque la ventana
+# se cierre.
+#
 # Límite conocido: la política es la de la ventana en curso, no la del código que creó el hilo. Un
 # intento tardío durante otra prueba simulada se le atribuye a esa otra (y la hace fallar: sigue
 # siendo un fallo cerrado); en una sesión de solo `integration` o solo `live_readonly`, un hilo de
@@ -103,8 +110,11 @@ def _install_guard() -> None:
     real_connect = Cluster.connect
 
     def guarded_connect(self, *args, **kwargs):
-        policy, label, sink = _GUARD["state"]
+        # Primero los destinos: resolverlos puede bloquear (un `contact_point` que calcula su
+        # dirección) y la ventana cerrarse mientras tanto. La política se lee DESPUÉS, en una sola
+        # lectura de la tupla y sin nada que toque el clúster antes de despachar (C02 residual).
         targets = _targets(self)
+        policy, label, sink = _GUARD["state"]
         if _allowed(policy, targets):
             return real_connect(self, *args, **kwargs)
         message = (

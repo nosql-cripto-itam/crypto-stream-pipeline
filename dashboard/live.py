@@ -875,8 +875,8 @@ class LiveClient:
         mismo tiempo): si hay otra dentro de su plazo, esta la espera dentro del suyo y luego corre;
         si la otra ya pasó su plazo y sigue (trabajo abandonado), esta falla en el acto sin encolar.
         Un pedido cuyo plazo venció mientras esperaba no envía trabajo nuevo (C03): se mira el plazo
-        al volver de la espera, justo antes de encolar y al empezar el trabajo, antes de cualquier
-        CQL (o de pedir la sesión).
+        al volver de la espera, después de mirar la gráfica anterior y justo antes de encolar, y al
+        empezar el trabajo, antes de cualquier CQL (o de pedir la sesión).
         """
         deadline = time.monotonic() + budget_s
         over = f"la lectura de ticks recientes superó su presupuesto de {budget_s:.0f} s"
@@ -888,6 +888,10 @@ class LiveClient:
                     raise SourceMissing(over + "; no se envió ninguna consulta")
                 current = self._chart_job
                 if current is None or current.done():
+                    # `done()` toma el candado interno del Future y puede tardar: otra vez el
+                    # plazo, ya sin nada entre esta lectura y el envío (C03 residual).
+                    if time.monotonic() >= deadline:
+                        raise SourceMissing(over + "; no se envió ninguna consulta")
                     job = self._chart_pool.submit(
                         self._recent_ticks, product, minutes, limit, deadline
                     )
