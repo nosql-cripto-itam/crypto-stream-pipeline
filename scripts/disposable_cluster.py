@@ -2,7 +2,7 @@
 
     uv run python scripts/disposable_cluster.py config  # solo lee: verifica destino y configuración
     uv run python scripts/disposable_cluster.py up      # arranca y espera healthy
-    uv run python scripts/disposable_cluster.py test    # toda la integración (+ -k/-x/-q/-v)
+    uv run python scripts/disposable_cluster.py test    # la integración completa, sin argumentos
     uv run python scripts/disposable_cluster.py down    # nunca -v, --rmi ni --remove-orphans
 
 Por qué existe (hallazgos F01 y R01 de la revisión de Codex): `docker compose -f compose.test.yaml`
@@ -24,12 +24,15 @@ daemon. Aquí:
   coincide, aborta.
 
 `test` exige además: el contenedor de ese daemon sano, de este proyecto y publicando exactamente
-`127.0.0.1:19141`, y ese puerto aceptando TCP. Corre SOLO `tests/integration` (sin rutas ni
-selectores de colección; `-k` filtra dentro), sin `PYTEST_*` heredadas y en modo estricto: si el
-CQL no responde, la sesión falla en vez de saltarse las pruebas. Al terminar lee el informe JUnit:
-el éxito exige al menos una prueba ejecutada, ninguna saltada, fallida ni con error. La barrera de
-Python (`tests/integration/conftest.py`: `cluster_name` = `cb-test-cluster` antes de escribir)
-sigue vigente; esta es la de infraestructura, previa a ella.
+`127.0.0.1:19141`, y ese puerto aceptando TCP. No acepta argumentos (C01: con `-k roundtrip`
+corría 1 de 5 y decía «integración OK»): es la verificación de integración documentada completa, no
+un lanzador de pytest. Corre siempre `pytest -m integration tests/integration`, sin `PYTEST_*`
+heredadas y en modo estricto: si el CQL no responde, la sesión falla en vez de saltarse las pruebas.
+Al terminar lee el informe JUnit: el éxito exige exactamente las cinco pruebas de `EXPECTED_TESTS`,
+cada una una sola vez y aprobada (ni faltantes, ni ajenas, ni duplicadas, ni saltadas, ni fallidas
+ni con error). Una prueba nueva o renombrada exige actualizar esa lista: hasta entonces, falla.
+La barrera de Python (`tests/integration/conftest.py`: `cluster_name` = `cb-test-cluster` antes de
+escribir) sigue vigente; esta es la de infraestructura, previa a ella.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -62,6 +66,18 @@ DOCKER_ENDPOINT = f"unix://{DOCKER_SOCKET}"
 DOCKER_SELECTORS = ("DOCKER_HOST", "DOCKER_CONTEXT")
 DOCKER_TLS = ("DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_TLS")
 STRICT_ENV = "CB_INTEGRATION_STRICT"  # tests/integration/conftest.py: CQL inalcanzable = fallo
+# La suite de integración completa, tal como la nombra el informe JUnit de pytest (classname, name).
+# `test` solo da éxito si aparecen exactamente estas, una vez cada una y aprobadas.
+EXPECTED_TESTS = frozenset(
+    ("tests.integration.test_cassandra", name)
+    for name in (
+        "test_roundtrip_preserva_decimales_y_es_idempotente",
+        "test_analytics_no_puede_escribir_ni_borrar",
+        "test_monitor_solo_lee_collector_status",
+        "test_ingest_no_puede_leer_ticks",
+        "test_sin_credenciales_o_superusuario_por_defecto_rechazado",
+    )
+)
 # Lo único que se acepta pasar a `up` y `down`: sin -v/--volumes, --rmi ni --remove-orphans.
 UP_ARGS = ("up", "-d", "--wait")
 DOWN_ARGS = ("down",)
@@ -267,30 +283,6 @@ def _port_open(host: str = "127.0.0.1", port: int = int(PORT), timeout: float = 
 
 # --- pytest ---------------------------------------------------------------------------------------
 
-# Argumentos de pytest que `test` acepta: solo de salida o de parada. `-k EXPR` filtra DENTRO de
-# tests/integration (no puede recoger otra cosa). Ni rutas, ni `--lf`, ni nada que cambie la
-# configuración o la recolección.
-TEST_FLAGS = frozenset({"-x", "-q", "-v", "-vv", "-s", "-rA", "-ra", "-p no:cacheprovider"})
-
-
-def check_test_args(extra: Sequence[str]) -> list[str]:
-    """Problemas de los argumentos extra de `test` (vacío si todos son seguros)."""
-    problems, i = [], 0
-    while i < len(extra):
-        arg = extra[i]
-        if arg == "-k" and i + 1 < len(extra) and not extra[i + 1].startswith("-"):
-            i += 2
-            continue
-        if arg == "-p" and i + 1 < len(extra) and f"-p {extra[i + 1]}" in TEST_FLAGS:
-            i += 2
-            continue
-        if arg in TEST_FLAGS or arg.startswith("--tb="):
-            i += 1
-            continue
-        problems.append(arg)
-        i += 1
-    return problems
-
 
 def pytest_env(base: Mapping[str, str]) -> dict[str, str]:
     """Entorno de pytest: el de Docker fijado, sin `PYTEST_*` heredadas y en modo estricto."""
@@ -299,45 +291,59 @@ def pytest_env(base: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
-def pytest_argv(junit: Path, extra: Sequence[str]) -> list[str]:
+def pytest_argv(junit: Path) -> list[str]:
+    """Siempre la misma recolección: todo `tests/integration`, sin argumentos del usuario."""
     return [
         sys.executable, "-m", "pytest", "-m", "integration", str(INTEGRATION_DIR),
-        f"--junitxml={junit}", *extra,
+        f"--junitxml={junit}",
     ]  # fmt: skip
 
 
-def junit_summary(path: Path) -> dict[str, int] | None:
-    """Conteos del informe JUnit de pytest; None si no existe o no se puede leer."""
+def junit_cases(path: Path) -> list[tuple[str, str, str]] | None:
+    """(classname, name, resultado) de cada `<testcase>` del informe; None si no se puede leer.
+
+    resultado: «passed», o la etiqueta del primer hijo «skipped», «failure» o «error».
+    """
     try:
         root = ET.parse(path).getroot()
     except (OSError, ET.ParseError):
         return None
-    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
-    total = {"tests": 0, "skipped": 0, "failures": 0, "errors": 0}
-    for suite in suites:
-        for key in total:
-            total[key] += int(suite.get(key, 0))
-    total["executed"] = total["tests"] - total["skipped"]
-    total["passed"] = total["executed"] - total["failures"] - total["errors"]
-    return total
+    cases = []
+    for case in root.iter("testcase"):
+        bad = [c.tag for c in case if c.tag in ("skipped", "failure", "error")]
+        cases.append((case.get("classname", ""), case.get("name", ""), bad[0] if bad else "passed"))
+    return cases
 
 
-def integration_verdict(returncode: int, summary: dict[str, int] | None) -> tuple[int, str]:
-    """(código de salida, explicación). Éxito = pytest 0 Y ≥1 ejecutada Y nada saltado ni roto."""
-    if summary is None:
+def integration_verdict(
+    returncode: int, cases: list[tuple[str, str, str]] | None
+) -> tuple[int, str]:
+    """(código de salida, explicación). Éxito = pytest 0 Y exactamente EXPECTED_TESTS aprobadas."""
+    if cases is None:
         return (returncode or 4), "pytest no dejó informe JUnit: no se puede afirmar nada"
+    outcomes = Counter(outcome for *_, outcome in cases)
     counts = (
-        f"{summary['executed']} ejecutadas, {summary['passed']} pasaron, "
-        f"{summary['skipped']} saltadas, {summary['failures']} fallaron, "
-        f"{summary['errors']} con error"
+        f"{len(cases) - outcomes['skipped']} ejecutadas, {outcomes['passed']} pasaron, "
+        f"{outcomes['skipped']} saltadas, {outcomes['failure']} fallaron, "
+        f"{outcomes['error']} con error"
     )
-    if returncode != 0:
+    if returncode != 0:  # el código de pytest (o de la barrera de identidad) manda
         return returncode, f"integración FALLÓ (pytest {returncode}): {counts}"
-    if summary["executed"] < 1:
-        return 4, f"integración sin pruebas ejecutadas: {counts}"
-    if summary["skipped"] or summary["failures"] or summary["errors"]:
-        return 4, f"integración incompleta: {counts}"
-    return 0, f"integración OK: {counts}"
+    seen = Counter((module, name) for module, name, _ in cases)
+    problems = []
+    if missing := sorted(name for module, name in EXPECTED_TESTS - seen.keys()):
+        problems.append(f"faltan {missing}")
+    if unexpected := sorted(f"{m}::{n}" for m, n in seen.keys() - EXPECTED_TESTS):
+        problems.append(f"no esperadas {unexpected}")
+    if repeated := sorted(name for (_, name), times in seen.items() if times > 1):
+        problems.append(f"duplicadas {repeated}")
+    if not_passed := sorted(
+        f"{name} ({outcome})" for _, name, outcome in cases if outcome != "passed"
+    ):
+        problems.append(f"no aprobadas {not_passed}")
+    if problems:
+        return 4, f"integración incompleta: {counts}; " + "; ".join(problems)
+    return 0, f"integración OK: {counts}; son exactamente las {len(EXPECTED_TESTS)} esperadas"
 
 
 # --- orquestación ---------------------------------------------------------------------------------
@@ -391,11 +397,8 @@ def main(
     if command not in ("config", "up", "test", "down"):
         print(__doc__)
         return 2
-    if command in ("up", "down") and extra:
+    if command != "config" and extra:  # `test` corre siempre la suite completa (C01)
         print(f"{command} no acepta argumentos extra: {extra}", file=sys.stderr)
-        return 2
-    if command == "test" and (bad := check_test_args(extra)):
-        print(f"test no acepta estos argumentos de pytest: {bad}", file=sys.stderr)
         return 2
     base = os.environ if environ is None else environ
     if problems := check_docker_env(base):  # antes de cualquier llamada a Docker
@@ -415,11 +418,11 @@ def main(
             return 3
         with tempfile.TemporaryDirectory(prefix="cb-integration-") as tmp:
             junit = Path(tmp) / "junit.xml"
-            cmd = pytest_argv(junit, extra)
+            cmd = pytest_argv(junit)
             print("+", " ".join(cmd), flush=True)
             # pytest vuelve a verificar la identidad del clúster (cluster_name) antes de escribir.
             code, message = integration_verdict(
-                call(cmd, cwd=ROOT, env=pytest_env(env)), junit_summary(junit)
+                call(cmd, cwd=ROOT, env=pytest_env(env)), junit_cases(junit)
             )
         print(message, file=sys.stderr if code else sys.stdout)
         return code

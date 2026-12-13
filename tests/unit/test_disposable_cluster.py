@@ -353,11 +353,12 @@ def test_main_mutates_nothing_when_preflight_fails():
      ["test", "tests/dashboard"], ["test", "-c", "otro.ini"],
      ["test", "tests/integration/../dashboard"], ["test", "tests/integration"],
      ["test", "tests/integration/test_cassandra.py::test_roundtrip"], ["test", "--lf"],
-     ["test", "-k", "--noconftest"], ["test", "--rootdir=/"], ["test", "--pyargs", "dashboard"]],
+     ["test", "-k", "--noconftest"], ["test", "--rootdir=/"], ["test", "--pyargs", "dashboard"],
+     ["test", "-k", "roundtrip"], ["test", "-q"], ["test", "-x"], ["test", "-v"]],
 )  # fmt: skip
 def test_main_rejects_arguments_that_could_retarget(argv):
-    """Ni `-m` extra (pytest usa el último), ni `--noconftest`, ni rutas: ni siquiera dentro de
-    tests/integration, porque `..` y los nodos `::` permitirían salir o achicar la suite."""
+    """Ni `-m` extra (pytest usa el último), ni `--noconftest`, ni rutas, y desde C01 nada en
+    absoluto: `-k roundtrip` corría 1 de las 5 y el envoltorio decía «integración OK»."""
     run, reads = _fake_runner(GOOD, labelled="cb-test-cassandra\n", owner=dc.PROJECT)
     call = _Recorder()
     assert _main(argv, run, call) == 2
@@ -365,20 +366,37 @@ def test_main_rejects_arguments_that_could_retarget(argv):
 
 
 def test_pytest_always_collects_only_the_integration_directory(tmp_path):
-    argv = dc.pytest_argv(tmp_path / "j.xml", ["-k", "roundtrip", "-q"])
-    paths = [a for a in argv[3:] if not a.startswith("-") and a not in ("integration", "roundtrip")]
-    assert paths == [str(ROOT / "tests" / "integration")]
-    assert argv[argv.index("integration") - 1] == "-m" and argv.count("-m") == 2  # `python -m`
+    junit = tmp_path / "j.xml"
+    assert dc.pytest_argv(junit)[1:] == [
+        "-m", "pytest", "-m", "integration", str(ROOT / "tests" / "integration"),
+        f"--junitxml={junit}",
+    ]  # fmt: skip
 
 
 # --- R02: éxito = pruebas ejecutadas de verdad contra el contenedor verificado -------------------
 
 
-def _junit(tests=5, skipped=0, failures=0, errors=0) -> str:
+MODULE = "tests.integration.test_cassandra"
+SUITE = sorted(name for _, name in dc.EXPECTED_TESTS)
+ROUNDTRIP = "test_roundtrip_preserva_decimales_y_es_idempotente"
+
+
+def _junit(names=None, outcomes=None, module=MODULE) -> str:
+    """Informe JUnit como el de pytest: un `<testcase>` por prueba (por omisión, las 5 aprobadas).
+
+    `outcomes` mapea nombre → «skipped», «failure» o «error»; el resto aprueba.
+    """
+    names = SUITE if names is None else names
+    outcomes = outcomes or {}
+    cases = "".join(
+        f'<testcase classname="{module}" name="{n}" time="0.1">'
+        + (f'<{outcomes[n]} message="x"/>' if n in outcomes else "")
+        + "</testcase>"
+        for n in names
+    )
     return (
         '<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" '
-        f'tests="{tests}" skipped="{skipped}" failures="{failures}" errors="{errors}"/>'
-        "</testsuites>"
+        f'tests="{len(names)}">{cases}</testsuite></testsuites>'
     )
 
 
@@ -388,7 +406,7 @@ def _test_run(container=None, port_open=True, returncode=0, junit=None, environ=
         container=_healthy() if container is None else container,
     )  # fmt: skip
     call = _Recorder(returncode, _junit() if junit is None else junit)
-    code = _main(["test", "-q"], run, call, environ=environ, port_open=lambda: port_open)
+    code = _main(["test"], run, call, environ=environ, port_open=lambda: port_open)
     return code, call
 
 
@@ -420,13 +438,14 @@ def test_healthy_container_with_unreachable_cql_port_is_a_failure_not_a_skip(cap
 
 @pytest.mark.parametrize(
     ("returncode", "junit", "expected"),
-    [(0, _junit(tests=0), 4),                       # nada recogido o todo deseleccionado
-     (0, _junit(tests=5, skipped=5), 4),            # todo saltado
-     (0, _junit(tests=5, skipped=1), 4),            # un salto inesperado
-     (0, "", 4),                                    # sin informe legible
-     (1, _junit(tests=5, failures=1), 1),           # identidad/autenticación fallida → error
-     (3, _junit(tests=0), 3),                       # pytest.exit de la barrera (identidad o CQL)
-     (0, _junit(tests=5), 0)],
+    [(0, _junit([]), 4),                                       # nada recogido o deseleccionado
+     (0, _junit(outcomes=dict.fromkeys(SUITE, "skipped")), 4),  # todo saltado
+     (0, _junit(outcomes={ROUNDTRIP: "skipped"}), 4),           # un salto inesperado
+     (0, _junit(outcomes={ROUNDTRIP: "error"}), 4),             # error con pytest en 0
+     (0, "", 4),                                                # sin informe legible
+     (1, _junit(outcomes={ROUNDTRIP: "failure"}), 1),           # identidad/autenticación fallida
+     (3, _junit([]), 3),                                        # pytest.exit de la barrera
+     (0, _junit(), 0)],
 )  # fmt: skip
 def test_success_requires_executed_tests_and_nothing_skipped(returncode, junit, expected, capsys):
     code, call = _test_run(returncode=returncode, junit=junit)
@@ -445,4 +464,33 @@ def test_pytest_runs_strict_with_the_pinned_docker_env_and_no_inherited_pytest_o
     assert not any(k.startswith("PYTEST_") for k in kw["env"])
     assert kw["env"]["CB_INTEGRATION_STRICT"] == "1"
     assert kw["env"]["DOCKER_HOST"] == dc.DOCKER_ENDPOINT  # setup_db hace `docker exec`
-    assert cmd[-1] == "-q"
+    assert cmd[3:] == ["-m", "integration", str(ROOT / "tests" / "integration"), *cmd[-1:]]
+    assert cmd[-1].startswith("--junitxml=")
+
+
+# --- C01: el éxito exige exactamente las cinco pruebas de la suite, no un conteo ----------------
+
+
+@pytest.mark.parametrize(
+    ("label", "junit", "fragment"),
+    [("una sola prueba aprobada (lo de `-k roundtrip`)", _junit([ROUNDTRIP]), "faltan"),
+     ("cinco aprobadas con otras identidades", _junit([f"test_otra_{i}" for i in range(5)]),
+      "no esperadas"),
+     ("las cinco con otro módulo", _junit(module="tests.integration.test_otro"), "no esperadas"),
+     ("cinco casos con una repetida", _junit([*SUITE[:4], SUITE[0]]), "duplicadas"),
+     ("las cinco y una repetida", _junit([*SUITE, ROUNDTRIP]), "duplicadas"),
+     ("las cinco y una ajena", _junit([*SUITE, "test_extra"]), "no esperadas")],
+)  # fmt: skip
+def test_success_requires_exactly_the_five_expected_identities(label, junit, fragment, capsys):
+    code, _ = _test_run(returncode=0, junit=junit)
+    err = capsys.readouterr().err
+    assert code == 4, label
+    assert "integración incompleta" in err and fragment in err, (label, err)
+
+
+def test_the_complete_suite_is_the_only_success(capsys):
+    code, _ = _test_run(returncode=0, junit=_junit())
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "integración OK: 5 ejecutadas, 5 pasaron, 0 saltadas" in out
+    assert "exactamente las 5 esperadas" in out
