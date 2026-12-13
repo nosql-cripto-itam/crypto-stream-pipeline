@@ -846,6 +846,105 @@ def test_stalled_opening_cleanup_is_not_reported_as_connecting(monkeypatch):
         assert client.close(wait_s=2) is True
 
 
+# --- C03: un pedido de gráfica vencido no envía trabajo nuevo -----------------------------------
+
+
+class FakeClock:
+    """Reloj monotónico manual para `live.time` (el resto de `time` es el real)."""
+
+    def __init__(self, now: float = 1000.0):
+        self.now = now
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+class AdvancingLock:
+    """El candado del cliente; en la adquisición número `at`, el reloj salta a `to`."""
+
+    def __init__(self, clock: FakeClock, at: int, to: float):
+        self.inner, self.clock, self.at, self.to, self.count = threading.Lock(), clock, at, to, 0
+
+    def __enter__(self):
+        self.inner.acquire()
+        self.count += 1
+        if self.count == self.at:
+            self.clock.now = self.to
+        return self
+
+    def __exit__(self, *exc):
+        self.inner.release()
+
+
+def _chart_client_with_clock(monkeypatch):
+    session = _ticks_session(10)
+    client = _client_with(monkeypatch, {"analytics": (session.cluster, session)})
+    clock = FakeClock()
+    monkeypatch.setattr(live, "time", clock)
+    return client, session, clock
+
+
+@pytest.mark.parametrize("expires", ["durante la espera", "al retomar el candado"])
+def test_chart_request_that_expired_waiting_for_another_session_sends_no_cql(monkeypatch, expires):
+    """Repro de Codex (C03): B espera la gráfica de A (dentro del plazo de A); el plazo de B vence
+    y entonces A termina. Antes, B encolaba trabajo nuevo y el hilo enviaba CQL igual."""
+    from concurrent.futures import Future
+
+    client, session, clock = _chart_client_with_clock(monkeypatch)
+    previous = Future()  # la gráfica de otra sesión, en curso y dentro de SU plazo
+    client._chart_job, client._chart_deadline = previous, clock.now + 10
+    budget = 1.0
+    expired = clock.now + budget + 0.5
+
+    real_wait, waits = live.wait, []
+
+    def other_session_finishes(fs, timeout=None):
+        if waits:  # solo la espera de B; el resto (close) es la real
+            return real_wait(fs, timeout=timeout)
+        waits.append(timeout)
+        assert list(fs) == [previous] and timeout == pytest.approx(budget)
+        if expires == "durante la espera":
+            clock.now = expired
+        previous.set_result((None, False))  # A termina: el hueco queda libre
+        return real_wait(fs, timeout=0)
+
+    monkeypatch.setattr(live, "wait", other_session_finishes)
+    if expires == "al retomar el candado":  # 1.ª adquisición: antes de esperar; 2.ª: después
+        client._lock = AdvancingLock(clock, at=2, to=expired)
+    try:
+        with pytest.raises(data.SourceMissing, match="presupuesto"):
+            client.recent_ticks("BTC-USD", budget_s=budget)
+        assert waits == [pytest.approx(budget)]  # esperó a A una sola vez
+        assert client._chart_job is previous  # no se encoló trabajo nuevo
+        assert not client._chart_pool._threads  # ni llegó a haber hilo de gráfica
+        assert session.sent == []  # cero consultas CQL
+    finally:
+        client.close(wait_s=1)
+
+
+def test_chart_job_that_starts_after_its_deadline_sends_no_cql(monkeypatch):
+    """Encolado a tiempo, empezado tarde: el trabajo mira el plazo antes de pedir sesión o CQL."""
+    client, session, clock = _chart_client_with_clock(monkeypatch)
+    client._chart_pool = ManualExecutor()  # el trabajo queda encolado hasta run_all()
+    asked = []
+    real_session = client.session
+    monkeypatch.setattr(client, "session", lambda *a, **k: asked.append(a) or real_session(*a, **k))
+    try:
+        with pytest.raises(data.SourceMissing, match="presupuesto"):
+            client.recent_ticks("BTC-USD", budget_s=0.05)  # la página deja de esperar
+        job = client._chart_job
+        clock.now += 1.0  # el hilo de la gráfica recién lo toma, ya vencido
+        client._chart_pool.run_all()
+        with pytest.raises(live._OverBudget):
+            job.result(timeout=0)
+        assert asked == [] and session.sent == []
+    finally:
+        client.close(wait_s=1)
+
+
 # --- R04 y R05: aperturas encoladas y cierres del driver retenidos -------------------------------
 
 

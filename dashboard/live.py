@@ -874,6 +874,9 @@ class LiveClient:
         Una sola gráfica a la vez (dos sesiones del navegador pueden pedir productos distintos al
         mismo tiempo): si hay otra dentro de su plazo, esta la espera dentro del suyo y luego corre;
         si la otra ya pasó su plazo y sigue (trabajo abandonado), esta falla en el acto sin encolar.
+        Un pedido cuyo plazo venció mientras esperaba no envía trabajo nuevo (C03): se mira el plazo
+        al volver de la espera, justo antes de encolar y al empezar el trabajo, antes de cualquier
+        CQL (o de pedir la sesión).
         """
         deadline = time.monotonic() + budget_s
         over = f"la lectura de ticks recientes superó su presupuesto de {budget_s:.0f} s"
@@ -881,6 +884,8 @@ class LiveClient:
             with self._lock:
                 if self._closed:
                     raise SourceMissing("cliente en vivo cerrado")
+                if time.monotonic() >= deadline:  # justo antes de encolar: plazo vencido, nada
+                    raise SourceMissing(over + "; no se envió ninguna consulta")
                 current = self._chart_job
                 if current is None or current.done():
                     job = self._chart_pool.submit(
@@ -897,6 +902,8 @@ class LiveClient:
             if left <= 0:
                 raise SourceMissing(over + " esperando la gráfica de otra sesión")
             wait([current], timeout=left)
+            if time.monotonic() >= deadline:  # la otra terminó (o no) cuando este ya venció
+                raise SourceMissing(over + " esperando la gráfica de otra sesión")
         try:
             return job.result(timeout=max(0.0, deadline - time.monotonic()))
         except (FutureTimeout, _OverBudget):
@@ -913,13 +920,15 @@ class LiveClient:
             return max(0.05, deadline - time.monotonic())
 
         def check() -> None:
-            if time.monotonic() > deadline:
+            if time.monotonic() >= deadline:
                 raise _OverBudget
 
+        check()  # encolado a tiempo pero empezado tarde: ni sesión ni CQL
         now = datetime.now(UTC)
         since = now - timedelta(minutes=minutes)
         current = bucket_start(now)
         session = self.session("analytics", wait=min(CONNECT_WAIT_S, remaining()))
+        check()  # esperar la sesión puede consumir el plazo (remaining() nunca baja de 0.05 s)
         cql = SimpleStatement(
             "SELECT event_time, trade_id, price, best_bid, best_ask, ingest_run_id "
             f"FROM {config.KEYSPACE}.ticks_by_product_bucket "
