@@ -412,7 +412,7 @@ def _junit(names=None, outcomes=None, module=MODULE, **totals) -> str:
     suite_attrs = " ".join(f'{k}="{v}"' for k, v in attrs.items())
     return (
         '<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">'
-        f'<testsuite name="pytest" {suite_attrs} time="0.5" hostname="h">'
+        f'<testsuite name="pytest" {suite_attrs} time="0.5" timestamp="t" hostname="h">'
         f"{_cases(names, outcomes, module)}</testsuite></testsuites>"
     )
 
@@ -525,7 +525,10 @@ def test_the_complete_suite_is_the_only_success(capsys):
      ("declara 6 pruebas y hay 5", _junit(tests=6)),
      ("declara 4 pruebas y hay 5", _junit(tests=4)),
      ("total que no es un número", _junit(tests="cinco")),
-     ("total negativo", _junit(errors=-1))],
+     ("total negativo", _junit(errors=-1)),
+     ("total con otra notación de dígito", _junit(tests="\u00b2")),
+     ("total con dígitos de otro sistema", _junit(tests="\u0665")),
+     ("total con ceros a la izquierda", _junit(tests="05"))],
 )  # fmt: skip
 def test_contradictory_suite_totals_are_rejected(label, junit, capsys):
     """Repro de Codex: cinco casos aprobados y totales que dicen otra cosa → antes, éxito (0)."""
@@ -535,7 +538,10 @@ def test_contradictory_suite_totals_are_rejected(label, junit, capsys):
     assert "informe JUnit no válido" in err and "el testsuite declara" in err, (label, err)
 
 
-SUITE_ATTRS = 'name="pytest" errors="0" failures="0" skipped="0" tests="5"'
+SUITE_ATTRS = (
+    'name="pytest" errors="0" failures="0" skipped="0" tests="5" time="0.5" timestamp="t" '
+    'hostname="h"'
+)
 XML = '<?xml version="1.0" encoding="utf-8"?>'
 
 
@@ -546,7 +552,7 @@ XML = '<?xml version="1.0" encoding="utf-8"?>'
       "raíz <testsuite"),
      ("testsuites sin el nombre de pytest",
       f"{XML}<testsuites><testsuite {SUITE_ATTRS}>{_cases()}</testsuite></testsuites>",
-      "raíz <testsuites name=None>"),
+      "raíz <testsuites> con {}"),
      ("dos testsuites",
       f'{XML}<testsuites name="pytest tests"><testsuite {SUITE_ATTRS}>{_cases()}</testsuite>'
       f"<testsuite {SUITE_ATTRS}/></testsuites>", "un único"),
@@ -555,13 +561,28 @@ XML = '<?xml version="1.0" encoding="utf-8"?>'
       f'skipped="0" tests="5">{_cases()}</testsuite></testsuites>', "un único"),
      ("casos anidados en otro elemento",
       f'{XML}<testsuites name="pytest tests"><testsuite {SUITE_ATTRS}><grupo>{_cases()}</grupo>'
-      "</testsuite></testsuites>", "elemento ajeno en el testsuite: <grupo>"),
+      "</testsuite></testsuites>", "elemento ajeno en el testsuite: <grupo"),
      ("elemento ajeno junto a los casos",
       f'{XML}<testsuites name="pytest tests"><testsuite {SUITE_ATTRS}><properties/>{_cases()}'
-      "</testsuite></testsuites>", "elemento ajeno en el testsuite: <properties>"),
+      "</testsuite></testsuites>", "elemento ajeno en el testsuite: <properties"),
      ("hijo ajeno en un caso",
       _junit().replace('time="0.1"></testcase>', 'time="0.1"><system-out/></testcase>', 1),
-      "['system-out']")],
+      "['system-out']"),
+     ("totales también en la raíz",
+      _junit().replace('<testsuites name="pytest tests">',
+                       '<testsuites name="pytest tests" tests="9" failures="2" errors="1">'),
+      "raíz <testsuites>"),
+     ("atributo ajeno en la raíz",
+      _junit().replace('name="pytest tests"', 'name="pytest tests" status="failed"'),
+      "raíz <testsuites>"),
+     ("atributo ajeno en el testsuite",
+      _junit().replace('hostname="h"', 'hostname="h" disabled="3"'),
+      "atributos del testsuite"),
+     ("atributo ajeno en un caso",
+      _junit().replace('time="0.1">', 'time="0.1" status="failed">', 1),
+      "elemento ajeno en el testsuite: <testcase"),
+     ("caso sin su atributo time", _junit().replace(' time="0.1"', "", 1),
+      "elemento ajeno en el testsuite: <testcase")],
 )  # fmt: skip
 def test_unexpected_report_structure_is_rejected(label, junit, fragment, capsys):
     """Repro de Codex: otra raíz (los `<testcase>` se buscaban en todo el árbol) → antes 0."""

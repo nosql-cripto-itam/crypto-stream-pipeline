@@ -28,7 +28,7 @@ sed 's/dc\.JUNIT_OUTCOMES/("skipped", "failure", "error")/' \
     tests/unit/test_disposable_cluster.py > "$WORK/tests/unit/test_c01.py"
 (cd "$WORK" && "$PY" -m pytest -q -p no:cacheprovider -o addopts="" -rf tests/unit/test_c01.py \
     -k "contradictory or unexpected_report or malformed or supported_pytest" 2>&1 \
-    | grep -E "^FAILED|passed|failed")
+    | grep -E "^FAILED|(passed|failed).* in [0-9.]+s")
 
 echo
 echo "=== C02: tests/unit/test_connection_guard.py (nuevo) contra tests/conftest.py de $OLD ==="
@@ -38,17 +38,17 @@ sed 's|^ROOT = Path(__file__).resolve().parents\[2\]|ROOT = Path(__file__).resol
     tests/unit/test_connection_guard.py > "$WORK/c02/test_c02.py"
 (cd "$WORK/c02" && "$PY" -m pytest -q -p no:cacheprovider -p pytester -o addopts="" -rf \
     --rootdir="$WORK/c02" test_c02.py -k "resumed_after_its_window" 2>&1 \
-    | grep -E "^E   |^FAILED|passed|failed")
+    | grep -E "^E   |^FAILED|(passed|failed).* in [0-9.]+s")
 
 echo
 echo "=== C03: tests/dashboard/test_live.py (nuevo) contra dashboard/live.py de $OLD ==="
 cp tests/dashboard/test_live.py "$WORK/tests/dashboard/test_live.py"
 (cd "$WORK" && "$PY" -m pytest -q -p no:cacheprovider -o addopts="" -rf tests/dashboard/test_live.py \
-    -k "inspecting_the_previous" 2>&1 | grep -E "^E   |^FAILED|passed|failed")
+    -k "inspecting_the_previous" 2>&1 | grep -E "^E   |^FAILED|(passed|failed).* in [0-9.]+s")
 
 echo
 echo "=== Las mismas pruebas contra el árbol de trabajo ==="
 "$PY" -m pytest -q -p no:cacheprovider -o addopts="" \
     tests/unit/test_disposable_cluster.py tests/unit/test_connection_guard.py tests/dashboard/test_live.py \
     -k "contradictory or unexpected_report or malformed or supported_pytest or resumed_after_its_window or inspecting_the_previous" \
-    2>&1 | grep -E "^FAILED|passed|failed"
+    2>&1 | grep -E "^FAILED|(passed|failed).* in [0-9.]+s"

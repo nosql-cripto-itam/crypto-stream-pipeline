@@ -32,9 +32,9 @@ Al terminar lee el informe JUnit: el éxito exige exactamente las cinco pruebas 
 cada una una sola vez y aprobada (ni faltantes, ni ajenas, ni duplicadas, ni saltadas, ni fallidas
 ni con error). Una prueba nueva o renombrada exige actualizar esa lista: hasta entonces, falla.
 Y el informe tiene que ser el que escribe esa invocación de pytest: `<testsuites name="pytest
-tests">` con un único `<testsuite name="pytest">` de `<testcase>` directos, cuyos totales
-(`tests`, `failures`, `errors`, `skipped`) coinciden con los casos; otra raíz, otra forma o totales
-contradictorios también fallan.
+tests">` con un único `<testsuite name="pytest">` de `<testcase>` directos, con los atributos
+exactos que escribe pytest y totales (`tests`, `failures`, `errors`, `skipped`) que coinciden con
+los casos; otra raíz, otra forma, atributos ajenos o totales contradictorios también fallan.
 La barrera de Python (`tests/integration/conftest.py`: `cluster_name` = `cb-test-cluster` antes de
 escribir) sigue vigente; esta es la de infraestructura, previa a ella.
 """
@@ -309,6 +309,22 @@ JUNIT_OUTCOMES = ("skipped", "failure", "error")
 # Total del testsuite → hijo de resultado que cuenta (None: cada testcase). Como en pytest, se
 # cuentan testcases que TIENEN ese hijo: una prueba aprobada con error al cerrar es un testcase.
 JUNIT_TOTALS = {"tests": None, "failures": "failure", "errors": "error", "skipped": "skipped"}
+# Atributos exactos de cada nivel (xunit2, el formato por omisión), ni más ni menos: así no hay
+# otros totales (p. ej. en la raíz) ni marcas de estado que contradigan a los casos sin que se note.
+JUNIT_ATTRS = {
+    "testsuites": {"name"},
+    "testsuite": {
+        "name",
+        "errors",
+        "failures",
+        "skipped",
+        "tests",
+        "time",
+        "timestamp",
+        "hostname",
+    },
+    "testcase": {"classname", "name", "time"},
+}
 
 Case = tuple[str, str, str]
 
@@ -317,39 +333,50 @@ def junit_report(path: Path) -> tuple[list[Case], list[str]] | None:
     """(casos, problemas de forma) del informe; None si no se puede leer.
 
     Cada caso es (classname, name, resultado): «passed», o el primer hijo «skipped», «failure» o
-    «error». Problemas de forma: otra raíz, otro testsuite, elementos ajenos o totales que no
-    coinciden con los casos; con alguno, el informe no es el de la invocación soportada.
+    «error». Problemas de forma: otra raíz, otro testsuite, elementos o atributos ajenos, o totales
+    que no coinciden con los casos; con alguno, el informe no es el de la invocación soportada.
     """
     try:
         root = ET.parse(path).getroot()
     except (OSError, ET.ParseError):
         return None
-    if root.tag != "testsuites" or root.get("name") != "pytest tests":
+    if (
+        root.tag != "testsuites"
+        or root.get("name") != "pytest tests"
+        or set(root.attrib) != JUNIT_ATTRS["testsuites"]
+    ):
         return [], [
-            f'raíz <{root.tag} name={root.get("name")!r}>, no <testsuites name="pytest tests">'
+            f'raíz <{root.tag}> con {dict(root.attrib)}, no <testsuites name="pytest tests">'
         ]
     suites = list(root)
     if len(suites) != 1 or suites[0].tag != "testsuite" or suites[0].get("name") != "pytest":
         found = [f"<{s.tag} name={s.get('name')!r}>" for s in suites]
         return [], [f'se esperaba un único <testsuite name="pytest"> y hay {found}']
+    if set(suites[0].attrib) != JUNIT_ATTRS["testsuite"]:
+        return [], [
+            f"atributos del testsuite {sorted(suites[0].attrib)} distintos de los de pytest"
+        ]
     suite, cases, problems, has = suites[0], [], [], Counter()
     for node in suite:
         tags = [child.tag for child in node]
         if (
             node.tag != "testcase"
+            or set(node.attrib) != JUNIT_ATTRS["testcase"]
             or not node.get("classname")
             or not node.get("name")
             or any(tag not in JUNIT_OUTCOMES for tag in tags)
             or len(set(tags)) != len(tags)
         ):
-            problems.append(f"elemento ajeno en el testsuite: <{node.tag}> con {tags}")
+            problems.append(
+                f"elemento ajeno en el testsuite: <{node.tag} {sorted(node.attrib)}> con {tags}"
+            )
             continue
         cases.append((node.get("classname"), node.get("name"), tags[0] if tags else "passed"))
         has.update(tags)  # cada etiqueta a lo sumo una vez por testcase: cuenta por presencia
     for total, tag in JUNIT_TOTALS.items():
         declared = suite.get(total)
         actual = len(cases) if tag is None else has[tag]
-        if declared is None or not declared.isdigit() or int(declared) != actual:
+        if declared != str(actual):  # como lo escribe pytest: str(int), sin otra notación
             problems.append(f"el testsuite declara {total}={declared!r} y los casos dan {actual}")
     return cases, problems
 

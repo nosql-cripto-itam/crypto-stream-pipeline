@@ -8,21 +8,21 @@ El sprint se ejecutó a partir del texto pegado «Gate 0 Accepted — Begin Impl
 
 ## Residuos de C01–C03 (2026-12-13)
 
-**Esto es lo que hay que revisar ahora.** Codex revisó `f12cde7` (código `ec2102f`) y reprodujo tres defectos acotados en C01–C03. Los corrige un solo commit sobre `f12cde7` (código, pruebas, evidencia y documentación juntos). Sin revisión independiente ni interna de esta corrección. Evidencia: `evidence/residual_corrections_20261213/README.md`; matriz: `docs/VERIFICATION.md` §11f.
+**Esto es lo que hay que revisar ahora.** Codex revisó `f12cde7` (código `ec2102f`) y reprodujo tres defectos acotados en C01–C03. Los corrigen dos commits sobre `f12cde7` (cada uno con código, pruebas, evidencia y documentación): `412dafc` y el siguiente, que endurece C01 (atributos exactos en cada nivel del JUnit, totales comparados como texto) tras una comprobación propia antes de cerrar. Sin revisión independiente ni interna de esta corrección. Evidencia: `evidence/residual_corrections_20261213/README.md`; matriz: `docs/VERIFICATION.md` §11f.
 
 | # | Disposición | Arreglo | Prueba que lo fija |
 |---|---|---|---|
-| C01 | corregido | `scripts/disposable_cluster.py`: `junit_report` (reemplaza a `junit_cases`) exige `<testsuites name="pytest tests">` con un único `<testsuite name="pytest">`, solo `<testcase>` directos con `classname` y `name`, y en cada uno a lo sumo un `skipped`/`failure`/`error`; `tests`, `failures`, `errors` y `skipped` presentes, enteros y coherentes con los casos (por presencia, como pytest). Si no: exit 4 «informe JUnit no válido». `integration_verdict` conserva el orden: código de pytest ≠ 0 primero, luego la forma, luego las cinco identidades exactas. | `test_disposable_cluster.py`: `test_contradictory_suite_totals_are_rejected` (8), `test_unexpected_report_structure_is_rejected` (8: otra raíz, testsuite como raíz, testsuites sin nombre, dos testsuites, otro nombre, casos anidados, elemento ajeno, hijo ajeno), `test_pytest_failure_still_propagates_with_a_malformed_report`, `test_report_written_by_the_supported_pytest_invocation_is_accepted` (este pytest escribe el informe con la misma invocación; todas aprobadas → 0, una saltada → 4 sin problema de forma) |
+| C01 | corregido | `scripts/disposable_cluster.py`: `junit_report` (reemplaza a `junit_cases`) exige `<testsuites name="pytest tests">` con un único `<testsuite name="pytest">`, solo `<testcase>` directos, en cada uno a lo sumo un `skipped`/`failure`/`error`, y los atributos exactos de cada nivel (`JUNIT_ATTRS`: raíz `name`; testsuite `name`, los cuatro totales, `time`, `timestamp`, `hostname`; testcase `classname`, `name`, `time`), así que no hay totales en la raíz ni marcas ajenas; `tests`, `failures`, `errors` y `skipped` iguales, como texto, al conteo de los casos (por presencia, como pytest). Si no: exit 4 «informe JUnit no válido». `integration_verdict` conserva el orden: código de pytest ≠ 0 primero, luego la forma, luego las cinco identidades exactas. | `test_disposable_cluster.py`: `test_contradictory_suite_totals_are_rejected` (11, incluidos `²`, `٥` y `05`), `test_unexpected_report_structure_is_rejected` (13: otra raíz, testsuite como raíz, testsuites sin nombre, dos testsuites, otro nombre, casos anidados, elemento ajeno, hijo ajeno, totales en la raíz, atributo ajeno en raíz/testsuite/caso, caso sin `time`), `test_pytest_failure_still_propagates_with_a_malformed_report`, `test_report_written_by_the_supported_pytest_invocation_is_accepted` (este pytest escribe el informe con la misma invocación; todas aprobadas → 0, una saltada → 4 sin problema de forma) |
 | C02 | corregido | `tests/conftest.py`, `guarded_connect`: primero `_targets(self)` (puede bloquear), después una sola lectura de la tupla `state` y el `connect` real sin nada en medio. Sin candado nuevo: la tupla que se reemplaza entera es la sincronización existente; un candado soltado antes de despachar no agrega nada y retenerlo durante `connect` está prohibido. Lo ya despachado no se revoca. | `test_connection_guard.py`: `test_connect_resumed_after_its_window_closed_never_reaches_the_driver` (subproceso, paquete `cassandra` doble, contact point cuya `address` avisa y espera un evento; liberado en `pytest_sessionfinish` → bloqueado y el doble no lo recibe; control liberado con la ventana abierta → llega) |
 | C03 | corregido | `dashboard/live.py`, `recent_ticks`: dentro de la rama `current is None or current.done()`, el plazo otra vez justo antes de `submit`. Los demás controles (incluido el del trabajador) sin cambios; ejecutor sin cambios. | `test_live.py`: `test_chart_request_that_expired_inspecting_the_previous_chart_sends_no_cql` (reloj falso; `Future` terminado cuyo `done()` adelanta el reloj; sin trabajo nuevo, 0 CQL y `guard("Ticks recientes")` muestra la gráfica no disponible) |
 
 Comandos (resultados en la evidencia):
 ```
 uv run --locked ruff check . && uv run --locked ruff format --check .
-uv run --locked --group dashboard pytest                                   # 458 passed, 1 skipped, 7 deselected
-uv run --locked --group dashboard pytest tests/unit/test_disposable_cluster.py tests/unit/test_connection_guard.py tests/dashboard/test_live.py   # 161 passed, 1 deselected
+uv run --locked --group dashboard pytest                                   # 466 passed, 1 skipped, 7 deselected
+uv run --locked --group dashboard pytest tests/unit/test_disposable_cluster.py tests/unit/test_connection_guard.py tests/dashboard/test_live.py   # 169 passed, 1 deselected
 bash evidence/residual_corrections_20261213/regressions_vs_old.sh          # pruebas nuevas contra f12cde7, solo dobles
-# Con infraestructura (solo el clúster desechable; se corrió una vez):
+# Con infraestructura (solo el clúster desechable; una vez con cada versión del validador):
 uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test && uv run python scripts/disposable_cluster.py down
 ```
 
@@ -31,7 +31,7 @@ Dónde mirar con más cuidado:
 - `tests/conftest.py`: `guarded_connect` (orden destinos → política → despacho).
 - `dashboard/live.py`: `recent_ticks`, la rama que encola.
 
-Límites declarados: la autorización se decide al despachar (lo ya despachado no se revoca); el validador acepta solo la forma de pytest 9 sin `junit_logging` ni `record_property` (otra versión o configuración hace fallar `test` hasta ajustarlo); en la repro de C03 el código anterior ya enviaba 0 CQL (lo detenía el control del trabajador): el defecto era encolar.
+Límites declarados: la autorización se decide al despachar (lo ya despachado no se revoca); el validador acepta solo la forma de pytest 9 sin `junit_logging` ni `record_property` (otra versión o configuración hace fallar `test` hasta ajustarlo); en la repro de C03 el código anterior ya enviaba 0 CQL (lo detenía el control del trabajador): el defecto era encolar; `evidence/final_corrections_20261213/regressions_vs_old.sh` ya no corre completo con las pruebas actuales (su parte C01 falla al recoger: el armador de informes usa `dc.JUNIT_OUTCOMES`, que `ec9d9fa` no tiene); no se tocó.
 
 ## Correcciones finales C01–C03 (2026-12-13, historia)
 
