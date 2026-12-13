@@ -1,0 +1,12 @@
+$ uv run --locked --group dashboard pytest -q -p no:cacheprovider tests/unit/test_disposable_cluster.py tests/unit/test_connection_guard.py tests/dashboard/test_live.py -k 'retarget or five_expected or complete_suite or success_requires or collects_only or late_thread or keeps_its_window or expired_waiting or after_its_deadline'   # código ec2102f
+........................................                                 [100%]
+40 passed, 101 deselected in 1.62s
+
+$ uv run --locked ruff check . && uv run --locked ruff format --check .
+All checks passed!
+71 files already formatted
+
+$ uv run --locked --group dashboard pytest -q -p no:cacheprovider   # suite por omisión, código ec2102f
+=========================== short test summary info ============================
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+437 passed, 1 skipped, 7 deselected in 49.41s

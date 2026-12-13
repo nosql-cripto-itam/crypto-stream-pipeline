@@ -380,7 +380,7 @@ Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria 
 | Paso | Comando | Estado |
 |---|---|---|
 | Entorno Python reproducible | `uv sync` | verificado |
-| Pruebas sin infraestructura | `uv run pytest` (por omisión excluye `integration`, `live_readonly` y `spark`) | verificado el 2026-12-12: 420 pasan con `--group dashboard`, sin necesitar daemon Docker (ver `docs/VERIFICATION.md`) |
+| Pruebas sin infraestructura | `uv run pytest` (por omisión excluye `integration`, `live_readonly` y `spark`) | verificado el 2026-12-13: 437 pasan con `--group dashboard`, sin necesitar daemon Docker (ver `docs/VERIFICATION.md`) |
 | Pruebas de integración (escriben) | `uv run python scripts/disposable_cluster.py up`, luego `uv run python scripts/disposable_cluster.py test` y al final `… down` (nunca `docker compose -f compose.test.yaml` a mano: sin el proyecto fijo, un `COMPOSE_PROJECT_NAME` heredado lo apuntaría al clúster académico) | verificado el 2026-12-12: 5 pasan en el clúster desechable `cb-test-cassandra` (127.0.0.1:19141, datos en tmpfs). Antes del 2026-12-12 corrían contra el clúster académico |
 | Medir el stream | `uv run cb probe --seconds 600` | verificado |
 | Contraseñas | `cp .env.example .env` y editar (o generar valores aleatorios) | verificado: en esta entrega se usaron contraseñas aleatorias, en un `.env` no versionado |

@@ -1,17 +1,20 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-12-12 17:40 UTC, al cerrar R01–R10. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-12-13, al cerrar C01–C03. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
-- **Cierre de la re-revisión (Codex sobre `012b075`: CHANGES REQUIRED, R01–R10 aceptados): hecho y verificado; rama `feat/demo-reliability-sprint`, sin publicar.**
-  - Commits de código: `538f795` (R01/R02/R03/R09/R10), `878aa7e` (R04–R06), `3a6b99c` (R07), `ea29ba9` (R08); tras una revisión propia de solo lectura sobre `ea29ba9` (10 de 11 hallazgos confirmados): `bc0a421`, `b11689a`, `bcc328f`, **`ec9d9fa` = código final** (la segunda tanda no tuvo otra revisión). Después solo evidencia y documentación.
-  - Brief: `docs/review/demo_reliability_brief.md` §«Cierre R01–R10». Matriz: `docs/VERIFICATION.md` §11d. Evidencia: `evidence/review_closure_20261212/README.md`.
-  - Pruebas (código final): `uv run --locked --group dashboard pytest` → 420 passed, 1 skipped, 7 deselected (3 corridas sobre el código commiteado); sin daemon Docker igual (418 + 2 saltadas sin `docker` en PATH); `-m docker_daemon` 1 passed; integración con el envoltorio «5 ejecutadas, 5 pasaron, 0 saltadas»; `live_readonly` 1 passed; ruff limpio; estrés 2 × 200 = 400/400; Chromium EN VIVO y 0 paneles «no disponible».
-  - Nuevo: `tests/conftest.py` bloquea `Cluster.connect` salvo `real_driver`/`live_readonly`/`integration`; una sesión que mezcla pruebas reales y simuladas se aborta (no usar `pytest -m ""`). Marcadores `docker_daemon`, `real_driver`. El envoltorio solo habla con `unix:///var/run/docker.sock`.
-  - R05: un cierre o apertura del driver colgado deshabilita el rol con instrucción de reinicio (cerrar la terminal; Ctrl+C no basta, medido) — L16.
-  - Incidente sin escritura: una versión intermedia de la prueba de la barrera, corrida contra `012b075`, intentó un login rechazado en el clúster académico (L16).
-  - `evidence/review_fixes_20261212/identity_wait.py` ya no corre con la firma nueva (es de `1bb96bf`; no se tocó).
+- **Correcciones finales C01–C03 (verificación de cierre de Codex sobre `d419e0d`; modo grabado verificado de forma independiente): hechas y verificadas; rama `feat/demo-reliability-sprint`, sin publicar.**
+  - Commits: `dcbab36` (C01), `d3aa6c2` (C02), **`ec2102f` = código final**; después solo evidencia y documentación. Sin revisión de estas correcciones.
+  - C01: `disposable_cluster.py test` no acepta argumentos; éxito = exactamente las 5 identidades de `EXPECTED_TESTS` en el JUnit (si cambia la suite de integración, actualizar esa lista o `test` falla).
+  - C02: `tests/conftest.py` reemplaza `Cluster.connect` al importarse y no lo restaura; `integration` autorizada durante su protocolo; lo tardío se informa en `pytest_sessionfinish` (código 1), después solo stderr.
+  - C03: `recent_ticks` no encola trabajo con el plazo vencido; `_recent_ticks` mira el plazo antes de pedir sesión y antes del CQL.
+  - Brief: `docs/review/demo_reliability_brief.md` §«Correcciones finales C01–C03». Matriz: `docs/VERIFICATION.md` §11e. Evidencia: `evidence/final_corrections_20261213/README.md`.
+  - Pruebas (`ec2102f`): ruff limpio; suite por omisión 437 passed, 1 skipped, 7 deselected (igual con `DOCKER_HOST` inexistente); integración «5 ejecutadas … son exactamente las 5 esperadas»; AppTest + revisión previa 103 passed; `dashboard.sh revisar` exit 0; `live_readonly` y `docker_daemon` 1 passed. Las pruebas nuevas fallan contra `ec9d9fa` (`regressions_vs_old.sh`, solo dobles).
+  - `evidence/review_closure_20261212/wrapper_old_vs_new.py` ya no corre con el código actual (usa `check_test_args`, eliminado); no se tocó.
   - Clúster desechable abajo; contenedores académicos con el mismo Id y `StartedAt` (01:47:29Z).
+- **Cierre R01–R10 (Codex sobre `012b075`): hecho; código final `ec9d9fa`.** Detalle en `docs/VERIFICATION.md` §11d y `evidence/review_closure_20261212/README.md`.
+  - Sigue vigente: una sesión que mezcla pruebas reales y simuladas se aborta (no usar `pytest -m ""`); marcadores `docker_daemon`, `real_driver`; el envoltorio solo habla con `unix:///var/run/docker.sock`; un driver colgado deshabilita el rol con instrucción de reinicio (cerrar la terminal; Ctrl+C no basta) — L16.
+  - Incidente sin escritura de esa ronda: una prueba intermedia intentó un login rechazado en el clúster académico (L16). `evidence/review_fixes_20261212/identity_wait.py` ya no corre con la firma nueva (no se tocó).
 - **Correcciones previas a la fusión (F01–F14): hechas; base `b747007`, código final `7dbfbfe`.** Detalle en `docs/VERIFICATION.md` §11c y `evidence/review_fixes_20261212/README.md`. Quedan de esa ronda: «arranque en frío ≤5 s» failed en lectura estricta (5.11 s en una corrida; §11b); el reloj de WSL2 salta respecto al monotónico (L15), así que las duraciones son relativas.
 - **Sprint «Demo Excellence & Reliability»: hecho; base `34d7fd6`, cierre `72b995a`/`b747007`.**
   - Especificación: el texto pegado «Gate 0 Accepted — Begin Implementation»; el prompt original que menciona no está disponible.
@@ -51,7 +54,7 @@ Actualizado: 2026-12-12 17:40 UTC, al cerrar R01–R10. Es un registro de estado
   - Render real con PowerPoint de Windows desde WSL: `bash presentation/render_powerpoint.sh` → `data/render/` (PNG por diapositiva + PDF). Las 12 diapositivas se revisaron ahí (L13).
   - Las gráficas (`docs/img/`) se regeneraron a escala 1:1 desde los mismos CSV; `results/` quedó byte a byte igual.
   - Una revisión independiente (hechos, código, visual) encontró errores que ya se corrigieron. Los principales: bronze es la corrida filtrada (16,266 de 16,504); no existe la prueba de «login anónimo»; el título de la diapositiva 6 sobreafirmaba.
-- **Pruebas:** ver el bloque de cierre R01–R10 arriba (420 + 5 de integración en el clúster desechable + 1 `live_readonly`). `tests/spark/test_etl.py` corre solo en el contenedor. Integración: solo con `scripts/disposable_cluster.py`.
+- **Pruebas:** ver el bloque C01–C03 arriba (437 + 5 de integración en el clúster desechable + 1 `live_readonly`). `tests/spark/test_etl.py` corre solo en el contenedor. Integración: solo con `scripts/disposable_cluster.py`.
 
 ## Decisiones (2026-11-23)
 1. Se usa un compose propio. `labs-setup` no se toca.
@@ -65,6 +68,6 @@ Actualizado: 2026-12-12 17:40 UTC, al cerrar R01–R10. Es un registro de estado
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Usuario: pasar `docs/review/demo_reliability_brief.md` §«Cierre R01–R10» a Codex (solo lectura) para la re-revisión focalizada. Publicar solo si el usuario lo decide.
+1. Usuario: pasar `docs/review/demo_reliability_brief.md` §«Correcciones finales C01–C03» a Codex (solo lectura) para verificar las tres correcciones. Publicar solo si el usuario lo decide.
 2. Equipo: decidir si se hace un reinicio escalonado del clúster académico antes de la demo (L14); no se ejecutó.
 3. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) con la lista de `docs/DEMO_DASHBOARD.md`; respaldo `data/render/deck.pdf`.

@@ -1,0 +1,52 @@
+código anterior: ec9d9fa · pruebas nuevas: árbol de trabajo ec2102f
+
+=== C01: tests/unit/test_disposable_cluster.py (nuevo) contra scripts/disposable_cluster.py de ec9d9fa ===
+FAILED tests/unit/test_c01.py::test_main_rejects_arguments_that_could_retarget[argv15]
+FAILED tests/unit/test_c01.py::test_main_rejects_arguments_that_could_retarget[argv16]
+FAILED tests/unit/test_c01.py::test_main_rejects_arguments_that_could_retarget[argv17]
+FAILED tests/unit/test_c01.py::test_main_rejects_arguments_that_could_retarget[argv18]
+FAILED tests/unit/test_c01.py::test_success_requires_exactly_the_five_expected_identities[una sola prueba aprobada (lo de `-k roundtrip`)-junit0-faltan]
+FAILED tests/unit/test_c01.py::test_success_requires_exactly_the_five_expected_identities[cinco aprobadas con otras identidades-junit1-no esperadas]
+FAILED tests/unit/test_c01.py::test_success_requires_exactly_the_five_expected_identities[las cinco con otro m\xf3dulo-junit2-no esperadas]
+FAILED tests/unit/test_c01.py::test_success_requires_exactly_the_five_expected_identities[cinco casos con una repetida-junit3-duplicadas]
+FAILED tests/unit/test_c01.py::test_success_requires_exactly_the_five_expected_identities[las cinco y una repetida-junit4-duplicadas]
+FAILED tests/unit/test_c01.py::test_success_requires_exactly_the_five_expected_identities[las cinco y una ajena-junit5-no esperadas]
+FAILED tests/unit/test_c01.py::test_the_complete_suite_is_the_only_success - ...
+11 failed, 15 passed, 55 deselected in 0.40s
+
+=== C02: tests/unit/test_connection_guard.py (nuevo) contra tests/conftest.py de ec9d9fa ===
+E       AssertionError: assert {'en-sessionf...: 'PERMITIDA'} == {'en-sessionf...ctionBlocked'}
+E         
+E         Differing items:
+E         {'al-salir': 'PERMITIDA'} != {'al-salir': 'RealConnectionBlocked'}
+E         {'en-sessionfinish': 'PERMITIDA'} != {'en-sessionfinish': 'RealConnectionBlocked'}
+E         Use -v to get more diff
+============================== 1 passed in 0.01s ===============================
+E       AssertionError: assert ['identidad-d...-integracion'] == ['identidad-d...-integracion']
+E         
+E         Left contains one more item: 'tardia-de-integracion'
+E         Use -v to get more diff
+============================== 1 passed in 0.01s ===============================
+FAILED test_c02.py::test_late_thread_after_session_teardown_never_reaches_the_driver
+FAILED test_c02.py::test_integration_keeps_its_window_and_late_work_after_it_is_blocked
+2 failed, 3 deselected in 1.01s
+
+=== C03: tests/dashboard/test_live.py (nuevo) contra dashboard/live.py de ec9d9fa ===
+E           assert <Future at 0x78954a182450 state=running> is <Future at 0x78954a225640 state=finished returned tuple>
+E            +  where <Future at 0x78954a182450 state=running> = <dashboard.live.LiveClient object at 0x78954a1efc80>._chart_job
+E           assert <Future at 0x78954a225f10 state=running> is <Future at 0x78954a225e20 state=finished returned tuple>
+E            +  where <Future at 0x78954a225f10 state=running> = <dashboard.live.LiveClient object at 0x78954a5f7620>._chart_job
+E           AssertionError: assert ([('analytics',)] == []
+E             
+E             Left contains one more item: ('analytics',)
+E             Use -v to get more diff)
+FAILED tests/dashboard/test_live.py::test_chart_request_that_expired_waiting_for_another_session_sends_no_cql[durante la espera]
+FAILED tests/dashboard/test_live.py::test_chart_request_that_expired_waiting_for_another_session_sends_no_cql[al retomar el candado]
+FAILED tests/dashboard/test_live.py::test_chart_job_that_starts_after_its_deadline_sends_no_cql
+3 failed, 52 deselected in 1.56s
+
+=== C03: cuántas consultas CQL envía el pedido vencido (repro de Codex, reloj falso) ===
+  SourceMissing: la lectura de ticks recientes superó su presupuesto de 1 s
+  cb-c0x-old-y8CuKc: trabajo nuevo encolado = True; consultas CQL enviadas = 2
+  SourceMissing: la lectura de ticks recientes superó su presupuesto de 1 s esperando la gráfica de otra sesión
+  coinbase_project: trabajo nuevo encolado = False; consultas CQL enviadas = 0

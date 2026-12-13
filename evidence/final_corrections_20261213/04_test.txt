@@ -1,0 +1,17 @@
+$ uv run python scripts/disposable_cluster.py test
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ /home/fvillalobos/itam/bases-no-relacionales/coinbase_project/.venv/bin/python3 -m pytest -m integration /home/fvillalobos/itam/bases-no-relacionales/coinbase_project/tests/integration --junitxml=/tmp/cb-integration-obnr63yv/junit.xml
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/fvillalobos/itam/bases-no-relacionales/coinbase_project
+configfile: pyproject.toml
+plugins: hypothesis-6.170.17, anyio-4.16.0, asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 5 items
+
+tests/integration/test_cassandra.py .....                                [100%]
+
+---------- generated xml file: /tmp/cb-integration-obnr63yv/junit.xml ----------
+============================== 5 passed in 5.75s ===============================
+integración OK: 5 ejecutadas, 5 pasaron, 0 saltadas, 0 fallaron, 0 con error; son exactamente las 5 esperadas
+exit=0

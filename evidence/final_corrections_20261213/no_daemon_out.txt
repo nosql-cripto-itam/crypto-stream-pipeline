@@ -1,0 +1,3 @@
+$ DOCKER_HOST=unix:///nonexistent.sock uv run --locked --group dashboard pytest -q -p no:cacheprovider   # código ec2102f
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+437 passed, 1 skipped, 7 deselected in 50.35s

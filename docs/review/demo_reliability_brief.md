@@ -6,9 +6,36 @@ Para un revisor independiente (Codex). Revisar sin modificar nada: ni archivos, 
 
 El sprint se ejecutó a partir del texto pegado «Gate 0 Accepted — Begin Implementation». Ese texto menciona un «prompt original del sprint» que **no está disponible** en ninguna transcripción; no se reconstruyó ni se supuso. Todo requisito citado aquí viene del texto pegado.
 
-## Cierre R01–R10: re-revisión focalizada (2026-12-12)
+## Correcciones finales C01–C03 (2026-12-13)
 
-**Esto es lo que hay que revisar ahora.** Codex re-revisó `012b075` (CHANGES REQUIRED, R01–R10) y se aceptaron los diez. Rango: `012b075..ec9d9fa` (código) y los commits de evidencia/documentación posteriores. **Código final `ec9d9fa`.** No hay aprobación independiente: hubo una revisión automatizada de solo lectura sobre `ea29ba9` (4 revisores + 4 verificadores; 10 de 11 hallazgos confirmados, 1 refutado por ser previo) y la segunda tanda (`bc0a421`, `b11689a`, `bcc328f`, `ec9d9fa`) no tuvo otra revisión. Evidencia: `evidence/review_closure_20261212/README.md`; matriz: `docs/VERIFICATION.md` §11d.
+**Esto es lo que hay que revisar ahora.** Codex verificó el cierre R01–R10 sobre `d419e0d`: el modo grabado quedó verificado de forma independiente y quedaron tres defectos. Rango: `d419e0d..ec2102f` (código) y el commit de evidencia/documentación posterior. **Código final `ec2102f`.** Sin revisión independiente ni interna de estas correcciones (se pidió no hacer otra revisión amplia). Evidencia: `evidence/final_corrections_20261213/README.md`; matriz: `docs/VERIFICATION.md` §11e.
+
+| # | Disposición | Arreglo | Prueba que lo fija |
+|---|---|---|---|
+| C01 | corregido | `scripts/disposable_cluster.py`: `test` con cualquier argumento → exit 2 (se eliminaron `TEST_FLAGS` y `check_test_args`); siempre `pytest -m integration tests/integration --junitxml`. `junit_cases` lee cada `<testcase>`; `integration_verdict` propaga primero un código de pytest ≠ 0 y luego exige exactamente `EXPECTED_TESTS` (5 pares `classname`/`name`, tomados de un JUnit real): faltantes, ajenas, duplicadas, saltadas, fallidas o con error → 4. Destino Docker, contenedor, CQL y autenticación sin cambios. | `test_disposable_cluster.py`: `test_success_requires_exactly_the_five_expected_identities` (1 prueba, 5 identidades incorrectas, otro módulo, duplicadas, ajena), `test_the_complete_suite_is_the_only_success`, `test_main_rejects_arguments_that_could_retarget` (+ `-k`, `-q`, `-x`, `-v`) |
+| C02 | corregido | `tests/conftest.py`: `Cluster.connect` se reemplaza al importar el conftest y nunca se restaura (marca `_cb_connection_guard` contra doble envoltura). Estado `(política, etiqueta, destino)` en una tupla que se reemplaza entera. Fuera de una ventana: bloqueado. Ventanas: `real_driver` (loopback fuera de puertos conocidos) y `live_readonly` durante la prueba, como antes; `integration` durante su `pytest_runtest_protocol` (su barrera de identidad es un fixture de sesión). Lo bloqueado entre pruebas falla la sesión al cerrar sus fixtures; antes de la primera o después de la última, en `pytest_sessionfinish` (código 1); después, bloqueado y aviso por stderr. | `test_connection_guard.py`: `test_late_thread_after_session_teardown_never_reaches_the_driver`, `test_integration_keeps_its_window_and_late_work_after_it_is_blocked` (subproceso, paquete `cassandra` doble que registra lo recibido, hilos no demonio que conectan en `pytest_sessionfinish` y tras `pytest_unconfigure`) |
+| C03 | corregido | `dashboard/live.py`, `recent_ticks`: plazo vencido → `SourceMissing` al volver de `wait()` y bajo el candado justo antes de encolar; `_recent_ticks`: `check()` al empezar (antes de pedir la sesión) y después de obtenerla (antes del CQL). Sin cambios en el trabajador único, la degradación solo de la gráfica ni los controles de plazo del resultado. | `test_live.py`: `test_chart_request_that_expired_waiting_for_another_session_sends_no_cql` (reloj falso; vence durante la espera o al retomar el candado), `test_chart_job_that_starts_after_its_deadline_sends_no_cql` (`ManualExecutor`) |
+
+Comandos (código final; resultados en la evidencia):
+```
+uv run --locked ruff check . && uv run --locked ruff format --check .
+uv run --locked --group dashboard pytest                                   # 437 passed, 1 skipped, 7 deselected
+uv run --locked --group dashboard pytest tests/unit/test_disposable_cluster.py tests/unit/test_connection_guard.py tests/dashboard/test_live.py
+bash evidence/final_corrections_20261213/regressions_vs_old.sh             # pruebas nuevas contra ec9d9fa, solo dobles
+# Con infraestructura (solo el clúster desechable):
+uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test && uv run python scripts/disposable_cluster.py down
+```
+
+Dónde mirar con más cuidado:
+- `tests/conftest.py`: el orden entre `pytest_runtest_protocol`, el fixture de sesión y el de cada prueba (quién deja qué política al salir), y `pytest_sessionfinish` con `trylast`.
+- `scripts/disposable_cluster.py`: `integration_verdict` y `EXPECTED_TESTS`.
+- `dashboard/live.py`: `recent_ticks` (los dos controles nuevos) y el comienzo de `_recent_ticks`.
+
+Límites declarados: después de `pytest_sessionfinish` un intento queda bloqueado pero la sesión no puede fallar por él; la política sigue siendo la de la ventana en curso (no la del creador del hilo); la prueba de C02 usa 127.0.0.1:9042 y un driver doble (el aislamiento no depende de ese puerto); `EXPECTED_TESTS` exige actualización si cambia la suite de integración (falla cerrado).
+
+## Cierre R01–R10: re-revisión focalizada (2026-12-12, historia)
+
+Codex re-revisó `012b075` (CHANGES REQUIRED, R01–R10) y se aceptaron los diez. Rango: `012b075..ec9d9fa` (código) y los commits de evidencia/documentación posteriores. **Código final `ec9d9fa`.** No hay aprobación independiente: hubo una revisión automatizada de solo lectura sobre `ea29ba9` (4 revisores + 4 verificadores; 10 de 11 hallazgos confirmados, 1 refutado por ser previo) y la segunda tanda (`bc0a421`, `b11689a`, `bcc328f`, `ec9d9fa`) no tuvo otra revisión. Evidencia: `evidence/review_closure_20261212/README.md`; matriz: `docs/VERIFICATION.md` §11d.
 
 | # | Disposición | Arreglo | Prueba que lo fija |
 |---|---|---|---|
@@ -21,7 +48,7 @@ El sprint se ejecutó a partir del texto pegado «Gate 0 Accepted — Begin Impl
 | R07 | corregido | `data.JSON_CONTRACT`: las rutas anidadas que leen las vistas, con tipo (bool no cuenta como número). La revisión previa usa `load_checked_json` y además ejecuta lo que Capas y la tarjeta de activo leen dentro de `counts.silver_by_product` (los 5 activos, enteros) y de `rows_by_ingest_run_in_source` (enteros, `claims.outside_rows`). Las vistas no cambiaron: cada panel sigue cayendo solo. | `test_preflight.py` (8 casos), `test_broken_metadata_takes_down_only_its_panel` |
 | R08 | corregido | `tests/conftest.py`: `Cluster.connect` reemplazado en toda la sesión. La política sale de la prueba en curso: bloquear por omisión; `real_driver`, solo 127.0.0.1 fuera de los puertos de clústeres conocidos (incluye 9041–9043 del curso); `live_readonly`/`integration`, permitido. El bloqueo es inmediato y con diagnóstico, y la prueba falla al terminar aunque el error quede absorbido en un hilo. Los intentos entre pruebas hacen fallar la sesión. Una sesión que mezcla pruebas reales y simuladas se aborta (exit 4). | `tests/unit/test_connection_guard.py` (pytester en subproceso) |
 | R09 | corregido | Marcador `docker_daemon`, excluido por omisión. Las pruebas de CLI que no necesitan daemon usan un `DOCKER_HOST` inexistente. | `r09_no_daemon_out.txt` |
-| R10 | corregido | `test` ya no acepta rutas, nodos, `--lf`, `--rootdir`, `--pyargs` ni `-k` que empiece con `-`; siempre `pytest -m integration tests/integration`. | `test_disposable_cluster.py` |
+| R10 | corregido | `test` ya no acepta rutas, nodos, `--lf`, `--rootdir`, `--pyargs` ni `-k` que empiece con `-`; siempre `pytest -m integration tests/integration`. Desde C01, `test` no acepta ningún argumento. | `test_disposable_cluster.py` |
 
 Compromiso de R05: se eligió degradar con instrucción de reinicio, no reemplazar el trabajador. Un reemplazo deja un hilo colgado más cada vez y no se puede acotar sin un supervisor de procesos, que el alcance excluye. El costo es que un cierre colgado para siempre deja ese rol sin lectura en vivo hasta reiniciar.
 
