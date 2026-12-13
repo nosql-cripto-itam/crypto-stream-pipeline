@@ -6,6 +6,11 @@ comprueba antes: aun si la barrera faltara (como en el código anterior), la con
 ningún clúster. El puerto «prohibido» es 9042 (el CQL por omisión, en la lista de la barrera), nunca
 uno del clúster académico: una versión anterior de esta prueba usó 19041 y, corrida contra el código
 sin barrera, intentó un inicio de sesión (rechazado) en el clúster académico.
+
+Las pruebas de C02 (hilos que sobreviven a la sesión) ni siquiera cargan el driver: un paquete
+`cassandra` doble en el directorio de la sesión interna lo reemplaza, registra en un archivo cada
+`connect()` que le llega y no abre sockets. Los hilos tardíos además se niegan a llamar si
+`Cluster` no es ese doble.
 """
 
 from __future__ import annotations
@@ -158,3 +163,150 @@ def test_a_session_mixing_real_and_simulated_tests_is_refused(inner):
     assert result.ret == 4
     assert "mezcla 1 prueba(s) con conexión real" in result.stdout.str()
     result.assert_outcomes()  # ninguna llegó a correr
+
+
+# --- C02: la barrera dura todo el proceso, también después de la sesión -------------------------
+
+STUB_CLUSTER = """
+from pathlib import Path
+
+RECEIVED = Path(__file__).resolve().parent.parent / "recibidas.txt"
+
+
+class Cluster:
+    CB_STUB = True  # los hilos tardíos comprueban esto antes de llamar
+
+    def __init__(self, contact_points=("127.0.0.1",), port=9042, **kwargs):
+        self.contact_points, self.port = list(contact_points), port
+
+    def connect(self, keyspace=None):  # si llega aquí, la barrera la dejó pasar
+        with RECEIVED.open("a", encoding="utf-8") as f:
+            f.write(f"{keyspace}\\n")
+        return object()
+
+    def shutdown(self):
+        pass
+"""
+
+LATE_HOOKS = """
+import threading
+from pathlib import Path
+
+import pytest
+
+SESSION_FINISH, UNCONFIGURE = threading.Event(), threading.Event()
+JOIN: list[threading.Thread] = []
+OUTCOME = Path(__file__).resolve().parent / "resultado.txt"
+
+
+def late(event, tag):
+    \"\"\"Hilo NO demonio que espera `event` y entonces intenta conectar.\"\"\"
+    from cassandra.cluster import Cluster
+
+    def run():
+        event.wait(30)
+        if not getattr(Cluster, "CB_STUB", False):  # nunca contra el driver real
+            outcome = "SIN DOBLE: no se intentó"
+        else:
+            try:
+                Cluster(contact_points=["127.0.0.1"], port=9042).connect(tag)
+                outcome = "PERMITIDA"
+            except Exception as exc:
+                outcome = type(exc).__name__
+        with OUTCOME.open("a", encoding="utf-8") as f:
+            f.write(f"{tag} {outcome}\\n")
+
+    thread = threading.Thread(target=run, name=f"cb-tardio-{tag}")
+    thread.start()
+    return thread
+
+
+@pytest.hookimpl(tryfirst=True)  # antes que el informe de la barrera en tests/conftest.py
+def pytest_sessionfinish(session):
+    SESSION_FINISH.set()
+    for thread in JOIN:
+        thread.join(10)
+
+
+def pytest_unconfigure(config):
+    UNCONFIGURE.set()  # el hilo corre mientras el intérprete espera hilos al salir
+"""
+
+LATE_SIMULATED = """
+import latehooks
+
+
+def test_simulated_test_leaves_late_background_work():
+    latehooks.JOIN.append(latehooks.late(latehooks.SESSION_FINISH, "en-sessionfinish"))
+    latehooks.late(latehooks.UNCONFIGURE, "al-salir")
+"""
+
+LATE_INTEGRATION = """
+import latehooks
+import pytest
+from cassandra.cluster import Cluster
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="session", autouse=True)
+def identity():  # como isolated_cluster: de sesión, antes de cualquier fixture por prueba
+    Cluster(contact_points=["127.0.0.1"], port=9042).connect("identidad-de-sesion")
+    yield
+
+
+def test_integration_path_keeps_its_window():
+    Cluster(contact_points=["127.0.0.1"], port=9042).connect("prueba-de-integracion")
+    latehooks.JOIN.append(latehooks.late(latehooks.SESSION_FINISH, "tardia-de-integracion"))
+"""
+
+
+@pytest.fixture
+def stubbed(pytester):
+    """Sesión interna con el conftest real, el driver doble y los ganchos tardíos."""
+    shutil.copy(ROOT / "tests" / "conftest.py", pytester.path / "conftest.py")
+    pytester.makeini(
+        "[pytest]\nmarkers =\n    real_driver: x\n    live_readonly: x\n    integration: x\n"
+    )
+    stub = pytester.mkpydir("cassandra")
+    (stub / "cluster.py").write_text(STUB_CLUSTER, encoding="utf-8")
+    pytester.makepyfile(latehooks=LATE_HOOKS)
+    return pytester
+
+
+def _run_late(pytester, test_file):
+    result = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-p", "latehooks", test_file)
+    lines = (pytester.path / "resultado.txt").read_text(encoding="utf-8").split()
+    outcome = dict(zip(lines[::2], lines[1::2], strict=True))
+    received = pytester.path / "recibidas.txt"
+    return (
+        result,
+        outcome,
+        (received.read_text(encoding="utf-8").split() if received.exists() else []),
+    )
+
+
+def test_late_thread_after_session_teardown_never_reaches_the_driver(stubbed):
+    """Repro de Codex (C02): hilo de una prueba simulada que conecta después del teardown."""
+    stubbed.makepyfile(test_late=LATE_SIMULATED)
+    result, outcome, received = _run_late(stubbed, "test_late.py")
+    assert outcome == {
+        "en-sessionfinish": "RealConnectionBlocked",  # en pytest_sessionfinish
+        "al-salir": "RealConnectionBlocked",  # tras pytest_unconfigure, al salir el intérprete
+    }
+    assert received == []  # el doble nunca recibió el intento prohibido
+    result.assert_outcomes(passed=1)
+    assert result.ret == 1  # el intento en sessionfinish se informa y la sesión no es un éxito
+    out = result.stdout.str()
+    assert "conexiones reales bloqueadas fuera de las pruebas" in out
+    assert "después de la sesión" in out and "'cb-tardio-en-sessionfinish'" in out
+    assert "'cb-tardio-al-salir'" in result.stderr.str()  # después de pytest: solo stderr
+
+
+def test_integration_keeps_its_window_and_late_work_after_it_is_blocked(stubbed):
+    stubbed.makepyfile(test_late_integration=LATE_INTEGRATION)
+    result, outcome, received = _run_late(stubbed, "test_late_integration.py")
+    assert received == ["identidad-de-sesion", "prueba-de-integracion"]
+    assert outcome == {"tardia-de-integracion": "RealConnectionBlocked"}
+    result.assert_outcomes(passed=1)
+    assert result.ret == 1

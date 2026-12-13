@@ -11,29 +11,39 @@ settings.register_profile(
 settings.load_profile("proyecto")
 
 
-# --- Ninguna prueba simulada abre una conexión real a Cassandra (R08) ---------------------------
+# --- Ninguna prueba simulada abre una conexión real a Cassandra (R08, C02) ----------------------
 #
 # Apuntar los hosts a un puerto cerrado no basta: un doble incompleto llegaba al driver real (y un
 # `.env` cargado por otra prueba ponía credenciales de verdad). Aquí el límite es el propio driver:
-# `Cluster.connect` se reemplaza durante TODA la sesión y cada llamada se decide por la prueba en
-# curso. Una llamada bloqueada se lanza en el acto (el hilo de fondo del tablero la convierte en un
-# error de lectura) y, como ese error puede quedar absorbido, la prueba además falla al terminar.
+# `Cluster.connect` se reemplaza al importar este conftest y NO se restaura nunca, ni al cerrar la
+# sesión ni al salir el intérprete: un hilo de fondo que sobreviva a todo (C02: antes, el teardown
+# devolvía el `connect` real y un hilo tardío llegaba al driver) sigue encontrando la barrera. Cada
+# llamada se decide por la ventana abierta en ese momento; fuera de toda ventana, bloqueada.
 #
-# - Por omisión: bloqueada.
-# - `real_driver`: solo hacia 127.0.0.1 y nunca a un puerto de los clústeres conocidos (académico,
-#   desechable, el del curso y el CQL por omisión). Es una lista de exclusión: el puerto concreto
-#   lo elige cada prueba (sus propios sockets locales que callan, o el 9, cerrado).
-# - `live_readonly` e `integration`: permitidas (son el camino real, con sus propias barreras).
+# - Por omisión: bloqueada. Una llamada bloqueada se lanza en el acto (el hilo de fondo del
+#   tablero la convierte en un error de lectura) y, como ese error puede quedar absorbido, además
+#   se informa: en la prueba en curso (falla al terminar), al cerrar la sesión (intentos entre
+#   pruebas) o en `pytest_sessionfinish` (antes de la primera prueba o después de la última: la
+#   sesión termina con código 1). Después de `pytest_sessionfinish` (p. ej. hilos que el intérprete
+#   espera al salir) sigue bloqueada y solo se puede avisar por stderr.
+# - `real_driver`: durante la prueba, solo hacia 127.0.0.1 y nunca a un puerto de los clústeres
+#   conocidos (académico, desechable, el del curso y el CQL por omisión). Es una lista de
+#   exclusión: el puerto lo elige cada prueba (sus propios sockets locales que callan, o el 9).
+# - `live_readonly`: permitida durante la prueba (el camino real, con sus propias barreras).
+# - `integration`: permitida durante TODO el protocolo de la prueba (preparación, prueba y cierre),
+#   porque su barrera de identidad (`tests/integration/conftest.py`, de alcance de sesión) corre en
+#   la preparación de la primera prueba, antes que cualquier fixture por prueba.
 #
 # Una sesión no puede mezclar pruebas con conexión real (`integration`, `live_readonly`) con otras:
 # un hilo que sobreviviera a una prueba simulada heredaría el permiso de la siguiente. Se aborta
-# antes de la primera prueba. Una sesión solo de `integration` no instala el bloqueo, porque su
-# barrera de identidad (de alcance de sesión) corre antes que cualquier política por prueba.
+# antes de la primera prueba.
 #
-# Límite conocido: la política es la de la prueba en curso, no la del código que creó el hilo. Un
+# Límite conocido: la política es la de la ventana en curso, no la del código que creó el hilo. Un
 # intento tardío durante otra prueba simulada se le atribuye a esa otra (y la hace fallar: sigue
-# siendo un fallo cerrado); uno entre pruebas se reúne y hace fallar la sesión al final.
+# siendo un fallo cerrado); en una sesión de solo `integration` o solo `live_readonly`, un hilo de
+# una prueba anterior hereda el permiso de la siguiente (todas son del camino real).
 
+import sys  # noqa: E402
 import threading  # noqa: E402
 
 import pytest  # noqa: E402
@@ -41,11 +51,22 @@ import pytest  # noqa: E402
 # 19041-19043 académico, 19141 desechable, 9041-9043 clúster del curso (../labs-setup), 9042 CQL
 FORBIDDEN_PORTS = frozenset({9041, 9042, 9043, 19041, 19042, 19043, 19141})
 REAL_MARKERS = ("integration", "live_readonly")
-_GUARD: dict = {"policy": "block", "test": "(fuera de una prueba)", "blocked": [], "orphans": []}
+_OUTSIDE: list[str] = []  # intentos fuera de la sesión de fixtures: se informan al terminar
+# `state` se reemplaza entero (una tupla) para que un hilo nunca lea política y destino mezclados.
+_GUARD: dict = {
+    "state": ("block", "(fuera de una prueba: antes de la sesión)", _OUTSIDE),
+    "baseline": "block",  # política fuera de la ventana de la prueba, dentro de su protocolo
+    "orphans": _OUTSIDE,  # adónde van los intentos entre pruebas
+    "finished": False,  # pytest_sessionfinish ya informó: lo que llegue solo puede ir a stderr
+}
 
 
 class RealConnectionBlocked(RuntimeError):
     """Una prueba simulada intentó abrir una conexión real del driver de Cassandra."""
+
+
+def _set(policy: str, label: str, sink: list[str]) -> None:
+    _GUARD["state"] = (policy, label, sink)
 
 
 def _targets(cluster) -> list[tuple[str, int]]:
@@ -71,6 +92,71 @@ def _real(item) -> bool:
     return any(item.get_closest_marker(m) for m in REAL_MARKERS)
 
 
+def _install_guard() -> None:
+    """Reemplaza `Cluster.connect` para el resto del proceso (una sola vez)."""
+    try:
+        from cassandra.cluster import Cluster
+    except ImportError:  # sin driver no hay nada que bloquear
+        return
+    if getattr(Cluster.connect, "_cb_connection_guard", False):
+        return
+    real_connect = Cluster.connect
+
+    def guarded_connect(self, *args, **kwargs):
+        policy, label, sink = _GUARD["state"]
+        targets = _targets(self)
+        if _allowed(policy, targets):
+            return real_connect(self, *args, **kwargs)
+        message = (
+            f"conexión REAL a Cassandra bloqueada: {label} llamó a Cluster.connect() hacia "
+            f"{targets} desde el hilo {threading.current_thread().name!r}. En una prueba "
+            "simulada, sustituye `LiveClient._connect` por un doble; si la prueba debe usar el "
+            "driver real contra sus propios sockets locales, márcala `real_driver`."
+        )
+        sink.append(message)
+        if _GUARD["finished"]:
+            print(message, file=sys.stderr, flush=True)
+        raise RealConnectionBlocked(message)
+
+    guarded_connect._cb_connection_guard = True
+    Cluster.connect = guarded_connect
+
+
+_install_guard()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    """Ventana de `integration`: todo el protocolo de la prueba (incluye fixtures de sesión)."""
+    _GUARD["baseline"] = "any" if item.get_closest_marker("integration") else "block"
+    _, label, sink = _GUARD["state"]
+    _set(_GUARD["baseline"], label, sink)
+    try:
+        return (yield)
+    finally:
+        _GUARD["baseline"] = "block"
+        _, label, sink = _GUARD["state"]
+        _set("block", label, sink)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session):
+    """Último punto en que pytest todavía puede informar: intentos antes o después de la sesión."""
+    _set("block", "(fuera de una prueba: después de la sesión)", _OUTSIDE)
+    _GUARD["finished"] = True
+    if not _OUTSIDE:
+        return
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_sep("=", "conexiones reales bloqueadas fuera de las pruebas", red=True)
+        for message in _OUTSIDE:
+            reporter.write_line(message)
+    else:
+        print("\n".join(_OUTSIDE), file=sys.stderr)
+    if session.exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _cassandra_connection_guard(request):
     items = request.session.items
@@ -83,38 +169,16 @@ def _cassandra_connection_guard(request):
             "omisión sin -m, `pytest -m live_readonly`, o `scripts/disposable_cluster.py test`.",
             returncode=4,
         )
-    if any(item.get_closest_marker("integration") for item in items):
-        yield
-        return
-    try:
-        from cassandra.cluster import Cluster
-    except ImportError:  # sin driver no hay nada que bloquear
-        yield
-        return
-    real_connect = Cluster.connect
     orphans: list[str] = []
-    _GUARD.update(blocked=orphans, orphans=orphans)
-
-    def guarded_connect(self, *args, **kwargs):
-        targets = _targets(self)
-        if _allowed(_GUARD["policy"], targets):
-            return real_connect(self, *args, **kwargs)
-        message = (
-            f"conexión REAL a Cassandra bloqueada: {_GUARD['test']} llamó a Cluster.connect() "
-            f"hacia {targets} desde el hilo {threading.current_thread().name!r}. En una prueba "
-            "simulada, sustituye `LiveClient._connect` por un doble; si la prueba debe usar el "
-            "driver real contra sus propios sockets locales, márcala `real_driver`."
-        )
-        _GUARD["blocked"].append(message)
-        raise RealConnectionBlocked(message)
-
-    Cluster.connect = guarded_connect
+    _GUARD["orphans"] = orphans
+    _set(_GUARD["baseline"], "(fuera de una prueba: entre pruebas)", orphans)
     try:
         yield
     finally:
-        Cluster.connect = real_connect
-        _GUARD.update(policy="block", test="(fuera de una prueba)", blocked=[], orphans=[])
-    if orphans:  # intentos entre pruebas o después de la última: nadie más los informó
+        # Desde aquí, lo tardío ya no es de esta sesión de fixtures: lo informa sessionfinish.
+        _GUARD["orphans"] = _OUTSIDE
+        _set("block", "(fuera de una prueba: después de la sesión)", _OUTSIDE)
+    if orphans:  # intentos entre pruebas: nadie más los informó
         pytest.fail("\n".join(orphans), pytrace=False)
 
 
@@ -128,10 +192,10 @@ def _cassandra_connection_policy(request):
     else:
         policy = "block"
     blocked: list[str] = []
-    _GUARD.update(policy=policy, test=node.nodeid, blocked=blocked)
+    _set(policy, node.nodeid, blocked)
     yield
-    # Lo que llegue desde ahora (un hilo que sobrevivió) va a la lista de la sesión.
-    _GUARD.update(policy="block", test=f"un hilo que sobrevivió a {node.nodeid}",
-                  blocked=_GUARD["orphans"])  # fmt: skip
+    # Lo que llegue desde ahora (un hilo que sobrevivió) va a la lista de la sesión, con la
+    # política de fuera de la prueba (bloqueada, salvo dentro del protocolo de `integration`).
+    _set(_GUARD["baseline"], f"un hilo que sobrevivió a {node.nodeid}", _GUARD["orphans"])
     if blocked:
         pytest.fail("\n".join(blocked), pytrace=False)
