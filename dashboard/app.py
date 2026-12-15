@@ -22,7 +22,9 @@ st.set_page_config(
     page_title="Monitor de mercado cripto",
     page_icon="◆",
     layout="wide",
-    initial_sidebar_state="expanded",
+    # La barra lateral (interruptor de grabado y leyenda) queda a un clic del chevron del
+    # encabezado: la pantalla proyectada es para el contenido.
+    initial_sidebar_state="collapsed",
 )
 ui.inject_css()
 
@@ -66,12 +68,13 @@ def sidebar() -> None:
         )
 
 
+# Numeradas porque son la secuencia de la demo; las rutas no cambian (guiones y evidencia las usan).
 pages = [
-    st.Page("views/market.py", title="Mercado", icon=":material/candlestick_chart:", url_path="mercado", default=True),
-    st.Page("views/resilience.py", title="Cassandra ante fallas", icon=":material/hub:", url_path="resiliencia"),
-    st.Page("views/analytics.py", title="Analítica Spark", icon=":material/insights:", url_path="analitica"),
-    st.Page("views/trace.py", title="Traza de un evento", icon=":material/route:", url_path="traza"),
+    st.Page("views/market.py", title="01  Mercado", url_path="mercado", default=True),
+    st.Page("views/resilience.py", title="02  Resiliencia", url_path="resiliencia"),
+    st.Page("views/analytics.py", title="03  Spark", url_path="analitica"),
+    st.Page("views/trace.py", title="04  Trazabilidad", url_path="traza"),
 ]  # fmt: skip
-navigation = st.navigation(pages, position="sidebar")
+navigation = st.navigation(pages, position="top")
 sidebar()
 navigation.run()  # cada página abre con `shell.page_top` (cabecera y paneles vivos juntos)

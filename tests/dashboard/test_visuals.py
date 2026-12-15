@@ -1,0 +1,149 @@
+"""Rediseño de presentación: cifras nuevas, diagramas SVG y garantía de no pedir nada a la red."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+pd = pytest.importorskip("pandas")
+pytest.importorskip("streamlit")
+
+from dashboard import claims, data, visuals  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+# --- Cifras nuevas de las vistas principales --------------------------------------------------
+
+
+def test_market_answer_and_shares_come_from_the_capture():
+    cap = data.load_capture()
+    assert claims.market_answer(cap).startswith("16 266 tickers de 5 activos en 12 min 12 s")
+    share = claims.asset_share(cap)
+    assert round(sum(share.values()), 6) == 100
+    assert round(share["BTC-USD"], 1) == 67.1 and round(share["DOGE-USD"], 1) == 0.7
+
+
+def test_indexed_bps_starts_at_zero_and_keeps_gaps():
+    bars = data.load_bars()
+    idx = data.indexed_bps(bars)
+    firsts = idx.dropna().groupby("product_id")["bps"].first()
+    assert (firsts == 0).all()
+    doge = idx[idx["product_id"] == "DOGE-USD"]
+    assert doge["bps"].isna().sum() == 29  # las barras vacías de DOGE siguen vacías
+    last = idx.dropna().groupby("product_id")["bps"].last()
+    summary = data.market_summary(bars).set_index("product_id")
+    for product, bps in last.items():
+        assert bps == pytest.approx(summary.loc[product, "change_pct"] * 100)
+
+
+def test_ticks_per_bar_sums_to_silver_and_keeps_empty_bars_empty():
+    bars = data.load_bars()
+    table = data.ticks_per_bar(bars)
+    cap = data.load_capture()
+    for product, n in cap.by_product.items():
+        assert int(table[product].sum()) == n
+    assert table["DOGE-USD"].isna().sum() >= 29
+    assert table.index.is_monotonic_increasing
+
+
+def test_activity_note_flags_incomplete_bars():
+    text = claims.activity_note(10)
+    assert "por hora del evento" in text and "snapshot" in text and "parcial" in text
+
+
+def test_scenarios_follow_the_recorded_steps():
+    cards = claims.scenario_cards(list(data.load_experiments().values()))
+    assert [c["key"] for c in cards] == ["normal", "one", "two"]
+    assert [(c["up"], c["total"], c["quorum"]) for c in cards] == [
+        (3, 3, True),
+        (2, 3, True),
+        (1, 3, False),
+    ]
+    assert [c["pending"] for c in cards] == [0, 0, 960]
+    assert round(cards[1]["down_s"]) == 70 and round(cards[2]["down_s"]) == 41
+    assert cards[0]["basis"].startswith("sin nodetool")  # el «antes» es supuesto, y se dice
+    assert claims.scenario_verdict(cards[1]) == "Hay quórum: se escribe, sin pendientes"
+    assert "960 tickers esperan en el diario" in claims.scenario_verdict(cards[2])
+
+
+def test_q3_scope_is_bounded_to_the_evaluated_sample():
+    by = data.load_csv("q3_abrupt_by_product.csv")
+    q1 = data.load_csv("q1_volatility.csv")
+    meta = data.load_json(data.RESULTS / "analytics_meta.json")["q3"]
+    text = claims.q3_scope(by, meta, q1)
+    assert text.startswith("217 de 317 retornos tenían historia suficiente")
+    assert "los otros 100 no se evaluaron" in text
+    assert "317" not in claims.q3_scope(by, meta)
+
+
+def test_trace_stations_quote_trace_md():
+    etl = data.load_json(data.RESULTS / "etl_summary.json")
+    st = claims.trace_stations(data.parse_trace_md(), etl)
+    by = {s["key"]: s for s in st}
+    assert [s["key"] for s in st] == [
+        "coinbase",
+        "journal",
+        "cassandra",
+        "silver",
+        "gold",
+        "result",
+    ]
+    assert by["coinbase"]["value"] == '"61285.26"'
+    assert by["journal"]["value"] == "+47.5 ms" and "12 354" in by["journal"]["detail"]
+    assert by["silver"]["value"] == "61285.260000000000000000"
+    assert by["gold"]["value"] == "cierre 18:52:40" and "253 ticks" in by["gold"]["detail"]
+    assert by["result"]["value"] == "6.19 %" and "bajista" in by["result"]["detail"]
+
+
+def test_trace_stations_refuse_a_trace_without_sections():
+    sections = data.parse_trace_md()
+    del sections[0]
+    with pytest.raises(data.InvalidSource, match="sección 0"):
+        claims.trace_stations(sections, {"bar_seconds": 10})
+
+
+# --- Diagramas ----------------------------------------------------------------------------------
+
+
+def _stations():
+    etl = data.load_json(data.RESULTS / "etl_summary.json")
+    return claims.trace_stations(data.parse_trace_md(), etl)
+
+
+def test_journey_svg_draws_every_station_and_groups_spark():
+    svg = visuals.journey_svg(_stations(), active="gold")
+    assert svg.startswith("<svg") and svg.endswith("</svg>")
+    for text in ("Evento", "Diario", "Fila", "Silver", "Gold", "Métricas", "+47.5 ms", "6.19 %"):
+        assert f">{text}<" in svg
+    assert svg.count(">Spark<") == 1  # silver y gold comparten corchete
+    assert "\n\n" not in svg  # Markdown cortaría el SVG en una línea en blanco
+
+
+def test_layers_svg_requires_one_link_per_connector():
+    layers = [{"name": n, "value": "1", "unit": "u", "note": "x"} for n in ("A", "B")]
+    assert ">A<" in visuals.layers_svg(layers, ["paso"])
+    with pytest.raises(ValueError):
+        visuals.layers_svg(layers, [])
+
+
+def test_svg_text_is_escaped():
+    evil = '<script>alert("x")</script>'
+    st = [{"key": "a", "system": evil, "title": evil, "value": evil, "detail": evil}]
+    svg = visuals.journey_svg(st)
+    assert "<script>" not in svg and "&lt;script&gt;" in svg
+    layers = [{"name": evil, "value": evil, "unit": evil, "note": evil}] * 2
+    assert "<script>" not in visuals.layers_svg(layers, [evil])
+
+
+def test_dashboard_never_points_to_the_network():
+    """Sin URLs remotas en el marcado ni en el CSS: la demo debe funcionar sin conexión."""
+    pattern = re.compile(r"https?://(?!127\.0\.0\.1|localhost)")
+    offenders = []
+    for path in (ROOT / "dashboard").rglob("*.py"):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if pattern.search(line):
+                offenders.append(f"{path.relative_to(ROOT)}:{n}")
+    assert offenders == []

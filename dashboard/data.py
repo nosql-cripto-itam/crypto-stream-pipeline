@@ -446,6 +446,41 @@ def market_summary(bars: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def indexed_bps(bars: pd.DataFrame) -> pd.DataFrame:
+    """Cambio de cada cierre frente al primer cierre no nulo de su activo, en puntos base.
+
+    Pone a los cinco activos en una misma base (0 = su primer cierre de la captura) para poder
+    compararlos en un solo eje. Una barra vacía queda vacía: no se rellena ni se interpola.
+    """
+    parts = []
+    for product in PRODUCTS:
+        sub = bars[bars["product_id"] == product][["bar_start", "close"]].copy()
+        closes = sub["close"].dropna()
+        if closes.empty:
+            continue
+        sub["bps"] = (sub["close"].astype(float) / float(closes.iloc[0]) - 1) * 1e4
+        sub["product_id"] = product
+        parts.append(sub[["product_id", "bar_start", "bps"]])
+    if not parts:
+        return pd.DataFrame(columns=["product_id", "bar_start", "bps"])
+    return pd.concat(parts, ignore_index=True)
+
+
+def ticks_per_bar(bars: pd.DataFrame) -> pd.DataFrame:
+    """Ticks por barra de 10 s (filas = `bar_start`, columnas = activo), por hora del evento.
+
+    Una barra sin ticks conserva el nulo que trae gold: es «sin dato», no un cero dibujado.
+    """
+    table = bars.pivot_table(
+        index="bar_start", columns="product_id", values="n_ticks", aggfunc="sum", dropna=False
+    )
+    # pivot_table suma nulos como 0: se restituye el nulo donde gold no tenía ticks.
+    empty = bars[bars["n_ticks"].isna()]
+    for _, row in empty.iterrows():
+        table.loc[row["bar_start"], row["product_id"]] = float("nan")
+    return table.reindex(columns=[p for p in PRODUCTS if p in table.columns]).sort_index()
+
+
 # ---------------------------------------------------------------------------------------------
 # Experimentos de falla (evidence/cassandra_*_down.txt)
 # ---------------------------------------------------------------------------------------------

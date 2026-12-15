@@ -271,3 +271,176 @@ def resilience_headline(one: dict, two: dict, missing_after: int, rf: int, quoru
         else f"; tras cb replay faltan {fmt_int(missing_after)}."
     )
     return f"{first}; {second}{tail}"
+
+
+# --- Rediseño de presentación: frases y cifras de las vistas principales ----------------------
+
+
+def market_answer(cap) -> str:
+    """Respuesta de la portada: qué se capturó, de cuántos activos y en qué ventana de eventos."""
+    return (
+        f"{fmt_int(cap.valid_tickers)} tickers de {len(cap.by_product)} activos en "
+        f"{span_text((cap.end - cap.start).total_seconds())}, leídos del WebSocket público de "
+        "Coinbase y guardados en Cassandra."
+    )
+
+
+def asset_share(cap) -> dict[str, float]:
+    """Participación (%) de cada activo en los tickers de silver; suma 100 sobre esos conteos."""
+    total = sum(cap.by_product.values())
+    if not total:
+        raise InvalidSource("silver_by_product suma 0 tickers")
+    return {product: n * 100 / total for product, n in cap.by_product.items()}
+
+
+def activity_note(bar_seconds: int) -> str:
+    """Cómo leer la franja de actividad: qué cuenta cada barra y qué barras son incompletas."""
+    return (
+        f"Ticks por barra de {bar_seconds} s, por hora del evento. Las primeras barras solo traen "
+        "el snapshot de la suscripción y la última es parcial; una barra sin ticks queda vacía."
+    )
+
+
+def scenario_cards(exps: list) -> list[dict]:
+    """Tres escenarios comparables a partir de los pasos registrados: antes, 1 y 2 nodos caídos.
+
+    Cada cifra sale de un paso concreto de `evidence/cassandra_*_down.txt`; los segundos son de
+    `docker stop` a `docker start` (nodo detenido), no tiempo de recuperación.
+    """
+    if len(exps) < 2:
+        raise InvalidSource("faltan experimentos de falla para comparar escenarios")
+    one, two = exps[0], exps[1]
+    base = next((s for s in one.steps if s.kind == "baseline" and s.counters), None)
+    if base is None:
+        raise InvalidSource(f"{one.source}: sin paso «antes» con contador")
+    cards = [
+        {
+            "key": "normal",
+            "title": "Operación normal",
+            "up": base.nodes_up,
+            "total": len(base.node_state),
+            "quorum": base.quorum_ok,
+            "pending": base.counters["pending"],
+            "written": base.counters["written"],
+            "at": base.counters_at,
+            "basis": step_basis(base.nodetool, base.kind),
+            "down_s": None,
+        }
+    ]
+    for key, title, exp in (("one", "Un nodo caído", one), ("two", "Dos nodos caídos", two)):
+        summary = fault_summary(exp.steps)
+        worst = min(exp.steps, key=lambda s: s.nodes_up if s.node_state else 99)
+        cards.append(
+            {
+                "key": key,
+                "title": title,
+                "up": worst.nodes_up,
+                "total": len(worst.node_state),
+                "quorum": worst.quorum_ok,
+                "pending": summary["end_pending"],
+                "written": None,
+                "at": worst.at,
+                "basis": step_basis(worst.nodetool, worst.kind),
+                "down_s": summary["down_s"],
+                "state": dict(worst.node_state),
+            }
+        )
+    cards[0]["state"] = dict(base.node_state)
+    return cards
+
+
+def scenario_verdict(card: dict) -> str:
+    """Lo que ocurrió con las escrituras en ese escenario, según sus cifras registradas."""
+    if card["quorum"]:
+        pending = card["pending"]
+        tail = "sin pendientes" if pending == 0 else f"{fmt_int(pending)} pendientes"
+        return f"Hay quórum: se escribe, {tail}"
+    return (
+        f"Sin quórum: las escrituras fallan y {fmt_int(card['pending'] or 0)} tickers esperan "
+        "en el diario"
+    )
+
+
+def q3_scope(by: pd.DataFrame, meta: dict, q1: pd.DataFrame | None = None) -> str:
+    """Alcance de Q3 en una línea: cuántos retornos se evaluaron y cuántos no."""
+    c = q3_counts(by, q1)
+    window = f"ventana de hasta {meta['window_rows']}, mínimo {meta['min_obs']}"
+    if c["total"] is None:
+        return f"{fmt_int(c['scored'])} retornos evaluados ({window})."
+    rest = f"; los otros {fmt_int(c['unscored'])} no se evaluaron" if c["unscored"] else ""
+    return (
+        f"{fmt_int(c['scored'])} de {fmt_int(c['total'])} retornos tenían historia suficiente "
+        f"({window}){rest}."
+    )
+
+
+def trace_stations(sections: dict, etl: dict) -> list[dict[str, str]]:
+    """Las estaciones del recorrido del evento verificado, con valores tomados de `docs/TRACE.md`.
+
+    No se calcula nada nuevo: cada valor es texto de una sección de la traza (o de
+    `etl_summary.json` para la hora del ETL). Falta una sección → `InvalidSource`.
+    """
+    import json
+    import re
+
+    from dashboard.data import trace_metrics
+
+    for number in (0, 1, 2, 3, 4, 5):
+        if number not in sections:
+            raise InvalidSource(f"docs/TRACE.md sin la sección {number}")
+    raw = json.loads(sections[1].code or "{}")
+    journal = json.loads(sections[0].code or "{}")
+    prose0 = " ".join(sections[0].prose)
+    line = re.search(r"línea (\d+)", prose0)
+    lag = re.search(r"Llegó ([\d.]+) ms", prose0)
+    cass, silver, gold = sections[2].table, sections[3].table, sections[4].table
+    metrics = trace_metrics(sections)
+    if not (raw and journal and line and lag and cass and silver and gold) or (
+        "share_var_pct" not in metrics or "regime_sma" not in metrics
+    ):
+        raise InvalidSource("docs/TRACE.md sin los valores del recorrido")
+    regime = {1: "alcista", -1: "bajista"}.get(metrics["regime_sma"], str(metrics["regime_sma"]))
+    return [
+        {
+            "key": "coinbase",
+            "system": "Coinbase",
+            "title": "Evento",
+            "value": f'"{raw["price"]}"',
+            "detail": f"price en el JSON · {raw['time'][11:]}",
+        },
+        {
+            "key": "journal",
+            "system": "Colector",
+            "title": "Diario",
+            "value": f"+{lag[1]} ms",
+            "detail": f"línea {fmt_int(int(line[1]))} · recibido {journal['received_at'][11:26]}",
+        },
+        {
+            "key": "cassandra",
+            "system": "Cassandra",
+            "title": "Fila",
+            "value": f"{cass['product_id']} · {cass['bucket_start'][11:16]}",
+            "detail": f"partición de 15 min · event_time {cass['event_time'][11:23]} (ms)",
+        },
+        {
+            "key": "silver",
+            "system": "Spark",
+            "title": "Silver",
+            "value": silver["price"],
+            "detail": "decimal(38,18), sin pasar por float",
+        },
+        {
+            "key": "gold",
+            "system": "Spark",
+            "title": "Gold",
+            "value": f"cierre {gold['bar_start'][11:19]}",
+            "detail": f"barra de {etl['bar_seconds']} s · {gold['n_ticks']} ticks · cobertura {gold['coverage']}",
+        },
+        {
+            "key": "result",
+            "system": "Resultado",
+            "title": "Métricas",
+            "value": f"{metrics['share_var_pct']:.2f} %",
+            "detail": f"de la varianza de BTC (Q1) · régimen {regime} (Q5)",
+        },
+    ]

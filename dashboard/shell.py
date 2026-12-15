@@ -29,11 +29,11 @@ def header(obs: runtime.Observation) -> None:
         window = "Captura no disponible"
     mode = obs.mode
     decided = "" if obs.forced else f"decidido {obs.now:%H:%M:%S} UTC"
+    # Un solo elemento: la píldora, el detalle del modo y la hora de decisión viajan juntos (F07).
     ui.html_block(
         f"""<div class="cc-top"><div class="l">
-        <div class="cc-brand">Proyecto final de Bases de Datos No Relacionales, ITAM</div>
-        <div class="cc-title">Monitor de mercado cripto</div>
-        <div class="cc-sub">Coinbase WebSocket → colector → Cassandra (3 nodos, RF=3) → Spark 3.5 → Parquet → Q1–Q5</div>
+        <div class="cc-brand">Monitor de mercado cripto</div>
+        <div class="cc-title">Coinbase → colector → Cassandra (3 nodos, RF=3) → Spark 3.5 · Proyecto final de Bases de Datos No Relacionales, ITAM</div>
         </div><div class="r">{ui.pill(MODE_PILL[mode.kind], mode.label)}
         <div class="cc-sub">{ui.esc(mode.detail)}</div>
         <div class="cc-sub">{ui.esc(window)}</div>
@@ -41,15 +41,30 @@ def header(obs: runtime.Observation) -> None:
     )
 
 
-def page_top(title: str, live_body: Callable[[runtime.Observation], None] | None = None) -> None:
-    """Cabecera + título + paneles vivos, refrescados juntos cada `REFRESH_S` (no en grabado forzado)."""
+def page_top(
+    title: str,
+    live_body: Callable[[runtime.Observation], None] | None = None,
+    *,
+    number: str = "",
+    question: str = "",
+    answer: Callable[[], str] | None = None,
+) -> None:
+    """Cabecera + pregunta + paneles vivos, refrescados juntos cada `REFRESH_S` (no en grabado forzado).
+
+    `answer` devuelve texto plano (de `claims.py`); se escapa aquí y, si su fuente falla, solo esa
+    línea queda «no disponible».
+    """
     every = None if runtime.forced_recorded() else runtime.REFRESH_S
 
     @st.fragment(run_every=every)
     def top() -> None:
         obs = runtime.observation(refresh=True)
         header(obs)
-        st.markdown(f"## {title}")
+        text = ""
+        if answer is not None:
+            with ui.guard(title):
+                text = ui.esc(answer())
+        ui.html_block(ui.question(number, question or title, text))
         if live_body is not None:
             live_body(obs)
 
