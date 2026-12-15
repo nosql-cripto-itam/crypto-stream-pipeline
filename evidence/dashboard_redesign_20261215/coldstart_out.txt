@@ -1,0 +1,15 @@
+# Arranque en frío (proceso nuevo → página lista), clones limpios, misma sesión, corridas intercaladas
+## coldstart.py (lista = cabecera + trazas Plotly dibujadas + Streamlit inactivo), 65aa377
+(servidor sano s, página lista s): [(1.15, 4.89), (0.55, 5.18), (1.09, 4.46)]
+(servidor sano s, página lista s): [(1.14, 5.19), (0.57, 4.25), (0.8, 4.88)]
+## criterio anterior (lista = contenedor .js-plotly-plot), intercalado
+06cdc17: [(2.3, 7.9), (0.58, 4.02), (0.91, 4.81)]  ← la primera corrida tras uv sync
+65aa377: [(1.14, 5.24), (0.73, 4.94), (0.67, 4.91)]
+06cdc17: [(0.82, 5.03), (0.53, 3.86), (0.92, 4.86)]
+65aa377: [(0.65, 3.92), (1.09, 5.42), (0.85, 4.3)]
+65aa377 (otra corrida): [(0.58, 4.42), (0.66, 4.54), (0.83, 4.7)]
+
+# pytest en el clon limpio (UV_OFFLINE=1)
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+SKIPPED [1] tests/dashboard/test_dashboard.py:225: data/journal no está en este equipo (no se versiona)
+488 passed, 2 skipped, 7 deselected in 58.50s

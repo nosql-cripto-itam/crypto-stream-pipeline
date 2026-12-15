@@ -45,6 +45,8 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
 
     def capture() -> str:
         cap = data.load_capture()
+        claims.market_answer(cap)
+        claims.asset_share(cap)  # el riel de Mercado
         return f"{cap.run_id}: {claims.fmt_int(cap.valid_tickers)} tickers, {cap.start:%Y-%m-%d}"
 
     def etl() -> str:
@@ -67,6 +69,8 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
                         f"results/etl_summary.json: {path}[{key!r}] = {value!r} no es entero"
                     )
         claims.outside_rows(summary)  # la misma frase que muestra la vista
+        claims.layer_cards(summary)  # diagrama de capas: la resta debe cuadrar con otras corridas
+        claims.spark_answer(summary)
         return (
             f"bronze {claims.fmt_int(counts['bronze'])} → silver {claims.fmt_int(counts['silver'])}"
             f" → {counts['gold_bars']} barras gold (Spark {summary['spark_version']})"
@@ -104,6 +108,7 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
             )
         claims.q3_note(frames["q3_abrupt_by_product.csv"], meta["q3"], frames["q1_volatility.csv"])
         claims.q4_note(frames["q4_spread_vs_vol.csv"], {})
+        claims.q3_scope(frames["q3_abrupt_by_product.csv"], meta["q3"], frames["q1_volatility.csv"])
         verdict = (
             f"Q3: 0 de {q3['scored']} evaluados superan |z| > {meta['q3']['threshold']:g} "
             "(resultado válido, no falta de datos)"
@@ -120,6 +125,7 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
                 f"nodos caídos {one['down']} y {two['down']}; el guion espera 1 y 2"
             )
         steps = sum(len(e.steps) for e in exps.values())
+        claims.scenario_cards(list(exps.values()))  # los tres escenarios de la página
         return (
             f"{len(exps)} experimentos ({steps} pasos): 1 nodo caído, {one['max_pending']} "
             f"pendientes; 2 nodos caídos, {two['end_pending']} pendientes al final"
@@ -151,6 +157,9 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
     def trace() -> str:
         sec = data.parse_trace_md()
         metrics = data.trace_metrics(sec)
+        # El recorrido y la respuesta de la página salen de las mismas secciones.
+        claims.trace_stations(sec, data.load_checked_json("etl_summary.json"))
+        claims.trace_answer(sec)
         return f"docs/TRACE.md: {len(sec)} secciones, σ BTC {metrics['std_10s'] * 1e4:.3f} bps"
 
     def journal() -> str:

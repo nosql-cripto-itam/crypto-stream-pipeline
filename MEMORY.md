@@ -1,8 +1,15 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-12-13, al corregir los residuos de C01–C03. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-12-15, al cerrar el rediseño de presentación del tablero. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
+- **Rediseño de presentación del tablero: hecho y verificado; rama `feat/dashboard-presentation-design` desde `06cdc17` (commits `87179e5`, `40aad39`, `65aa377` y el de cierre), sin publicar ni PR.**
+  - Cada página responde una pregunta; lo principal cabe en 1920×1080 (borde 972/987/1025/722 px en grabado forzado); lo técnico en expansores. Navegación arriba numerada, barra lateral colapsada (chevron `»`), identidad del deck (fondo #0B0C0F, bermellón = falla/pendiente, Source Serif/Sans/Code).
+  - Nuevos: `dashboard/visuals.py` (SVG puros: `journey_svg`, `layers_svg`), `tests/dashboard/test_visuals.py`; frases con cifras en `claims.py` (`market_answer`, `scenario_cards`, `trace_stations`, `layer_cards`, `spark_answer`…), llamadas también desde `preflight`.
+  - ETH pasó a violeta `#9e5cad` (el naranja se confundía con el acento). Las familias tipográficas del SVG van entre comillas (sin comillas el SVG caía a la fuente por omisión).
+  - Evidencia: `evidence/dashboard_redesign_20261215/README.md` (antes/iteraciones/después, comparaciones, sin red en clon limpio, arranque en frío intercalado). Matriz: `docs/VERIFICATION.md` §11g. Capturas vigentes: `docs/img/dashboard_v3_*.png`. Narrativa de 3–5 min: `docs/DEMO_DASHBOARD.md`.
+  - Pruebas: suite por omisión 489 passed, 1 skipped, 7 deselected; ningún archivo de prueba previo cambió. Arranque en frío ≤5 s sigue **failed** en lectura estricta (rediseño 3.92–5.42 s vs `06cdc17` 3.86–5.03 s intercalados; sin costo medible).
+  - Abierto: EN VIVO/CONECTADO solo con dobles (sin capturas); «70 s con 1 caído · 0 pendientes» sigue en tinta de falla porque una prueba fija la cadena.
 - **Residuos de C01–C03 (revisión de Codex sobre `f12cde7`): corregidos y verificados en dos commits sobre `f12cde7` (`412dafc` y el siguiente, que endurece C01); rama `feat/demo-reliability-sprint`, sin publicar.** Sin revisión de esta corrección.
   - C01: `junit_report` exige la forma del JUnit de pytest 9 (`<testsuites name="pytest tests">`, un `<testsuite name="pytest">`, `<testcase>` directos, atributos exactos de cada nivel en `JUNIT_ATTRS`) y totales iguales al conteo; si no, exit 4. Si cambia la versión o configuración de pytest, `test` falla cerrado hasta ajustarlo.
   - C02: `guarded_connect` resuelve destinos y DESPUÉS lee la política, justo antes del `connect` real (sin candado nuevo; lo ya despachado no se revoca).
@@ -70,6 +77,7 @@ Actualizado: 2026-12-13, al corregir los residuos de C01–C03. Es un registro d
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Usuario: pasar `docs/review/demo_reliability_brief.md` §«Residuos de C01–C03» a Codex (solo lectura) para verificar las tres correcciones. Publicar solo si el usuario lo decide.
-2. Equipo: decidir si se hace un reinicio escalonado del clúster académico antes de la demo (L14); no se ejecutó.
-3. Ambos: dos ensayos cronometrados (meta 11:00 ± 1 min) con la lista de `docs/DEMO_DASHBOARD.md`; respaldo `data/render/deck.pdf`.
+1. Usuario: revisar el rediseño (`evidence/dashboard_redesign_20261215/comparacion_*.png`, `docs/img/dashboard_v3_*.png`) y decidir si se publica la rama `feat/dashboard-presentation-design` (no se hizo push ni PR).
+2. Usuario: pasar `docs/review/demo_reliability_brief.md` §«Residuos de C01–C03» a Codex (solo lectura) si aún se quiere esa verificación.
+3. Equipo: decidir si se hace un reinicio escalonado del clúster académico antes de la demo (L14); no se ejecutó.
+4. Ambos: dos ensayos cronometrados de la narrativa nueva (meta 3½ min ± 20 s dentro de los 11 min) con la lista de `docs/DEMO_DASHBOARD.md`; respaldo `data/render/deck.pdf`.
