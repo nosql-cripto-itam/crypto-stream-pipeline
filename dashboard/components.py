@@ -92,9 +92,9 @@ h4 { font-size: 1.2rem !important; font-weight: 500 !important; color: var(--ink
   color: var(--ink); letter-spacing: -0.015em; margin: 0 0 10px; }
 .cc-q .n { color: var(--muted); font-size: 1.1rem; font-family: var(--sans); font-weight: 600;
   letter-spacing: .02em; display:block; margin-bottom: 6px; }
-.cc-a { font-size: 1.28rem; line-height: 1.45; color: var(--ink-2); max-width: 78ch; margin: 0 0 22px; }
+.cc-a { font-size: 1.28rem; line-height: 1.45; color: var(--ink-2); max-width: 112ch; margin: 0 0 22px; }
 .cc-a b { color: var(--ink); font-weight: 600; }
-.cc-lede { font-size: 1.28rem; line-height: 1.45; color: var(--ink-2); max-width: 78ch; margin: .2rem 0 1rem; }
+.cc-lede { font-size: 1.28rem; line-height: 1.45; color: var(--ink-2); max-width: 112ch; margin: .2rem 0 1rem; }
 
 /* Cifras protagonistas en serif, con su unidad pequeña al lado. */
 .cc-fig { font-family: var(--serif); font-variant-numeric: lining-nums tabular-nums; color: var(--ink);
@@ -191,7 +191,7 @@ h4 { font-size: 1.2rem !important; font-weight: 500 !important; color: var(--ink
 .cc-ev { font-family: var(--mono); font-size:.88rem; color: var(--ink-2); background: var(--surface);
   border:1px solid var(--line); border-radius:4px; padding:10px 12px; white-space:pre-wrap; word-break:break-all; line-height:1.45; }
 .cc-kv { width:100%; border-collapse:collapse; font-size:.96rem; }
-.cc-kv td { border-bottom:1px solid var(--line); padding:6px 6px; vertical-align:top; }
+.cc-kv td { border:none !important; border-bottom:1px solid var(--line) !important; padding:6px 6px; vertical-align:top; }
 .cc-kv td:first-child { color: var(--muted); width:42%; padding-right:12px; }
 .cc-kv td:last-child { color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap:anywhere; }
 
@@ -200,6 +200,8 @@ div[data-testid="stTabs"] button p { font-size:1.05rem; }
 [data-testid="stExpander"] details { border-color: var(--line) !important; border-radius: 6px !important; background: transparent; }
 [data-testid="stExpander"] summary p { font-size: 1.02rem; color: var(--ink-2); }
 [data-testid="stWidgetLabel"] p { color: var(--muted); font-size: .95rem; }
+/* El color primario es la tinta clara: el texto de los botones primarios va en el fondo oscuro. */
+button[kind^="primary"] p, button[kind^="primary"] { color: var(--bg) !important; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 """
@@ -299,8 +301,10 @@ def asset_label(product: str) -> str:
 
 def question(number: str, text: str, answer: str = "") -> str:
     """Pregunta central de la página (serif) y su respuesta en una frase (texto ya escapado)."""
+    # El número de la página ya está en la navegación superior: aquí solo queda como aria-label.
     a = f'<p class="cc-a">{answer}</p>' if answer else ""
-    return f'<div class="cc-q"><span class="n">{esc(number)}</span>{esc(text)}</div>{a}'
+    label = f' aria-label="{esc(number)}: {esc(text)}"' if number else ""
+    return f'<div class="cc-q" role="heading" aria-level="1"{label}>{esc(text)}</div>{a}'
 
 
 def figure(value: str, label: str = "", *, size: str = "lg", tone: str = "", unit: str = "") -> str:

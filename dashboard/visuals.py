@@ -83,7 +83,25 @@ def journey_svg(
     )
     for x, s in zip(xs, stations, strict=True):
         on = s["key"] == active
-        out.append(_text(x, 104, s["title"], size=28, fill=INK, family=SERIF, weight=500))
+        # Con una estación elegida, las demás bajan a tinta secundaria y la elegida lleva halo:
+        # tiene que leerse desde el fondo del salón.
+        title_fill = INK if (on or active is None) else INK_2
+        out.append(
+            _text(
+                x,
+                104,
+                s["title"],
+                size=28,
+                fill=title_fill,
+                family=SERIF,
+                weight=600 if on else 500,
+            )
+        )
+        if on:
+            out.append(
+                f'<circle cx="{x:.1f}" cy="{rail_y}" r="20" fill="none" stroke="{INK}" '
+                'stroke-opacity="0.35" stroke-width="2"/>'
+            )
         out.append(
             f'<circle cx="{x:.1f}" cy="{rail_y}" r="{11 if on else 9}" fill="{INK if on else BG}" '
             f'stroke="{INK}" stroke-width="2.5"/>'

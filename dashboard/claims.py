@@ -277,12 +277,17 @@ def resilience_headline(one: dict, two: dict, missing_after: int, rf: int, quoru
 
 
 def market_answer(cap) -> str:
-    """Respuesta de la portada: qué se capturó, de cuántos activos y en qué ventana de eventos."""
+    """Respuesta de la portada en una frase. Las cifras grandes (tickers, ventana, ev/s) van en el
+    riel de la página; aquí solo cuántos activos y de dónde, para no repetirlas."""
     return (
-        f"{fmt_int(cap.valid_tickers)} tickers de {len(cap.by_product)} activos en "
-        f"{span_text((cap.end - cap.start).total_seconds())}, leídos del WebSocket público de "
-        "Coinbase y guardados en Cassandra."
+        f"Cada ticker de {len(cap.by_product)} criptoactivos, leído del WebSocket público de "
+        "Coinbase y guardado en Cassandra. Así se movieron durante la captura."
     )
+
+
+def capture_integrity(cap) -> str:
+    """Integridad del flujo capturado: huecos y duplicados de trade_id según el colector."""
+    return f"{fmt_int(cap.gaps)} huecos de trade_id · {fmt_int(cap.duplicates)} duplicados"
 
 
 def asset_share(cap) -> dict[str, float]:
@@ -323,7 +328,10 @@ def scenario_cards(exps: list) -> list[dict]:
             "pending": base.counters["pending"],
             "written": base.counters["written"],
             "at": base.counters_at,
-            "basis": step_basis(base.nodetool, base.kind),
+            # El primer paso no tiene nodetool ni paso anterior: se dice que es supuesto, sin más.
+            "basis": "sin nodetool en este paso: estado supuesto"
+            if not base.nodetool
+            else step_basis(base.nodetool, base.kind),
             "down_s": None,
         }
     ]
@@ -347,6 +355,14 @@ def scenario_cards(exps: list) -> list[dict]:
         )
     cards[0]["state"] = dict(base.node_state)
     return cards
+
+
+def scenario_count(card: dict) -> str:
+    """«2 de 3 nodos arriba» y, si hubo falla, «detenido N s» (de docker stop a docker start)."""
+    text = f"{card['up']} de {card['total']} nodos arriba"
+    if card.get("down_s") is not None:
+        text += f" · detenido {card['down_s']:.0f} s"
+    return text
 
 
 def scenario_verdict(card: dict) -> str:
@@ -444,3 +460,65 @@ def trace_stations(sections: dict, etl: dict) -> list[dict[str, str]]:
             "detail": f"de la varianza de BTC (Q1) · régimen {regime} (Q5)",
         },
     ]
+
+
+def trace_answer(sections: dict) -> str:
+    """Respuesta de la página de trazabilidad, con el producto y el trade_id del JSON de la traza."""
+    import json
+
+    if 1 not in sections or not sections[1].code:
+        raise InvalidSource("docs/TRACE.md sin la sección 1")
+    raw = json.loads(sections[1].code)
+    return (
+        f"Sí. Una operación real de {raw['product_id']} (trade_id {raw['trade_id']}), "
+        "del JSON de Coinbase a dos métricas de Spark."
+    )
+
+
+def layer_cards(etl: dict) -> tuple[list[dict[str, str]], list[str]]:
+    """Capas del lago y la transformación de cada conector, desde `etl_summary.json`.
+
+    Las filas que no pasan de Cassandra a bronze deben ser exactamente las de otras corridas
+    (`rows_by_ingest_run_in_source`); si no cuadran, no se dibuja una resta que no se sostiene.
+    """
+    counts = etl["counts"]
+    outside = int(counts["bronze_all_runs"]) - int(counts["bronze"])
+    others = sum(
+        n for run, n in etl["rows_by_ingest_run_in_source"].items() if run != etl["ingest_run_id"]
+    )
+    if outside != others:
+        raise InvalidSource(
+            f"etl_summary.json: bronze_all_runs − bronze = {outside}, pero otras corridas suman {others}"
+        )
+    layers = [
+        {
+            "name": "Cassandra",
+            "value": fmt_int(counts["bronze_all_runs"]),
+            "unit": "filas, todas las corridas",
+            "note": f"lectura con SCC {etl['scc_version']} · LOCAL_QUORUM",
+        },
+        {
+            "name": "Bronze",
+            "value": fmt_int(counts["bronze"]),
+            "unit": "filas de la captura",
+            "note": "sin transformar",
+        },
+        {
+            "name": "Silver",
+            "value": fmt_int(counts["silver"]),
+            "unit": "filas limpias",
+            "note": f"{fmt_int(counts['duplicates_removed'])} duplicados · {fmt_int(counts['quarantine'])} en cuarentena",
+        },
+        {
+            "name": "Gold",
+            "value": fmt_int(counts["gold_bars"]),
+            "unit": f"barras de {etl['bar_seconds']} s",
+            "note": f"{fmt_int(counts['gold_empty_bars'])} vacías quedan en null",
+        },
+    ]
+    links = [
+        f"−{fmt_int(outside)} de otras corridas",
+        "decimal(38,18) · dedup · banderas",
+        f"agregación · por barra de {etl['bar_seconds']} s",
+    ]
+    return layers, links

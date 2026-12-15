@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_market_answer_and_shares_come_from_the_capture():
     cap = data.load_capture()
-    assert claims.market_answer(cap).startswith("16 266 tickers de 5 activos en 12 min 12 s")
     share = claims.asset_share(cap)
     assert round(sum(share.values()), 6) == 100
     assert round(share["BTC-USD"], 1) == 67.1 and round(share["DOGE-USD"], 1) == 0.7
@@ -147,3 +146,45 @@ def test_dashboard_never_points_to_the_network():
             if pattern.search(line):
                 offenders.append(f"{path.relative_to(ROOT)}:{n}")
     assert offenders == []
+
+
+def test_market_answer_does_not_repeat_the_rail_figures():
+    cap = data.load_capture()
+    text = claims.market_answer(cap)
+    assert "5 criptoactivos" in text and "16 266" not in text
+    assert claims.capture_integrity(cap) == "0 huecos de trade_id · 0 duplicados"
+
+
+def test_scenario_count_names_stop_to_start_as_detenido():
+    cards = claims.scenario_cards(list(data.load_experiments().values()))
+    assert [claims.scenario_count(c) for c in cards] == [
+        "3 de 3 nodos arriba",
+        "2 de 3 nodos arriba · detenido 70 s",
+        "1 de 3 nodos arriba · detenido 41 s",
+    ]
+    assert cards[0]["basis"] == "sin nodetool en este paso: estado supuesto"
+
+
+def test_trace_answer_quotes_the_traced_event():
+    text = claims.trace_answer(data.parse_trace_md())
+    assert text == (
+        "Sí. Una operación real de BTC-USD (trade_id 1144508450), del JSON de Coinbase a dos "
+        "métricas de Spark."
+    )
+
+
+def test_layer_cards_subtract_only_rows_from_other_runs():
+    etl = data.load_json(data.RESULTS / "etl_summary.json")
+    layers, links = claims.layer_cards(etl)
+    assert [x["value"] for x in layers] == ["16 504", "16 266", "16 266", "366"]
+    assert links[0] == "−238 de otras corridas"
+    assert "238 filas de otras corridas" in claims.outside_rows(etl)  # la misma cifra, dos frases
+    broken = {**etl, "counts": {**etl["counts"], "bronze_all_runs": 16600}}
+    with pytest.raises(data.InvalidSource, match="otras corridas suman 238"):
+        claims.layer_cards(broken)
+
+
+def test_journey_marks_the_active_station_with_a_halo():
+    plain = visuals.journey_svg(_stations())
+    marked = visuals.journey_svg(_stations(), active="gold")
+    assert 'stroke-opacity="0.35"' in marked and 'stroke-opacity="0.35"' not in plain

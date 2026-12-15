@@ -21,13 +21,18 @@ from playwright.sync_api import sync_playwright
 
 CHROME = Path.home() / ".cache/ms-playwright/chromium-1223/chrome-linux64/chrome"
 ROUTES = {"mercado": "", "resiliencia": "resiliencia", "analitica": "analitica", "traza": "traza"}
+# Gráficas Plotly visibles sin interacción en cada página (las de expansores cerrados no cuentan).
+MIN_PLOTS = {"mercado": 1, "resiliencia": 0, "analitica": 2, "traza": 0}
 
-args = [a for a in sys.argv[1:] if not a.startswith("--")]
+argv = sys.argv[1:]
+port = 8620
+if "--port" in argv:
+    i = argv.index("--port")
+    port = int(argv[i + 1])
+    del argv[i : i + 2]
+args = [a for a in argv if not a.startswith("--")]
 out = Path(args[0])
 pages = args[1].split(",") if len(args) > 1 else list(ROUTES)
-port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8620
-if "--port" in sys.argv:
-    pages = [p for p in pages if p != str(port)]
 expand = "--expand" in sys.argv
 out.mkdir(parents=True, exist_ok=True)
 
@@ -64,7 +69,15 @@ try:
             pg.goto(f"{base}/{ROUTES[name]}", wait_until="domcontentloaded")
             pg.wait_for_selector(".cc-top", timeout=60000)
             pg.wait_for_function("() => !document.querySelector('[data-testid=\"stStatusWidget\"]')", timeout=60000)
-            time.sleep(2.5)
+            # Plotly se dibuja después de que Streamlit termina: esperar a que cada gráfica tenga su SVG.
+            pg.wait_for_function(
+                "(n) => { const ps = [...document.querySelectorAll('.js-plotly-plot')];"
+                " return ps.filter(p => p.querySelector('.main-svg g.trace')).length >= n; }",
+                arg=MIN_PLOTS[name],
+                timeout=30000,
+            )
+            time.sleep(1.5)
+            fold_before = pg.evaluate("() => { const f = document.querySelector('.cc-fold'); return f ? Math.round(f.getBoundingClientRect().bottom) : null; }")
             if expand:
                 for el in pg.locator("[data-testid=stExpander] summary").all():
                     el.click()
@@ -78,6 +91,7 @@ try:
                         na: (t.match(/no disponible/g) || []).length, tb: t.includes('Traceback'),
                         grabado: t.includes('GRABADO')};
             }""")
+            info["fold"] = fold_before  # medido antes de abrir expansores (abrirlos desplaza la página)
             print(name, info)
             h = info["scroll"]
             y, i = 1000, 1
