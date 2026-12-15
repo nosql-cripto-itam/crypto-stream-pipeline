@@ -59,6 +59,7 @@ def _layers() -> None:
     svg = visuals.layers_svg(layers, links)
     detail = (
         f"{ui.esc(claims.outside_rows(etl))} Banderas de calidad en silver: {flags}.<br>"
+        f"{ui.esc(claims.analytics_limit(etl))}<br>"
         f"{ui.source_note('results/etl_summary.json')} · "
         f"Spark {ui.esc(etl['spark_version'])} · conector {ui.esc(etl['scc_version'])}"
     )
@@ -73,12 +74,13 @@ def _spread_vs_vol(q4: pd.DataFrame, q1: pd.DataFrame, bar_s: int) -> tuple[go.F
     if len(both) != len(q4):
         raise data.InvalidSource("Q4 y Q1 no tienen los mismos activos")
     both["sigma_bps"] = both["std_10s"] * 1e4
-    # El título afirma la relación solo si el orden por spread y por σ coincide en estos datos
-    # (sin publicar un coeficiente: con n = 5 sería una cifra engañosamente precisa).
-    same_order = both["median_bps"].rank().tolist() == both["sigma_bps"].rank().tolist()
-    title = "A más volatilidad, más spread" if same_order else "Spread y volatilidad por activo"
+    # Título neutro aunque el orden coincida: el spread mediano de casi todos los activos es de 1–2
+    # ticks, así que el orden también refleja el tamaño del tick frente al precio, y con n = 5 no
+    # se separan las dos explicaciones.
+    title = "Spread y volatilidad por activo"
     sub = (
-        f"Spread mediano (Q4) contra σ de retornos de {bar_s} s (Q1) · n = {len(both)}, descriptivo"
+        f"Spread mediano (Q4) contra σ de retornos de {bar_s} s (Q1) · n = {len(both)}, descriptivo: "
+        "con spreads de pocos ticks, el orden puede reflejar el tamaño del tick frente al precio"
     )
     fig = go.Figure()
     for row in both.itertuples():
@@ -223,7 +225,8 @@ def _findings() -> None:
         else "Movimientos abruptos por encima del umbral"
     )
     b_sub = (
-        f"z de cada retorno de {bar_s} s contra sus previos · abrupto = |z| > {meta['threshold']:g}"
+        f"z de los retornos de {bar_s} s con al menos {meta['min_obs']} previos · "
+        f"abrupto = |z| > {meta['threshold']:g}"
     )
     zfig = _zscore_fig(z, meta, bar_s=bar_s, height=224, labels=True)
 
@@ -538,8 +541,7 @@ QUERIES = [
 
 
 def _answer() -> str:
-    etl = runtime.etl_summary()
-    return f"{claims.analytics_banner(etl)} {claims.analytics_limit(etl)}"
+    return claims.spark_answer(runtime.etl_summary())
 
 
 def render() -> None:

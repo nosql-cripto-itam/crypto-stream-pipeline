@@ -79,7 +79,7 @@ def thinnest(frame: pd.DataFrame, column: str) -> tuple[str, int]:
 def q1_note(q1: pd.DataFrame, meta: dict) -> str:
     product, n = thinnest(q1, "n_returns")
     return (
-        f"La columna anualizada (√(segundos por año / {meta['bar_seconds']}) × σ) es solo "
+        f"La σ anualizada que aparece al pasar el cursor (√(segundos por año / {meta['bar_seconds']}) × σ) es solo "
         f"ilustrativa: extrapola minutos a un año suponiendo retornos i.i.d. {short(product)} "
         f"tiene n = {n} retornos porque cotiza poco."
     )
@@ -449,8 +449,9 @@ def trace_stations(sections: dict, etl: dict) -> list[dict[str, str]]:
             "key": "gold",
             "system": "Spark",
             "title": "Gold",
-            "value": f"cierre {gold['bar_start'][11:19]}",
-            "detail": f"barra de {etl['bar_seconds']} s · {gold['n_ticks']} ticks · cobertura {gold['coverage']}",
+            # bar_start es el inicio de la barra; el cierre lo fija este evento (18:52:49.937).
+            "value": f"barra {gold['bar_start'][11:19]}",
+            "detail": f"de {etl['bar_seconds']} s; el evento es su cierre · {gold['n_ticks']} ticks · cobertura {gold['coverage']}",
         },
         {
             "key": "result",
@@ -522,3 +523,14 @@ def layer_cards(etl: dict) -> tuple[list[dict[str, str]], list[str]]:
         f"agregación · por barra de {etl['bar_seconds']} s",
     ]
     return layers, links
+
+
+def spark_answer(etl: dict) -> str:
+    """Respuesta de la página de Spark: las tres capas con sus cifras, desde `etl_summary.json`."""
+    c = etl["counts"]
+    return (
+        f"En tres capas: bronze toma las {fmt_int(c['bronze'])} filas de la captura, silver las tipa "
+        f"en decimal y las limpia ({fmt_int(c['duplicates_removed'])} duplicados, "
+        f"{fmt_int(c['quarantine'])} en cuarentena) y gold las agrega en {fmt_int(c['gold_bars'])} "
+        f"barras de {etl['bar_seconds']} s, de donde salen las cinco consultas."
+    )

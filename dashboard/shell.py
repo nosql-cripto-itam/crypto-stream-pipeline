@@ -60,11 +60,17 @@ def page_top(
     def top() -> None:
         obs = runtime.observation(refresh=True)
         header(obs)
-        text = ""
+        text, failed = "", None
         if answer is not None:
-            with ui.guard(title):
+            try:
                 text = ui.esc(answer())
+            except Exception as exc:  # se informa abajo, con el formato del guard
+                failed = exc
         ui.html_block(ui.question(number, question or title, text))
+        if failed is not None:
+            # La pregunta queda arriba; el «no disponible» va donde iría la respuesta.
+            with ui.guard(title):
+                raise failed
         if live_body is not None:
             live_body(obs)
 

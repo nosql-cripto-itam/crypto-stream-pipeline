@@ -228,7 +228,7 @@ LANE_TEXT = {"up": "arriba", "down": "detenido", "starting": "arrancando"}
 
 def fault_timeline_svg(
     experiments: dict[str, data.FaultExperiment],
-    after: tuple[str, str],
+    after: tuple[str, str] | None,
     cursor: datetime | None = None,
 ) -> str:
     """Los dos experimentos en una sola línea de tiempo: carriles por nodo y pendientes del diario.
@@ -320,10 +320,19 @@ def fault_timeline_svg(
         f'<line x1="{left}" y1="{base}" x2="{width - right}" y2="{base}" stroke="{ui.AXIS}"/>'
     )
     yv = [(x(t), base - (base - top) * p / peak, p) for t, p in points]
-    out.append(
-        '<polyline fill="none" stroke="rgba(255,106,61,.55)" stroke-width="1.5" '
-        f'stroke-dasharray="4 4" points="{" ".join(f"{a:.1f},{b:.1f}" for a, b, _ in yv)}"/>'
-    )
+    # Una línea por experimento (el hueco «sin registro» queda vacío) y el acento solo donde hay
+    # pendientes: un tramo en 0 no es una falla.
+    for _, steps in timed:
+        seg = sorted(
+            (s.counters_at, s.counters["pending"]) for s in steps if s.counters and s.counters_at
+        )
+        for (ta, pa), (tb, pb) in itertools.pairwise(seg):
+            stroke = "rgba(255,106,61,.65)" if (pa or pb) else ui.AXIS
+            out.append(
+                f'<line x1="{x(ta):.1f}" y1="{base - (base - top) * pa / peak:.1f}" '
+                f'x2="{x(tb):.1f}" y2="{base - (base - top) * pb / peak:.1f}" stroke="{stroke}" '
+                'stroke-width="1.5" stroke-dasharray="4 4"/>'
+            )
     for (a, b, p), (t, _) in zip(yv, points, strict=True):
         color = ui.CRIT if p else ui.MUTED
         out.append(
@@ -340,7 +349,11 @@ def fault_timeline_svg(
         f'stroke="{ui.AXIS}" stroke-dasharray="2 4"/>'
         f'<text x="{xr}" y="{top - 4}" class="sub">después, sin hora</text>'
         f'<text x="{xr}" y="{top + 18}" class="sub">cb replay</text>'
-        f'<text x="{xr}" y="{top + 46}" class="lab">{ui.esc(after[0])} → {ui.esc(after[1])} faltantes</text>'
+        + (
+            f'<text x="{xr}" y="{top + 46}" class="lab">{ui.esc(after[0])} → {ui.esc(after[1])} faltantes</text>'
+            if after
+            else f'<text x="{xr}" y="{top + 46}" class="sub">reconciliación no disponible</text>'
+        )
     )
     # Eje de tiempo.
     tick = t0
@@ -354,9 +367,8 @@ def fault_timeline_svg(
             f'<line x1="{x(cursor):.1f}" y1="30" x2="{x(cursor):.1f}" y2="{base}" '
             f'stroke="{ui.INK}" stroke-width="2"/>'
         )
-    aria = (
-        "Línea de tiempo de los experimentos de falla; faltantes tras replay: "
-        f"{ui.esc(after[0])} a {ui.esc(after[1])}"
+    aria = "Línea de tiempo de los experimentos de falla; faltantes tras replay: " + (
+        f"{ui.esc(after[0])} a {ui.esc(after[1])}" if after else "no disponible"
     )
     return (
         f'<svg class="cc-timeline" viewBox="0 0 {width} {base + 30}" role="img" aria-label="{aria}">'
@@ -623,7 +635,13 @@ def _hero() -> None:
 
 
 def _timeline(experiments: dict, cursor: datetime | None) -> None:
-    after = claims.reconcile_claims(runtime.reconcile(), _exp2_pending())
+    # Sin la reconciliación, la línea de tiempo sigue (sale de los registros de falla); solo
+    # pierde la anotación de replay. La falta la informa el panel de reconciliación.
+    try:
+        rec = claims.reconcile_claims(runtime.reconcile(), _exp2_pending())
+        after = (rec["before"], rec["after"])
+    except Exception:
+        after = None
     swatch = '<i style="background:{}"></i>'
     cur = '<span><i class="k-cur"></i>paso elegido en «Paso a paso»</span>' if cursor else ""
     # Un solo pie para escenarios y línea de tiempo (salen de los mismos dos registros), en la
@@ -631,7 +649,7 @@ def _timeline(experiments: dict, cursor: datetime | None) -> None:
     sources = " · ".join(e.source for e in experiments.values())
     ui.html_block(
         '<div class="rz-tl">'
-        + fault_timeline_svg(experiments, (after["before"], after["after"]), cursor=cursor)
+        + fault_timeline_svg(experiments, after, cursor=cursor)
         + f'<div class="rz-tlfoot"><div class="cc-tl-key"><span>{swatch.format(UP_LANE)}nodo arriba</span>'
         '<span><i class="k-down"></i>detenido</span><span><i class="k-start"></i>arrancando</span>'
         '<span><i class="k-pend"></i>pendientes (contador registrado)</span>'
@@ -794,7 +812,10 @@ def _flow(cap: data.Capture, obs: runtime.Observation) -> None:
         if row
         else ""
     )
-    replay_text = claims.reconcile_claims(runtime.reconcile(), _exp2_pending())["flow"]
+    try:
+        replay_text = claims.reconcile_claims(runtime.reconcile(), _exp2_pending())["flow"]
+    except Exception:  # la falta la informa el panel de reconciliación
+        replay_text = "reconciliación no disponible"
     steps = [
         ("Coinbase Exchange", "WebSocket ticker + heartbeat", f"{cap.events_per_second:.1f} ev/s · {cap.reconnects} reconexiones", False),
         ("Colector", "valida decimales, tiempo y trade_id", f"{cap.gaps} huecos · {cap.duplicates} duplicados", False),

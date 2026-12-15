@@ -57,8 +57,8 @@ button[kind="primaryFormSubmit"] p { color: var(--bg) !important; font-weight: 6
 .tr-prov code { font-size: .92rem; color: var(--ink-2); background: transparent; padding: 0; }
 .tr-raw { font-family: var(--mono); font-size: .95rem; line-height: 1.7; color: var(--muted);
   background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px;
-  white-space: pre-wrap; word-break: break-all; }
-.tr-raw .k { color: var(--ink); font-weight: 600; border-bottom: 2px solid var(--ink-2); }
+  white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; }
+.tr-raw .k { color: var(--ink); font-weight: 600; border-bottom: 2px solid var(--ink-2); white-space: nowrap; }
 .tr-fields { width: 100%; border-collapse: collapse; }
 .tr-fields td { border: none !important; border-bottom: 1px solid var(--line) !important; padding: 8px 8px 8px 0; vertical-align: top; }
 .tr-fields td.f { font-family: var(--mono); font-size: .92rem; color: var(--muted); width: 1%; white-space: nowrap; padding-right: 18px; }
@@ -147,12 +147,17 @@ def _highlight_raw(raw: str) -> str:
         found = re.search(rf'"{name}":("(?:[^"\\]|\\.)*"|[^,}}]+)', raw)
         if found:
             spans.append(found.span())
+
+    # <wbr> tras cada coma: el texto se parte entre campos, no a mitad de una clave o un número.
+    def plain(text: str) -> str:
+        return ui.esc(text).replace(",", ",<wbr>")
+
     out, pos = [], 0
     for start, end in sorted(spans):
-        out.append(ui.esc(raw[pos:start]))
+        out.append(plain(raw[pos:start]))
         out.append(f'<span class="k">{ui.esc(raw[start:end])}</span>')
         pos = end
-    out.append(ui.esc(raw[pos:]))
+    out.append(plain(raw[pos:]))
     return f'<div class="tr-raw">{"".join(out)}</div>'
 
 

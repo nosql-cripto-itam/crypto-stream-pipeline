@@ -11,6 +11,7 @@ pd = pytest.importorskip("pandas")
 pytest.importorskip("streamlit")
 
 from dashboard import claims, data, visuals  # noqa: E402
+from dashboard import components as ui  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -93,7 +94,8 @@ def test_trace_stations_quote_trace_md():
     assert by["coinbase"]["value"] == '"61285.26"'
     assert by["journal"]["value"] == "+47.5 ms" and "12 354" in by["journal"]["detail"]
     assert by["silver"]["value"] == "61285.260000000000000000"
-    assert by["gold"]["value"] == "cierre 18:52:40" and "253 ticks" in by["gold"]["detail"]
+    assert by["gold"]["value"] == "barra 18:52:40" and "253 ticks" in by["gold"]["detail"]
+    assert "el evento es su cierre" in by["gold"]["detail"]
     assert by["result"]["value"] == "6.19 %" and "bajista" in by["result"]["detail"]
 
 
@@ -188,3 +190,57 @@ def test_journey_marks_the_active_station_with_a_halo():
     plain = visuals.journey_svg(_stations())
     marked = visuals.journey_svg(_stations(), active="gold")
     assert 'stroke-opacity="0.35"' in marked and 'stroke-opacity="0.35"' not in plain
+
+
+def test_spark_answer_names_the_three_layers_with_their_counts():
+    etl = data.load_json(data.RESULTS / "etl_summary.json")
+    assert claims.spark_answer(etl) == (
+        "En tres capas: bronze toma las 16 266 filas de la captura, silver las tipa en decimal y "
+        "las limpia (0 duplicados, 0 en cuarentena) y gold las agrega en 366 barras de 10 s, de "
+        "donde salen las cinco consultas."
+    )
+
+
+def test_svg_font_families_are_quoted():
+    """Sin comillas, «Source Serif 4» invalida el atributo y el SVG cae a la fuente por omisión."""
+    assert visuals.SERIF.startswith("'Source Serif'") and "'Source Serif 4'" in visuals.SERIF
+    assert "font-family=\"'Source Serif'" in visuals.journey_svg(_stations())
+
+
+def test_fmt_price_drops_padding_zeros_but_keeps_two_decimals():
+    assert ui.fmt_price(73.2) == "$73.20"
+    assert ui.fmt_price(0.9501) == "$0.9501"
+    assert ui.fmt_price(61335.19) == "$61,335.19"
+    assert ui.fmt_price(0.05714) == "$0.05714"
+
+
+def test_eth_color_stays_away_from_the_failure_accent():
+    assert ui.ASSET_COLORS["ETH-USD"].lower() != ui.ACCENT.lower()
+    assert ui.ASSET_COLORS["ETH-USD"] == "#9e5cad"
+
+
+def test_timeline_pending_line_breaks_between_experiments_and_mutes_zero_segments():
+    from dashboard.views import resilience
+
+    exps = data.load_experiments()
+    svg = resilience.fault_timeline_svg(exps, ("960", "0"))
+    assert "<polyline" not in svg  # una línea continua cruzaría el hueco «sin registro»
+    segs = re.findall(
+        r'<line x1="([\d.]+)" y1="[\d.]+" x2="([\d.]+)" y2="[\d.]+" stroke="([^"]+)" stroke-width="1.5" stroke-dasharray="4 4"/>',
+        svg,
+    )
+    assert (
+        segs
+        and any(c == ui.AXIS for *_, c in segs)
+        and any(c.startswith("rgba(255,106,61") for *_, c in segs)
+    )
+    gap = re.search(r'<text x="([\d.]+)"[^>]*class="gap">sin registro', svg)
+    gx = float(gap.group(1))
+    assert not any(float(a) < gx < float(b) for a, b, _ in segs)
+
+
+def test_timeline_without_reconciliation_keeps_lanes_and_says_so():
+    from dashboard.views import resilience
+
+    svg = resilience.fault_timeline_svg(data.load_experiments(), None)
+    assert "reconciliación no disponible" in svg and "70 s con 1 caído" in svg

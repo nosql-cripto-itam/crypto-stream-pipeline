@@ -16,9 +16,11 @@ MUTED = "#9A9EA7"
 LINE = "#3A3F48"
 BG = "#0B0C0F"
 ACCENT = "#FF6A3D"
-SERIF = "Source Serif, Source Serif 4, Georgia, Cambria, serif"
-SANS = "Source Sans, Source Sans Pro, system-ui, Segoe UI, Arial, sans-serif"
-MONO = "Source Code Pro, Consolas, ui-monospace, monospace"
+# Entre comillas: «Source Serif 4» sin comillas invalida el font-family entero y el SVG cae a la
+# fuente por omisión del navegador.
+SERIF = "'Source Serif', 'Source Serif 4', Georgia, Cambria, serif"
+SANS = "'Source Sans', 'Source Sans Pro', system-ui, 'Segoe UI', Arial, sans-serif"
+MONO = "'Source Code Pro', Consolas, ui-monospace, monospace"
 
 
 def esc(value: object) -> str:

@@ -61,19 +61,6 @@ def _hex_rgba(color: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
-def _change(value: float) -> str:
-    """Cambio con glifo: la dirección se lee en el texto, no en el color.
-
-    Bajar de precio no es una falla: no usa el bermellón (reservado a falla/pendiente) ni el verde
-    (reservado a EN VIVO); el texto queda en tinta neutra.
-    """
-    if value > 0:
-        return f"▲ {value:+.2f} %"
-    if value < 0:
-        return f"▼ {value:+.2f} %"
-    return "■ 0.00 %"
-
-
 def _day(moment: datetime) -> str:
     return f"{moment.day} {MONTHS[moment.month - 1]} {moment.year}"
 
@@ -162,7 +149,7 @@ def _hero_chart(ix: pd.DataFrame, ticks: pd.DataFrame) -> go.Figure:
         pad = pd.Timedelta(seconds=6)
         fig.update_xaxes(range=[ticks.index.min() - pad, ticks.index.max() + pad])
     fig.update_yaxes(
-        row=1, col=1, title=dict(text="pb frente al primer cierre", font=dict(size=15)),
+        row=1, col=1, title=dict(text="puntos base (pb) frente al primer cierre", font=dict(size=15)),
         zeroline=True, zerolinecolor="rgba(243,240,232,0.30)", zerolinewidth=1, ticksuffix=" ",
     )  # fmt: skip
     fig.update_yaxes(
@@ -203,14 +190,13 @@ def _rail(cap: data.Capture, summary: pd.DataFrame, share: dict[str, float]) -> 
             f'<span class="cc-value sm" style="margin:0">{ui.esc(ui.fmt_price(row.last_close))}</span></div>'
             '<div style="display:flex;align-items:center;gap:14px;margin-top:7px;color:var(--ink-2);'
             'font-size:.98rem;font-variant-numeric:tabular-nums">'
-            f'<span style="min-width:96px">{ui.esc(_change(row.change_pct))}</span>'
             '<span style="flex:1;height:6px;background:rgba(243,240,232,.08);border-radius:1px">'
             f'<span style="display:block;height:6px;width:{pct:.2f}%;background:{color};border-radius:1px"></span></span>'
             f'<span style="min-width:62px;text-align:right">{pct:.1f} %</span></div></div>'
         )
     head = (
         '<div style="display:flex;justify-content:space-between;color:var(--muted);font-size:.92rem;'
-        'margin-bottom:6px"><span>último cierre · cambio en la ventana</span>'
+        'margin-bottom:6px"><span>último cierre</span>'
         "<span>parte de los eventos</span></div>"
     )
     src = ui.source_note(
@@ -537,7 +523,9 @@ def render() -> None:
         note = claims.activity_note(runtime.etl_summary()["bar_seconds"])
         hero = _hero_chart(ix, ticks)
         rail = _rail(cap, summary, share)
-        if obs.mode.kind is not data.ModeKind.RECORDED:  # con paneles vivos arriba, se separa
+        # Con paneles vivos posibles arriba, se separa. Depende de `forced` (no del modo del ciclo),
+        # que es lo mismo que decide si el fragmento puede dibujar paneles vivos.
+        if not obs.forced:
             ui.html_block(ui.heading("Captura histórica"))
         main, side = st.columns([2.35, 1], gap="large")
         with main:
@@ -555,7 +543,8 @@ def render() -> None:
         with side:
             ui.html_block(rail)
         ui.html_block('<div class="cc-fold"></div>')
-        _explore(bars, summary, cap)
+        with ui.guard("Explorar un activo"):  # lo técnico no arrastra al bloque principal
+            _explore(bars, summary, cap)
 
 
 if __name__ == "__main__":  # Streamlit ejecuta cada página como script

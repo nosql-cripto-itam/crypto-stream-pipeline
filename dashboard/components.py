@@ -18,7 +18,7 @@ import streamlit as st
 # nunca a su posición en una lista.
 ASSET_COLORS = {
     "BTC-USD": "#3987e5",
-    "ETH-USD": "#d95926",
+    "ETH-USD": "#9e5cad",  # violeta: el naranja anterior se confundía con el acento de falla
     "SOL-USD": "#199e70",
     "XRP-USD": "#c98500",
     "DOGE-USD": "#d55181",
@@ -45,8 +45,8 @@ CRIT = ACCENT  # falla y pendientes usan el acento: es lo que la página quiere 
 GOOD = "#3CCF5A"  # solo para el estado EN VIVO y el quórum confirmado en vivo
 WARN = "#FAB219"
 GOLD = "#D4AF37"  # solo VERIFICADO
-PLOT_FONT = "Source Sans, Source Sans Pro, system-ui, Segoe UI, Arial, sans-serif"
-SERIF_FONT = "Source Serif, Source Serif 4, Georgia, Cambria, serif"
+PLOT_FONT = "'Source Sans', 'Source Sans Pro', system-ui, 'Segoe UI', Arial, sans-serif"
+SERIF_FONT = "'Source Serif', 'Source Serif 4', Georgia, Cambria, serif"
 
 CSS = """
 <style>
@@ -64,7 +64,7 @@ html, body, .stApp, .stMarkdown, button, input, textarea, select { font-family: 
 code, pre, .mono, .stCode * { font-family: var(--mono) !important; }
 .stApp { background: var(--bg); color: var(--ink); font-size: 17px; }
 .stMarkdown p, .stMarkdown li { font-size: 1.05rem; line-height: 1.5; }
-[data-testid="stHeader"] { background: rgba(11,12,15,0.92); border-bottom: 1px solid var(--line); }
+[data-testid="stHeader"] { background: var(--bg); border-bottom: 1px solid var(--line); }
 [data-testid="stDecoration"] { display: none; }
 [data-testid="stSidebar"] { background: #0F1114; border-right: 1px solid var(--line); }
 .block-container { padding: 3.6rem 3.5rem 3rem !important; max-width: 1860px; }
@@ -358,7 +358,11 @@ def fmt_price(value: float | str | None) -> str:
     # Un Decimal de Cassandra se formatea sin pasar por float.
     v = value if isinstance(value, Decimal) else float(value)
     digits = 2 if v >= 100 else 4 if v >= 1 else 5
-    return f"${v:,.{digits}f}"
+    text = f"{v:,.{digits}f}"
+    # Sin ceros de relleno más allá de 2 decimales: 73.2 es «$73.20», no «$73.2000».
+    whole, _, frac = text.partition(".")
+    frac = frac.rstrip("0").ljust(2, "0")
+    return f"${whole}.{frac}"
 
 
 def fmt_int(value: int | float) -> str:
