@@ -34,7 +34,7 @@ Señalar la cifra roja: «Después, `cb replay` los reenvió y `cb reconcile` co
 **03 Spark: «¿Cómo convertimos datos crudos en información?» (≈45 s).**
 > «Spark lee 16 504 filas de Cassandra, se queda con las 16 266 de esta captura, las limpia con decimales exactos (cero duplicados, cero en cuarentena) y las agrega en 366 barras de 10 segundos.»
 
-Los dos hallazgos: «a más volatilidad, más spread: DOGE arriba a la derecha, BTC abajo a la izquierda; son cinco puntos, es descriptivo» y «ninguna alerta de movimiento abrupto, pero solo 217 de 317 retornos tenían historia suficiente para evaluarse».
+Los dos hallazgos: «spread contra volatilidad: DOGE arriba a la derecha, BTC abajo a la izquierda. Son cinco puntos y los spreads son de pocos ticks, así que el orden también puede reflejar el tamaño del tick frente al precio: es descriptivo, no una relación» y «ninguna alerta de movimiento abrupto, pero solo 217 de 317 retornos tenían historia suficiente para evaluarse».
 
 **04 Trazabilidad: «¿Podemos seguir un evento de punta a punta?» (≈50 s).**
 > «Sí. Esta es una operación real de BTC, y la seguimos de izquierda a derecha: el precio llega como texto en el JSON de Coinbase, el colector lo escribe al diario 47.5 ms después, Cassandra lo guarda en su partición de 15 minutos, silver lo vuelve decimal exacto, gold lo usa como cierre de la barra de las 18:52:40, y termina pesando 6.19 % en la varianza de BTC.»

@@ -74,7 +74,7 @@ def _span_markup(text: str) -> str:
 
 
 def _spread_labels(ends: dict[str, float], gap: float) -> dict[str, float]:
-    """Separa las etiquetas finales que caerían encimadas (BTC y ETH terminan a 1.5 pb).
+    """Separa las etiquetas finales que caerían encimadas (BTC y ETH terminan a 1.5 bps).
 
     Solo mueve la posición del texto, nunca el dato: cada etiqueta sigue diciendo su valor real.
     """
@@ -91,7 +91,7 @@ def _spread_labels(ends: dict[str, float], gap: float) -> dict[str, float]:
 
 
 def _hero_chart(ix: pd.DataFrame, ticks: pd.DataFrame) -> go.Figure:
-    """Cinco activos indexados a su primer cierre (pb) y, debajo, ticks por barra apilados."""
+    """Cinco activos indexados a su primer cierre (bps) y, debajo, ticks por barra apilados."""
     fig = make_subplots(
         rows=2, cols=1, shared_xaxes=True, row_heights=[0.74, 0.26], vertical_spacing=0.05
     )
@@ -110,7 +110,7 @@ def _hero_chart(ix: pd.DataFrame, ticks: pd.DataFrame) -> go.Figure:
                 x=sub["bar_start"], y=y, mode="lines+markers", name=claims.short(product),
                 connectgaps=False, line=dict(color=color, width=2),
                 marker=dict(color=color, size=[5 if a else 0 for a in alone]),
-                hovertemplate="%{y:+.1f} pb",
+                hovertemplate="%{y:+.1f} bps",
             ),
             row=1, col=1,
         )  # fmt: skip
@@ -128,7 +128,7 @@ def _hero_chart(ix: pd.DataFrame, ticks: pd.DataFrame) -> go.Figure:
     for product, value in ends.items():
         fig.add_annotation(
             x=last_x, y=placed[product], xref="x", yref="y", xanchor="left", xshift=10,
-            showarrow=False, text=f"<b>{claims.short(product)}</b> {value:+.0f} pb",
+            showarrow=False, text=f"<b>{claims.short(product)}</b> {value:+.0f} bps",
             font=dict(color=ui.ASSET_COLORS[product], size=16, family=ui.PLOT_FONT),
         )  # fmt: skip
     for product in ticks.columns:
@@ -149,7 +149,7 @@ def _hero_chart(ix: pd.DataFrame, ticks: pd.DataFrame) -> go.Figure:
         pad = pd.Timedelta(seconds=6)
         fig.update_xaxes(range=[ticks.index.min() - pad, ticks.index.max() + pad])
     fig.update_yaxes(
-        row=1, col=1, title=dict(text="puntos base (pb) frente al primer cierre", font=dict(size=15)),
+        row=1, col=1, title=dict(text="puntos básicos (bps) frente al primer cierre", font=dict(size=15)),
         zeroline=True, zerolinecolor="rgba(243,240,232,0.30)", zerolinewidth=1, ticksuffix=" ",
     )  # fmt: skip
     fig.update_yaxes(

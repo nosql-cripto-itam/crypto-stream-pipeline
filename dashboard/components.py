@@ -110,6 +110,9 @@ h4 { font-size: 1.2rem !important; font-weight: 500 !important; color: var(--ink
   border:1px solid var(--line-strong); font-size:.9rem; font-weight:650; letter-spacing:.04em;
   background: transparent; color: var(--ink); white-space:nowrap; font-family: var(--sans); }
 .cc-pill .dot { width:10px; height:10px; border-radius:50%; flex:none; }
+/* En las tarjetas de precio vivo la píldora («ALMACENADO hace 2 min») no debe salirse de la tarjeta. */
+.cc-card.tight .cc-pill { font-size:.76rem; padding:3px 9px; gap:6px; letter-spacing:.02em; max-width:100%; }
+.cc-card.tight .cc-pill small { font-size:.72rem; }
 .cc-pill.live { border-color: rgba(60,207,90,.65); } .cc-pill.live .dot { background: var(--good); }
 .cc-pill.connected { border-color: rgba(250,178,25,.6); } .cc-pill.connected .dot { background: var(--warn); border-radius:2px; }
 .cc-pill.recorded { border-color: rgba(243,240,232,.45); } .cc-pill.recorded .dot { background: transparent; border:2px solid var(--ink); }

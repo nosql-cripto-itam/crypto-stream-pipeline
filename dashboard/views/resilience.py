@@ -130,8 +130,9 @@ def ring_svg(
     principal fuera de la pantalla.
     """
     if row:
-        pos = {data.NODES[0]: (70, 30), data.NODES[1]: (210, 30), data.NODES[2]: (350, 30)}
-        box_w, box_h = 420, 116
+        # 175 px entre nodos: «lectura CQL confirmada» mide ~160 px y no debe tocar la vecina.
+        pos = {data.NODES[0]: (90, 30), data.NODES[1]: (265, 30), data.NODES[2]: (440, 30)}
+        box_w, box_h = 530, 116
     else:
         pos = {data.NODES[0]: (170, 46), data.NODES[1]: (70, 176), data.NODES[2]: (270, 176)}
         box_w, box_h = 340, 262

@@ -3,13 +3,14 @@
 Actualizado: 2026-12-15, al cerrar el rediseño de presentación del tablero. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
-- **Rediseño de presentación del tablero: hecho y verificado; rama `feat/dashboard-presentation-design` desde `06cdc17` (commits `87179e5`, `40aad39`, `65aa377` y el de cierre), sin publicar ni PR.**
+- **Rediseño de presentación del tablero: hecho y verificado; rama `feat/dashboard-presentation-design` desde `06cdc17` (commits `87179e5`, `40aad39`, `65aa377`, `24a651e` y uno final de correcciones de documentación y modos vivos), sin publicar ni PR.**
   - Cada página responde una pregunta; lo principal cabe en 1920×1080 (borde 972/987/1025/722 px en grabado forzado); lo técnico en expansores. Navegación arriba numerada, barra lateral colapsada (chevron `»`), identidad del deck (fondo #0B0C0F, bermellón = falla/pendiente, Source Serif/Sans/Code).
   - Nuevos: `dashboard/visuals.py` (SVG puros: `journey_svg`, `layers_svg`), `tests/dashboard/test_visuals.py`; frases con cifras en `claims.py` (`market_answer`, `scenario_cards`, `trace_stations`, `layer_cards`, `spark_answer`…), llamadas también desde `preflight`.
   - ETH pasó a violeta `#9e5cad` (el naranja se confundía con el acento). Las familias tipográficas del SVG van entre comillas (sin comillas el SVG caía a la fuente por omisión).
   - Evidencia: `evidence/dashboard_redesign_20261215/README.md` (antes/iteraciones/después, comparaciones, sin red en clon limpio, arranque en frío intercalado). Matriz: `docs/VERIFICATION.md` §11g. Capturas vigentes: `docs/img/dashboard_v3_*.png`. Narrativa de 3–5 min: `docs/DEMO_DASHBOARD.md`.
   - Pruebas: suite por omisión 489 passed, 1 skipped, 7 deselected; ningún archivo de prueba previo cambió. Arranque en frío ≤5 s sigue **failed** en lectura estricta (rediseño 3.92–5.42 s vs `06cdc17` 3.86–5.03 s intercalados; sin costo medible).
-  - Abierto: EN VIVO/CONECTADO solo con dobles (sin capturas); «70 s con 1 caído · 0 pendientes» sigue en tinta de falla porque una prueba fija la cadena.
+  - EN VIVO, CONECTADO y GRABADO sin forzar: capturados con dobles (`evidence/dashboard_redesign_20261215/live_shots.py` + `live_doubles/sitecustomize.py`, sin Cassandra) en `after/modos/`; nunca contra el clúster académico.
+  - Abierto: «70 s con 1 caído · 0 pendientes» sigue en tinta de falla (la cadena la fija una prueba); separadores de miles distintos en precios (coma) y conteos (espacio); en el paso 1 del «Paso a paso» el pie aún dice «estado supuesto a partir del paso anterior» (frase previa de `claims.step_basis`).
 - **Residuos de C01–C03 (revisión de Codex sobre `f12cde7`): corregidos y verificados en dos commits sobre `f12cde7` (`412dafc` y el siguiente, que endurece C01); rama `feat/demo-reliability-sprint`, sin publicar.** Sin revisión de esta corrección.
   - C01: `junit_report` exige la forma del JUnit de pytest 9 (`<testsuites name="pytest tests">`, un `<testsuite name="pytest">`, `<testcase>` directos, atributos exactos de cada nivel en `JUNIT_ATTRS`) y totales iguales al conteo; si no, exit 4. Si cambia la versión o configuración de pytest, `test` falla cerrado hasta ajustarlo.
   - C02: `guarded_connect` resuelve destinos y DESPUÉS lee la política, justo antes del `connect` real (sin candado nuevo; lo ya despachado no se revoca).
