@@ -360,14 +360,14 @@ Un evento real se sigue de punta a punta: línea del diario NDJSON (payload exac
 
 ## Tablero de demostración
 
-`bash scripts/dashboard.sh` abre un tablero local de **solo lectura** en http://localhost:8501, en **modo grabado** por omisión (no usa la red; funciona desde un clon limpio). `bash scripts/dashboard.sh vivo` intenta Cassandra y `bash scripts/dashboard.sh revisar` hace la revisión previa. Cuatro páginas, una pregunta cada una, con lo principal en una pantalla de 1920 × 1080 y lo técnico en expansores:
+`bash scripts/dashboard.sh` abre un tablero local (de **solo lectura** salvo en el modo opt-in `grabar`, que puede lanzar una grabación real de 2–60 min) en http://localhost:8501, en **modo grabado** por omisión (no usa la red; funciona desde un clon limpio). `bash scripts/dashboard.sh vivo` intenta Cassandra y `bash scripts/dashboard.sh revisar` hace la revisión previa. Cuatro páginas, una pregunta cada una, con lo principal en una pantalla de 1920 × 1080 y lo técnico en expansores:
 
 - **01 Mercado** («¿Qué datos estamos capturando?»): los 5 activos indexados a su primer cierre, los ticks por barra y un riel con eventos, ventana y parte de cada activo; si Cassandra responde, el estado vivo primero.
 - **02 Resiliencia** («¿Qué pasa cuando falla Cassandra?»): tres escenarios registrados (3, 2 y 1 nodos arriba), `960 → 0` tras replay y la línea de tiempo de los dos experimentos; el paso a paso y la reconciliación por producto, bajo demanda.
 - **03 Spark** («¿Cómo convertimos datos crudos en información?»): las capas bronze → silver → gold, dos hallazgos (spread contra volatilidad; Q3 con su alcance) y Q1–Q5 en pestañas.
 - **04 Trazabilidad** («¿Podemos seguir un evento de punta a punta?»): el recorrido de la operación verificada, de Coinbase a dos métricas de Spark, y un explorador para otros eventos.
 
-La cabecera distingue **EN VIVO**, **CONECTADO · <señal que falta>** y **GRABADO**. Sin `.env`, todo es histórico salvo el sondeo TCP de los nodos; en modo grabado no se toca la red. Cada frase con cifras se deriva de `results/` y `evidence/` (`dashboard/claims.py`). Detalles, fuentes, presupuestos de latencia y límites: [`docs/DASHBOARD.md`](docs/DASHBOARD.md). Narrativa de 3–5 min, respaldo y lista de ensayo: [`docs/DEMO_DASHBOARD.md`](docs/DEMO_DASHBOARD.md).
+La cabecera distingue **EN VIVO**, **CONECTADO · <señal que falta>** y **GRABADO**. Sin `.env`, todo es histórico salvo el sondeo TCP de los nodos; en modo grabado no se toca la red. Cada frase con cifras se deriva de `results/` y `evidence/` (`dashboard/claims.py`). Detalles, fuentes, presupuestos de latencia y límites: [`docs/DASHBOARD.md`](docs/DASHBOARD.md). Narrativa de 3–5 min, respaldo y lista de ensayo: [`docs/DEMO_DASHBOARD.md`](docs/DEMO_DASHBOARD.md). Desde el 2026-12-17 hay un selector de corrida: la captura de 12 min del 23 nov, una captura de 1 h del 17 dic (`collect-20261217T170221Z`, 141 828 tickers, reconcile 141 827/141 827) y una grabación de 2 min hecha desde el tablero; cada una con su bundle de Spark en `runs/` (ver `docs/VERIFICATION.md` §11h).
 
 ![Tablero en modo grabado, página 02 Resiliencia (captura del 2026-12-15)](docs/img/dashboard_v3_resiliencia.png)
 

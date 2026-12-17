@@ -2,7 +2,63 @@
 
 Instrucciones del tablero, separadas de la presentación aceptada (`docs/coinbase_monitor.pptx` y `docs/GUION.md` no cambian). Detalle técnico: `docs/DASHBOARD.md`.
 
-**Regla de la demo:** se presenta en **modo grabado**. Lo vivo es un extra que se muestra solo si la revisión previa lo confirma esa misma mañana. Todo lo grabado es evidencia del 2026-11-23 y la pantalla lo dice; nunca se presenta como actual.
+**Regla de la demo:** se abre con la **captura de 1 h del 17 dic** en modo grabado. La grabación en vivo es un extra de 2 min que solo se hace si `revisar --vivo` lo confirma esa mañana; si algo falla, se sigue con lo grabado sin perder nada. Lo grabado es evidencia con fecha y la pantalla lo dice; nunca se presenta como actual.
+
+## Demo del 18 dic: captura de 1 h y grabación en vivo
+
+### 1. Abrir el tablero con la captura de 1 h
+
+```bash
+bash scripts/dashboard.sh revisar                                   # «el modo grabado está listo» (2 AVISO de trazas son normales)
+bash scripts/dashboard.sh grabar --corrida collect-20261217T170221Z # vivo + control de grabación, abre en la captura de 1 h
+# sin clúster o sin red:
+bash scripts/dashboard.sh --corrida collect-20261217T170221Z        # grabado puro, misma corrida
+```
+
+Abrir http://localhost:8501. El selector de arriba a la derecha dice «Captura de 1 h · 17 dic 2026»; desde ahí se cambia a la del 23 nov (la de las diapositivas) o a la de 2 min grabada desde el tablero. Mercado, Spark y Trazabilidad siguen la corrida elegida; Resiliencia siempre muestra el experimento histórico del 23 nov.
+
+### 2. Correlación, volatilidad, liquidez y tendencias (03 Spark, ≈90 s)
+
+Una pregunta a la vez con la barra numerada; cada una tiene una gráfica, una conclusión que sale del CSV de Spark y la metodología en «Metodología y fuente».
+
+- **1 · Correlación** (abre sola): «Los cinco activos se movieron juntos en esta hora: todas las correlaciones de retornos de 10 s son positivas, de 0.68 a 0.83. BTC–ETH es el par más alto (0.83, con 367 barras); XRP–DOGE, el más bajo (0.68, 193 barras, porque DOGE cotiza poco).» Opcional: «Por frecuencia» (30 s y 60 s cambian poco el orden) o «Móvil» (la correlación de 5 min no es constante).
+- **2 · Volatilidad**: «DOGE varió más entre barras (7.7 bps de σ) y BTC menos (4.5 bps). La σ móvil muestra que los primeros 10 minutos fueron los más agitados.» La anualizada es solo ilustrativa.
+- **3 · Rendimiento**: «Base 100: SOL terminó en 101.2 y ETH en 100.3; la peor caída desde un pico fue de ETH, −1.03 %.»
+- **4 · Liquidez**: «El spread mediano de BTC es 0.05 bps; el de DOGE, 6.3 bps.» No afirmar una relación con la volatilidad: son cinco activos.
+- **6 · Tendencias** (y 5 si hay tiempo): cruces SMA 6/18 por activo; en abruptos, 11 de 1 562 retornos evaluados pasaron |z| > 3, y la página dice cuántos no se evaluaron.
+
+Cerrar: «Todo esto lo calcula Spark desde Cassandra con la corrida elegida explícitamente; el tablero solo lee los CSV.»
+
+### 3. Iniciar una grabación de 2 min frente al profesor (01 Mercado, ≈30 s + espera)
+
+Solo con el tablero en modo `grabar` y la cabecera en EN VIVO o CONECTADO (si dice GRABADO, saltar al paso 5).
+
+1. En la franja «Grabación», elegir **2 min** y pulsar **Grabar** → **Iniciar**. Arranca `cb collect` real como proceso aparte, en su propia sesión (`start_new_session`); que siga si el tablero se cae está diseñado, pero no se probó con un colector real.
+2. Mientras graba (≈2 min), seguir con Spark o Trazabilidad; volver a Mercado cuando convenga.
+
+### 4. Mostrar la ingesta viva en Cassandra (01 Mercado)
+
+- La franja dice **GRABANDO**, con el avance m:ss / 2:00 y **recibidos · escritos · pendientes** leídos de `collector_status` (nunca inventados). La cabecera pasa a **EN VIVO** y las tarjetas de precio citan la corrida nueva.
+- «Grabar» queda deshabilitado: no se pueden lanzar dos colectores.
+- Al terminar: **COMPLETADA** con los totales finales (en el ensayo: 4 208 recibidos = 4 208 escritos, 0 pendientes) y el comando para procesarla: `bash scripts/process_run.sh <run_id>` (reconcile → Spark → manifiesto, ≈5 min; no se corre en clase). Aparecerá en el selector cuando su manifiesto esté listo.
+
+### 5. Si la red o Cassandra fallan
+
+- La cabecera nunca dice EN VIVO sin las tres señales; con fallas pasa a CONECTADO · … o GRABADO y la franja de grabación se deshabilita con su motivo.
+- Abrir la barra lateral (`»`) y activar **Forzar modo grabado**, o relanzar `bash scripts/dashboard.sh --corrida collect-20261217T170221Z`. Todo el paso 2 funciona igual sin red ni Cassandra (`evidence/recording_analytics_20261217/offline_out.txt`).
+- Para la ingesta: la grabación real de 2 min de ayer está en el selector («Grabación de 2 min desde el tablero») y sus capturas en `evidence/recording_analytics_20261217/live_recording/` (05: GRABANDO; 12: COMPLETADA).
+- Una grabación que falle se muestra como **FALLÓ** con el motivo saneado. Una completada queda en `data/journal/<run_id>` y en Cassandra aunque se cierre el tablero.
+
+### Lista de ensayo (adicional)
+
+- [ ] `bash scripts/dashboard.sh revisar` y `revisar --vivo` la mañana de la demo.
+- [ ] Con `grabar --corrida collect-20261217T170221Z`: el selector abre en la de 1 h y las 7 preguntas de Spark cargan sin «no disponible».
+- [ ] Ensayar una grabación de 2 min completa (deja una corrida más en Cassandra con su `run_id`; Spark siempre filtra por corrida). No lanzar una si ya hay otra activa.
+- [ ] Cronometrar: Mercado + grabación ≈1 min, Spark ≈1½ min, Resiliencia ≈1 min, Trazabilidad ≈45 s.
+
+## Guion anterior (captura del 23 nov)
+
+Sigue válido para Mercado, Resiliencia y Trazabilidad con esa corrida en el selector. La página 03 Spark cambió el 2026-12-17: en lugar de «Los dos hallazgos» y la parada opcional 4, usar el paso 2 de arriba (con la corrida del 23 nov dice sus propias cifras).
 
 ## Antes de entrar al salón (5 min)
 

@@ -1,8 +1,22 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-12-15, al cerrar el rediseño de presentación del tablero. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-12-17, al cerrar la captura de 1 h, la grabación desde el tablero y la analítica restaurada. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
+- **Captura de 1 h, grabación desde el tablero y analítica restaurada: hecho y verificado. Rama `feat/recording-analytics` desde `9169138` (hasta `53bb9f9`, más un commit final de documentación). Sin publicar ni PR.**
+  - Captura `collect-20261217T170221Z` (17:02–18:03Z): 3600.1 s monotónicos (los eventos de Coinbase cubren 61 min 20 s; L15). 141 828 válidos = escritos a LOCAL_QUORUM, 0 pendientes, 1 reconexión. Reconcile 141 827/141 827, sin replay. Bundle en `runs/collect-20261217T170221Z/` (Q1–Q5, x1–x6, TRACE.md sin la sección 0); lago en `data/runs/…/lake`.
+  - Grabación real de 2 min desde el tablero, `collect-20261217T192618Z`: 4 208 = 4 208, reconcile coincide, sin traza (ventana corta).
+  - Nuevos: `dashboard/runs.py` (manifiestos con sha256 + selector por sesión), `dashboard/recording.py` + `src/coinbase_pipeline/recording.py` (grabación opt-in, candado, fases), `spark_jobs/analytics_extra.py` (x1–x6), `scripts/build_manifest.py`, `scripts/process_run.sh`, y `cb collect --run-id` (no reutiliza una corrida existente). Lanzador: `bash scripts/dashboard.sh [grabado|vivo|grabar|revisar] [--corrida <run_id>]`.
+  - La página 03 Spark muestra una pregunta a la vez (1 Correlación … 7 Capas). Las conclusiones salen de `claims.py`, con pruebas de concordancia contra los CSV.
+  - Pruebas: suite por omisión 882 passed, 2 skipped, 7 deselected. En el contenedor, `tests/spark/test_analytics_extra.py` da 6 OK. `revisar`: «listo» con 2 avisos (trazas). Matriz: `docs/VERIFICATION.md` §11h. Evidencia: `evidence/recording_analytics_20261217/` (README, `final/` con 37 capturas, `live_recording/`, `offline_out.txt`). Guía: `docs/DEMO_DASHBOARD.md` §«Demo del 18 dic».
+  - Incidentes: un servidor de capturas leyó el clúster del proyecto, sin escribir (L17). El commit `a1b9f3a` dejó 18 pruebas en rojo hasta `53bb9f9` (L18).
+  - Abierto:
+    - STALE, falla y candado viejo solo se probaron con dobles; no se probó que la grabación siga si el tablero muere.
+    - No hay botón de detener (el colector no maneja SIGTERM).
+    - Los Q1–Q5 no llevan `ingest_run_id` (`analytics.py` no cambió); el manifiesto los ata por lago y ventana.
+    - La traza nueva no tiene la sección 0.
+    - `evidence/dashboard_redesign_20261215/shots.py` ya no captura bien `analitica` (no se tocó).
+    - `presentation/` y el deck siguen con las cifras del 23 nov.
 - **Rediseño de presentación del tablero: hecho y verificado; rama `feat/dashboard-presentation-design` desde `06cdc17` (commits `87179e5`, `40aad39`, `65aa377`, `24a651e` y uno final de correcciones de documentación y modos vivos), sin publicar ni PR.**
   - Cada página responde una pregunta; lo principal cabe en 1920×1080 (borde 972/987/1025/722 px en grabado forzado); lo técnico en expansores. Navegación arriba numerada, barra lateral colapsada (chevron `»`), identidad del deck (fondo #0B0C0F, bermellón = falla/pendiente, Source Serif/Sans/Code).
   - Nuevos: `dashboard/visuals.py` (SVG puros: `journey_svg`, `layers_svg`), `tests/dashboard/test_visuals.py`; frases con cifras en `claims.py` (`market_answer`, `scenario_cards`, `trace_stations`, `layer_cards`, `spark_answer`…), llamadas también desde `preflight`.
@@ -78,7 +92,7 @@ Actualizado: 2026-12-15, al cerrar el rediseño de presentación del tablero. Es
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Usuario: revisar el rediseño (`evidence/dashboard_redesign_20261215/comparacion_*.png`, `docs/img/dashboard_v3_*.png`) y decidir si se publica la rama `feat/dashboard-presentation-design` (no se hizo push ni PR).
-2. Usuario: pasar `docs/review/demo_reliability_brief.md` §«Residuos de C01–C03» a Codex (solo lectura) si aún se quiere esa verificación.
-3. Equipo: decidir si se hace un reinicio escalonado del clúster académico antes de la demo (L14); no se ejecutó.
-4. Ambos: dos ensayos cronometrados de la narrativa nueva (meta 3½ min ± 20 s dentro de los 11 min) con la lista de `docs/DEMO_DASHBOARD.md`; respaldo `data/render/deck.pdf`.
+1. Usuario: revisar la rama `feat/recording-analytics` (capturas `evidence/recording_analytics_20261217/final/`, guía `docs/DEMO_DASHBOARD.md` §«Demo del 18 dic») y decidir si se fusiona con `feat/dashboard-presentation-design` / `main` (no se hizo push ni PR).
+2. Mañana antes de la demo: `bash scripts/dashboard.sh revisar` y `revisar --vivo`; arrancar `bash scripts/dashboard.sh grabar --corrida collect-20261217T170221Z`; ensayar una grabación de 2 min.
+3. Equipo: decidir si se hace un reinicio escalonado del clúster antes de la demo (L14); no se ejecutó.
+4. Opcional: pasar `docs/review/demo_reliability_brief.md` §«Residuos de C01–C03» a Codex.

@@ -1,0 +1,20 @@
+# Modo grabado sin red desde un clon limpio de 53bb9f9 (sin .env ni data/), 2026-12-17
+# servidor: CB_DASHBOARD_RECORDED=1, sitecustomize de auditoría (evidence/dashboard_redesign_20261215/audit_hook_sitecustomize.py), uv --offline
+# navegador: evidence/dashboard_redesign_20261215/offline_browse.py (aborta todo lo que no sea 127.0.0.1)
+
+== corrida: default
+eventos de auditoría: 4670
+socket.connect: 0
+socket.bind: socket.bind	('127.0.0.1', 8661) 
+aperturas bajo el directorio original (/home/fvillalobos/itam/bases-no-relacionales/coinbase_project): 0
+
+== corrida: collect-20261217T170221Z
+eventos de auditoría: 2270
+socket.connect: 0
+socket.bind: socket.bind	('127.0.0.1', 8662) 
+aperturas bajo el directorio original (/home/fvillalobos/itam/bases-no-relacionales/coinbase_project): 0
+
+== navegador (las dos corridas): 4 vistas en GRABADO, 0 «no disponible», sin Traceback, 0 peticiones fuera de loopback bloqueadas, fuentes Source Serif / Sans / Code Pro.
+   Corrida por omisión: 1 petición fallida (127.0.0.1/static/js/PlotlyChart…js), cancelada al navegar; el arnés exige trazas Plotly dibujadas en cada vista y pasó.
+   «trace verified: False» en la corrida de 1 h: el arnés busca el trade_id del 23 nov (1144508450); esa corrida traza 1191506581 con su sello VERIFICADO (final/collect-20261217T170221Z_traza.png).
+   En el clon no hay data/: la estación Diario y el explorador de trazas degradan a «no disponible» con motivo, como antes.

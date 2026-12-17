@@ -31,7 +31,8 @@ docker compose up -d --wait                     # clúster Cassandra académico 
 uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test   # escriben: solo clúster desechable (nunca `docker compose -f compose.test.yaml` a mano)
 uv run --group dashboard pytest -m live_readonly   # lee el clúster académico, nunca escribe
 uv run cb --help                                # probe, setup-db, collect, replay, reconcile, ...
-bash scripts/dashboard.sh [vivo|revisar]        # tablero en 127.0.0.1:8501; grabado por omisión (docs/DEMO_DASHBOARD.md)
+bash scripts/dashboard.sh [vivo|grabar|revisar] [--corrida <run_id>]   # tablero en 127.0.0.1:8501; grabado por omisión; `grabar` lanza cb collect real (docs/DASHBOARD.md)
+bash scripts/process_run.sh <run_id>             # reconcile → Spark (--ingest-run-id) → runs/<run_id>/ con manifiesto; sin colector vivo
 ```
 
 ## Documentación detallada

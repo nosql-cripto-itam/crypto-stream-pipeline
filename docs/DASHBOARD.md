@@ -1,6 +1,6 @@
 # Tablero de demostración: Monitor de mercado cripto
 
-Interfaz local de **solo lectura** para presentar el pipeline en clase. Es un complemento: no cambia el esquema, el colector, Spark, `evidence/`, `results/` ni la presentación. Guion de la demo, respaldo y ensayo: `docs/DEMO_DASHBOARD.md`.
+Interfaz local para presentar el pipeline en clase: de **solo lectura** por omisión; solo el modo `grabar` (opt-in) puede lanzar una grabación real con `cb collect`. Es un complemento: no cambia el esquema, el colector, Spark, `evidence/`, `results/` ni la presentación. Guion de la demo, respaldo y ensayo: `docs/DEMO_DASHBOARD.md`.
 
 ## Arranque
 
@@ -9,6 +9,8 @@ bash scripts/dashboard.sh                # modo grabado (por omisión): no toca 
 bash scripts/dashboard.sh vivo           # intenta Cassandra con cb_monitor / cb_analytics de .env
 bash scripts/dashboard.sh revisar        # revisión previa del modo grabado (no arranca nada)
 bash scripts/dashboard.sh revisar --vivo # además, una observación de solo lectura del clúster
+bash scripts/dashboard.sh grabar         # como vivo + control de grabación en Mercado (CB_DASHBOARD_RECORDING=1)
+bash scripts/dashboard.sh [modo] --corrida collect-20261217T170221Z   # abre cada sesión en esa corrida
 ```
 
 - Abrir **http://localhost:8501**. El servidor escucha solo en `127.0.0.1` (`.streamlit/config.toml`). Desde el navegador de Windows, WSL reenvía `localhost` (comprobado a mano con `Invoke-WebRequest` el 2026-11-24; no hay salida versionada).
@@ -31,6 +33,20 @@ La regla vive en `dashboard/data.py` (`classify_freshness`, `overall_mode`) y `d
 Una observación por ciclo: cada página dibuja primero `shell.page_top`, un único fragmento que cada 5 s observa una vez y comparte esa foto y esa hora de decisión entre la cabecera y los paneles vivos (atributo `data-cycle` en ambos). El resto de la página lee la misma observación guardada en la sesión del navegador. La lectura de ticks recientes tiene un plazo de 2 s de punta a punta; si se agota, solo la gráfica se degrada.
 
 Las cifras con texto (por ejemplo «960 pendientes → 0 tras replay» o «BTC–ETH es el par más correlacionado») se arman en `dashboard/claims.py` desde `results/` y `evidence/`; una igualdad solo se afirma si los datos la cumplen (`tests/dashboard/test_claims.py`).
+
+## Grabaciones y selector de corrida (2026-12-17)
+
+- Cada corrida procesada tiene un bundle versionado en `runs/<run_id>/` (`results/` de Spark, `TRACE.md` si existe, informe del colector, `reconcile.json`) y un `manifest.json` con status, ventana, conteos, rutas y el sha256 de cada archivo. `scripts/build_manifest.py` lo escribe al final y `dashboard/runs.py` solo ofrece corridas `ready` cuyos hashes, `run_id`, lago, ventana gold, reconciliación y extras coinciden; lo demás se omite con su motivo (`revisar` lo lista).
+- La corrida del 23 nov conserva sus rutas (`results/`, `docs/TRACE.md`, `evidence/`) y es la de por omisión; sus extras están en `runs/collect-20261123T184518Z/extra/`.
+- El selector (arriba a la derecha) vive en la sesión del navegador; todas las cachés llevan la clave del bundle, así que dos pestañas con corridas distintas no comparten datos. Mercado, Spark y Trazabilidad siguen la corrida elegida; Resiliencia siempre muestra su experimento histórico.
+- Procesar una corrida nueva: `bash scripts/process_run.sh <run_id>` (sin colector vivo; marca el manifiesto `processing`, reconcilia y reenvía con replay solo si falta algo, corre `etl.py --ingest-run-id`, `analytics.py`, `analytics_extra.py` y `trace.py` en el contenedor Spark y escribe el manifiesto al final). Spark nunca se ejecuta desde el tablero.
+
+## Grabación desde el tablero (solo `grabar`)
+
+- Franja compacta en 01 Mercado: duración 2/5/15/60 min, «Grabar» → confirmación «Iniciar». Fases: Iniciando, Grabando, Sin estado reciente (proceso vivo, `collector_status` viejo), Terminando, Completada (30 min en pantalla) y Falló. Recibidos · escritos · pendientes salen de `collector_status` de esa corrida con ≤15 s; si no, «sin dato».
+- `dashboard/recording.py` decide (candado `data/recordings/active.lock` con `O_EXCL`, `threading.Lock` + `fcntl.flock`, escaneo de `/proc`, `collector_status` <30 s bloquea, sin foto viva no arranca); `src/coinbase_pipeline/recording.py` lanza `python -m coinbase_pipeline.recording --minutes N --run-id <id>` con lista de argumentos fija, sin shell, en su propia sesión, y escribe `state.json` en `finally`. Solo el hijo carga las credenciales de ingesta; registro y errores se sanean.
+- No hay botón de detener: el colector no maneja SIGTERM y no se puede verificar el vaciado del diario.
+- Verificación: `docs/VERIFICATION.md` §11h y `evidence/recording_analytics_20261217/`.
 
 ## Vistas
 
