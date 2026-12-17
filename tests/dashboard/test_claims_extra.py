@@ -131,10 +131,17 @@ def test_vol_answer_and_insufficient():
     q1 = pd.DataFrame({"product_id": P3, "n_returns": [72, 72, 9],
                        "std_10s": [0.0002, 0.0003, 0.0005]})  # fmt: skip
     text = claims.vol_answer(q1)
-    assert "DOGE (σ = 5.00 bps, n = 9, pocos datos) tuvo la mayor" in text
+    # DOGE (n = 9 < MIN_N) no compite aunque tenga la sigma mayor: se dice que quedó fuera.
+    assert "ETH (σ = 3.00 bps, n = 72) tuvo la mayor" in text
     assert "BTC (σ = 2.00 bps, n = 72) la menor" in text
+    assert text.endswith("menos de 20 retornos: DOGE (n = 9).")
     one = q1.assign(std_10s=[0.0002, None, None])
     assert claims.INSUFFICIENT in claims.vol_answer(one)
+    # Todos bajo el mínimo (la grabación de 2 min): no se nombra mayor ni menor.
+    thin = q1.assign(n_returns=[12, 12, 3])
+    text = claims.vol_answer(thin)
+    assert text.startswith("Datos insuficientes") and "(máximo n = 12)" in text
+    assert "DOGE" not in text and "tuvo la mayor" not in text
 
 
 def test_activity_answer_says_messages_not_volume():
@@ -250,10 +257,13 @@ def test_corr_answer_numbers_are_the_csv_cells(bundle):
         for b in order[i + 1 :]
         if int(n_rows[a][b]) >= claims.MIN_N
     ]
-    hi, lo = max(pairs, key=lambda p: p[2]), min(pairs, key=lambda p: p[2])
     corr = data.load_csv("q2_correlation.csv", bundle).set_index("product_id")
     pair_n = data.load_csv("q2_pair_n.csv", bundle).set_index("product_id")
     text = claims.corr_answer(corr, pair_n)
+    if len(pairs) < 2:  # captura corta: la frase dice «insuficientes» y no nombra pares
+        assert text.startswith("Datos insuficientes") and "ρ =" not in text
+        return
+    hi, lo = max(pairs, key=lambda p: p[2]), min(pairs, key=lambda p: p[2])
     for a, b, rho, n in (hi, lo):
         assert f"{claims.pair_label(a, b)} (ρ = {rho:.2f}, n = {claims.fmt_int(n)})" in text
 

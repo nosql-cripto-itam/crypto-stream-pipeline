@@ -7,6 +7,11 @@
 #                                        # una grabación de 2/5/15/60 min (CB_DASHBOARD_RECORDING=1)
 #   bash scripts/dashboard.sh revisar    # revisión previa del modo grabado (no arranca nada)
 #   bash scripts/dashboard.sh revisar --vivo   # además, una observación de solo lectura
+#   bash scripts/dashboard.sh [grabado|vivo|grabar] --corrida <run_id>
+#                                        # cada sesión nueva abre en esa corrida (CB_DASHBOARD_RUN);
+#                                        # si no está entre las válidas, abre la de por omisión y
+#                                        # lo avisa. Después manda el selector de corrida.
+#                                        # Con `revisar --corrida <run_id>`, revisa que sea válida.
 #
 # `grabar` es lo único que escribe: el tablero lanza `python -m coinbase_pipeline.recording`
 # (= `cb collect --seconds N --run-id ...`, rol de ingesta de .env) en su propia sesión, con
@@ -23,6 +28,28 @@ mode="grabado"
 case "${1:-}" in
   grabado|vivo|grabar|revisar) mode="$1"; shift ;;
 esac
+
+# `--corrida <run_id>` (en cualquier posición) se exporta como CB_DASHBOARD_RUN y no llega a
+# Streamlit. Sin la opción, vale un CB_DASHBOARD_RUN ya puesto en el entorno (la opción gana).
+corrida=""
+rest=()
+while (( $# )); do
+  case "$1" in
+    --corrida)
+      if (( $# < 2 )) || [[ -z "$2" || "$2" == --* ]]; then
+        echo "dashboard.sh: --corrida necesita un run_id (p. ej. collect-20261217T170221Z)" >&2
+        exit 2
+      fi
+      corrida="$2"; shift 2 ;;
+    --corrida=?*) corrida="${1#--corrida=}"; shift ;;
+    --corrida=)
+      echo "dashboard.sh: --corrida necesita un run_id (p. ej. collect-20261217T170221Z)" >&2
+      exit 2 ;;
+    *) rest+=("$1"); shift ;;
+  esac
+done
+set -- ${rest[@]+"${rest[@]}"}
+export CB_DASHBOARD_RUN="${corrida:-${CB_DASHBOARD_RUN:-}}"
 
 run() { exec env -u PYTHONPATH uv run --locked --group dashboard "$@"; }
 

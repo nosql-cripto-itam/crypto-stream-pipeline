@@ -51,7 +51,7 @@ PROC = Path("/proc")
 ENV_FLAG = "CB_DASHBOARD_RECORDING"
 # collector_status más nuevo que esto: hay (o hubo hace nada) un colector escribiendo.
 STATUS_BUSY_S = 30.0
-# Mientras debería grabar, una fila de esta corrida más vieja que esto es una falla.
+# Mientras graba, una fila de esta corrida más vieja que esto es «sin estado reciente» (STALE).
 STATUS_STALE_S = 60.0
 # Un candado sin pid (entre su creación y el Popen) cuenta como activo durante este margen.
 LOCK_GRACE_S = 30.0
@@ -70,6 +70,10 @@ class Phase(StrEnum):
     STARTING = "starting"
     RECORDING = "recording"
     FINISHING = "finishing"
+    # Proceso vivo, pero la fila de collector_status de su corrida dejó de actualizarse (o no
+    # trae marca legible). No es terminal: puede volver a RECORDING o terminar en DONE; FAILED
+    # queda para `state.phase == "failed"` o para un proceso muerto sin estado terminal.
+    STALE = "stale"
     DONE = "done"
     FAILED = "failed"
 
@@ -114,6 +118,16 @@ def enabled() -> bool:
     return os.environ.get(ENV_FLAG) == "1"
 
 
+# Las carpetas se resuelven al llamar, no al definir la función: así reasignar `CONTROL_DIR` o
+# `PROC` del módulo (pruebas, arnés de capturas) redirige también a quien llama sin argumentos.
+def _control(control_dir: Path | None) -> Path:
+    return CONTROL_DIR if control_dir is None else control_dir
+
+
+def _proc(proc_root: Path | None) -> Path:
+    return PROC if proc_root is None else proc_root
+
+
 def _argv(pid: int, proc_root: Path) -> list[str] | None:
     try:
         raw = (proc_root / str(pid) / "cmdline").read_bytes()
@@ -144,8 +158,9 @@ def _is_collector(argv: list[str]) -> bool:
     return False
 
 
-def active_collectors(proc_root: Path = PROC) -> list[Collector]:
+def active_collectors(proc_root: Path | None = None) -> list[Collector]:
     """Procesos vivos de `cb collect` o del envoltorio de grabación, excluyendo a este proceso."""
+    proc_root = _proc(proc_root)
     found = []
     try:
         entries = list(proc_root.iterdir())
@@ -178,19 +193,19 @@ def _alive(pid: int | None, proc_root: Path, expected: list[str] | None = None) 
 # ---------------------------------------------------------------------------------------------
 
 
-def lock_path(control_dir: Path = CONTROL_DIR) -> Path:
-    return control_dir / LOCK_NAME
+def lock_path(control_dir: Path | None = None) -> Path:
+    return _control(control_dir) / LOCK_NAME
 
 
-def state_path(run_id: str, control_dir: Path = CONTROL_DIR) -> Path:
-    return control_dir / f"{run_id}.state.json"
+def state_path(run_id: str, control_dir: Path | None = None) -> Path:
+    return _control(control_dir) / f"{run_id}.state.json"
 
 
-def log_path(run_id: str, control_dir: Path = CONTROL_DIR) -> Path:
-    return control_dir / f"{run_id}.log"
+def log_path(run_id: str, control_dir: Path | None = None) -> Path:
+    return _control(control_dir) / f"{run_id}.log"
 
 
-def command(minutes: int, run_id: str, control_dir: Path = CONTROL_DIR) -> list[str]:
+def command(minutes: int, run_id: str, control_dir: Path | None = None) -> list[str]:
     """Lista de argumentos fija del hijo; también es la línea de órdenes que identifica al candado."""
     return [
         sys.executable,
@@ -232,7 +247,7 @@ def read_lock(lock: Path) -> dict | None:
     return read_json(lock)
 
 
-def lock_is_stale(lock: Path, now: datetime, proc_root: Path = PROC) -> bool:
+def lock_is_stale(lock: Path, now: datetime, proc_root: Path | None = None) -> bool:
     """¿El candado ya no protege nada? (pid inexistente, zombi o con otra línea de órdenes).
 
     Sin pid (aún no hay Popen) o ilegible (se está escribiendo), vale como activo durante
@@ -250,7 +265,7 @@ def lock_is_stale(lock: Path, now: datetime, proc_root: Path = PROC) -> bool:
         started = _parse_time(data.get("started_at"))
         return started is None or (as_utc(now) - started).total_seconds() > LOCK_GRACE_S
     expected = data.get("cmdline")
-    return not _alive(pid, proc_root, expected if isinstance(expected, list) else None)
+    return not _alive(pid, _proc(proc_root), expected if isinstance(expected, list) else None)
 
 
 @contextmanager
@@ -317,17 +332,20 @@ def start(
     *,
     now: datetime | None = None,
     popen: Callable[..., Any] | None = None,
-    proc_root: Path = PROC,
-    control_dir: Path = CONTROL_DIR,
+    proc_root: Path | None = None,
+    control_dir: Path | None = None,
+    root: Path | None = None,
 ) -> StartResult:
     """Lanza una grabación de `minutes` minutos si se cumplen todas las condiciones.
 
     `status_row` es la fila más reciente de `collector_status` (None si la tabla está vacía) y
     `status_ok` dice si la foto viva del rol monitor se pudo leer; sin ella no se arranca.
     `popen` solo se sustituye en pruebas (None = el de la biblioteca estándar); el lanzamiento real
-    lo hace `coinbase_pipeline.recording.launch`.
+    lo hace `coinbase_pipeline.recording.launch`. `root` (directorio de trabajo del hijo, donde
+    quedan su diario y su evidencia) solo se sustituye en pruebas.
     """
     now = as_utc(now or datetime.now(UTC))
+    proc_root, control_dir = _proc(proc_root), _control(control_dir)
     if not enabled():
         return StartResult(
             False, f"La grabación desde el tablero está deshabilitada ({ENV_FLAG}=1)."
@@ -339,7 +357,9 @@ def start(
     with _start_guard(control_dir) as guarded:
         if not guarded:
             return StartResult(False, "Otro arranque de grabación está en curso; intenta de nuevo.")
-        return _start_guarded(minutes, status_row, status_ok, now, popen, proc_root, control_dir)
+        return _start_guarded(
+            minutes, status_row, status_ok, now, popen, proc_root, control_dir, root or ROOT
+        )
 
 
 def _start_guarded(
@@ -350,6 +370,7 @@ def _start_guarded(
     popen: Callable[..., Any] | None,
     proc_root: Path,
     control_dir: Path,
+    root: Path,
 ) -> StartResult:
     collectors = active_collectors(proc_root)
     if collectors:
@@ -387,8 +408,21 @@ def _start_guarded(
     if state_path(run_id, control_dir).exists() or log_path(run_id, control_dir).exists():
         release_lock(lock, run_id)
         return StartResult(False, f"Ya existe una grabación {run_id}; intenta en un segundo.")
+    # El reloj de pared de WSL2 puede repetir un segundo (L15): si ese run_id ya tiene diario o
+    # evidencia, el hijo se anexaría a esa corrida. `cb collect --run-id` también lo rechaza; aquí
+    # se evita lanzar un proceso que solo fallaría.
+    stamp = run_id.removeprefix("collect-")
+    taken = [
+        p
+        for p in (root / "data" / "journal" / run_id, root / "evidence" / f"collect_{stamp}.json")
+        if p.exists()
+    ]
+    if taken:
+        release_lock(lock, run_id)
+        shown = ", ".join(p.relative_to(root).as_posix() for p in taken)
+        return StartResult(False, f"{run_id} ya tiene datos ({shown}); intenta en un segundo.")
     try:
-        child = launch(argv, cwd=ROOT, log_path=log_path(run_id, control_dir), popen=popen)
+        child = launch(argv, cwd=root, log_path=log_path(run_id, control_dir), popen=popen)
     except Exception as exc:
         release_lock(lock, run_id)
         return StartResult(False, sanitize(f"No se pudo lanzar la grabación: {exc}"))
@@ -469,8 +503,13 @@ def _assess(
         updated = _parse_time(status_row.get("updated_at"))
         age = (now - updated).total_seconds() if updated else None
         if age is None or age > STATUS_STALE_S:
-            shown = "sin marca" if age is None else f"hace {age:.0f} s"
-            return Phase.FAILED, f"collector_status de esta corrida dejó de actualizarse ({shown})."
+            # El proceso sigue vivo (se comprobó arriba): aviso, no falla.
+            shown = "sin marca legible" if age is None else f"hace {age:.0f} s"
+            return (
+                Phase.STALE,
+                f"El proceso sigue vivo, pero collector_status de esta corrida dejó de "
+                f"actualizarse ({shown}).",
+            )
         return Phase.RECORDING, "El colector está escribiendo en Cassandra."
     return Phase.STARTING, "Proceso vivo; aún no hay fila de collector_status de esta corrida."
 
@@ -491,13 +530,13 @@ def classify(
     now: datetime,
     *,
     status_ok: bool = True,
-    proc_root: Path = PROC,
+    proc_root: Path | None = None,
 ) -> Phase:
     """Fase de una grabación a partir de su estado, su candado, su fila de estado y /proc.
 
     `status_ok=False` = no se pudo leer la foto viva del rol monitor: `status_row` se ignora.
     """
-    return _assess(state, lock, status_row, now, proc_root, status_ok)[0]
+    return _assess(state, lock, status_row, now, _proc(proc_root), status_ok)[0]
 
 
 _STATE_GLOB = "collect-" + "[0-9]" * 8 + "T" + "[0-9]" * 6 + "Z.state.json"
@@ -509,30 +548,36 @@ def _latest_run_id(control_dir: Path) -> str | None:
 
 
 def current(
-    control_dir: Path = CONTROL_DIR,
+    control_dir: Path | None = None,
     now: datetime | None = None,
     status_row: Mapping[str, Any] | None = None,
     *,
     status_ok: bool = True,
-    proc_root: Path = PROC,
+    proc_root: Path | None = None,
+    status_rows: Iterable[Mapping[str, Any]] | None = None,
 ) -> RecordingView | None:
     """La grabación en curso (la del candado) o, si no hay, la más reciente; None si nunca hubo.
 
     `status_row` puede ser cualquier fila de `collector_status`: solo se usa si es de esta corrida
-    (conviene pasar `pick_status_row(filas, run_id)`).
+    (conviene pasar `pick_status_row(filas, run_id)`). Si en su lugar se pasan `status_rows` (todas
+    las filas de la foto), aquí se elige la más reciente de la corrida que resulte.
 
     La interfaz DEBE pasar `status_ok`: True si la foto viva del rol monitor se leyó (entonces
     `status_row=None` significa «aún no hay fila de esta corrida») y False si la lectura falló o no
     hay foto (entonces se ignora `status_row`, aunque sea una foto vieja en caché: ni contadores ni
-    falla por fila vieja; la fase sale solo del proceso).
+    «sin estado reciente» por fila vieja; la fase sale solo del proceso). Con la foto leída, una
+    fila vieja de esta corrida con el proceso vivo da `Phase.STALE`, nunca `Phase.FAILED`.
     """
     now = as_utc(now or datetime.now(UTC))
-    if not status_ok:
-        status_row = None
+    control_dir, proc_root = _control(control_dir), _proc(proc_root)
     lock = read_lock(lock_path(control_dir))
     run_id = (lock or {}).get("run_id") or _latest_run_id(control_dir)
     if not isinstance(run_id, str):
         return None
+    if status_rows is not None:
+        status_row = pick_status_row(status_rows, run_id)
+    if not status_ok:
+        status_row = None
     state = read_json(state_path(run_id, control_dir))
     phase, detail = _assess(state, lock, status_row, now, proc_root, status_ok)
     source = state or lock or {}

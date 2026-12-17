@@ -9,8 +9,14 @@ que se sostienen solos:
   generar el manifiesto invalida la corrida entera, no un panel), y entre ellos están todos los que
   lee el tablero (`REQUIRED_RESULTS`, el reporte, la reconciliación y la traza si la hay);
 - el `run_id` del manifiesto coincide con el de su carpeta, con `etl_summary.json["ingest_run_id"]`
-  y con `capture_report["run_id"]` (nunca se mezclan resultados de una corrida con otra);
-- la reconciliación diario contra Cassandra de esa corrida coincide.
+  y con `capture_report["run_id"]`;
+- la reconciliación es la del diario de esa corrida, coincide y bronze no tiene más filas que las
+  que ella encontró;
+- `analytics_meta.json` salió del mismo lago que el ETL, su ventana de barras cae dentro de la del
+  ETL y `bars_10s.csv` la cubre; los extras presentes tienen hash y su meta declara esta corrida.
+
+Q1–Q5 no traen run_id: un CSV de Q copiado suelto de otra corrida (sin su meta) no se detecta más
+que por el hash del manifiesto.
 
 Un manifiesto inválido se omite con un motivo legible y nunca tumba el tablero. Si ninguno es
 válido, el tablero usa `DEFAULT_BUNDLE`: las rutas históricas de siempre (`results/`,
@@ -22,11 +28,12 @@ fecha de modificación y el tamaño, así que un archivo cambiado se vuelve a le
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +42,8 @@ from dashboard import data
 ROOT = data.ROOT
 RUNS_DIR = "runs"
 MANIFEST = "manifest.json"
+# Preselección de corrida al arrancar (`dashboard.sh --corrida`); la aplica `runtime`.
+RUN_ENV = "CB_DASHBOARD_RUN"
 SCHEMA = 1
 # Lo que las vistas leen de `results/` de la corrida (Mercado, Spark, Trazabilidad). Cada uno tiene
 # que estar entre los artefactos con hash. Misma lista que `scripts/build_manifest.py` (que solo
@@ -172,6 +181,111 @@ def _read_json(path: Path, what: str) -> dict[str, Any]:
     return doc
 
 
+EXTRA_META = "analytics_extra_meta.json"
+
+
+def _naive(value: Any, what: str) -> datetime:
+    """Marca de Spark (UTC, con o sin zona) → datetime sin zona, para comparar entre archivos."""
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        raise ManifestError(f"{what} no es una fecha: {value!r}") from None
+    return moment.astimezone(data.UTC).replace(tzinfo=None) if moment.tzinfo else moment
+
+
+def _check_reconcile_is_this_run(
+    rec: dict[str, Any], etl: dict[str, Any], journal: Path, root: Path
+) -> None:
+    """La reconciliación debe ser la del diario de esta corrida, y bronze caber en lo que encontró.
+
+    `matches` solo dice que ESE diario cuadró con Cassandra; sin esto, el reconcile.json de otra
+    corrida pasaría la compuerta (lo que la ata es `journal_dir`). bronze (filas de Cassandra con
+    este ingest_run_id) y no silver, que ya descuenta duplicados y cuarentena. bronze puede ser
+    MENOR que lo encontrado y no igual: `cb reconcile` busca por clave primaria sin mirar
+    ingest_run_id, y una corrida posterior que reciba de nuevo el último ticker de esta (Coinbase
+    lo reenvía al suscribirse) reescribe esa fila con su propio ingest_run_id.
+    """
+    raw = rec.get("journal_dir")
+    if not isinstance(raw, str) or not raw:
+        raise ManifestError("reconcile sin journal_dir")
+    target = Path(raw) if Path(raw).is_absolute() else root / raw
+    if target.resolve() != journal.resolve():
+        raise ManifestError(
+            f"reconcile es del diario {raw}, no de {data.rel(journal)} (corridas mezcladas)"
+        )
+    counts = etl.get("counts") if isinstance(etl.get("counts"), dict) else {}
+    found = (rec.get("journal_unique_valid_tickers"), rec.get("found_in_cassandra"))
+    bronze = counts.get("bronze")
+    numbers = all(isinstance(v, int) and not isinstance(v, bool) for v in (*found, bronze))
+    if not numbers or found[0] != found[1] or not 0 < bronze <= found[1]:
+        raise ManifestError(
+            f"reconcile cuenta {found[0]!r} en el diario y {found[1]!r} en Cassandra, pero bronze "
+            f"tiene {bronze!r} (corridas mezcladas)"
+        )
+
+
+def _check_analytics_is_this_run(results: Path, etl: dict[str, Any]) -> None:
+    """Q1–Q5 y las barras no traen run_id: se atan a la corrida por su lago y su ventana.
+
+    `analytics_meta.json` debe venir del mismo lago que el ETL y su ventana de barras caer dentro
+    de la de eventos del ETL (con el inicio llevado al borde de su barra); `bars_10s.csv` debe
+    cubrir exactamente esa ventana. Un CSV de Q suelto copiado de otra corrida sin su meta no se
+    detecta (no hay en él nada de la corrida).
+    """
+    meta = _read_json(results / "analytics_meta.json", "analytics_meta.json")
+    if meta.get("lake") != etl.get("lake"):
+        raise ManifestError(
+            f"analytics_meta.json salió del lago {meta.get('lake')!r} y el ETL de "
+            f"{etl.get('lake')!r} (corridas mezcladas)"
+        )
+    bar_s = meta.get("bar_seconds")
+    gold = meta.get("gold_window") if isinstance(meta.get("gold_window"), dict) else {}
+    events = etl.get("event_time_window_utc")
+    if not isinstance(bar_s, int) or bar_s <= 0 or not gold or not isinstance(events, dict):
+        raise ManifestError("analytics_meta.json o etl_summary.json sin ventana o sin bar_seconds")
+    lo, hi = _naive(gold.get("min"), "gold_window.min"), _naive(gold.get("max"), "gold_window.max")
+    first = _naive(events.get("min"), "event_time_window_utc.min")
+    last = _naive(events.get("max"), "event_time_window_utc.max")
+    seconds = first.hour * 3600 + first.minute * 60 + first.second
+    floor = first.replace(microsecond=0) - timedelta(seconds=seconds % bar_s)
+    if not floor <= lo <= hi <= last:
+        raise ManifestError(
+            f"las barras de analytics_meta.json ({gold.get('min')} a {gold.get('max')}) caen fuera "
+            f"de la ventana del ETL ({events.get('min')} a {events.get('max')}) (corridas mezcladas)"
+        )
+    starts = []
+    try:
+        with (results / "bars_10s.csv").open(newline="", encoding="utf-8") as fh:
+            starts = [_naive(row["bar_start"], "bars_10s.bar_start") for row in csv.DictReader(fh)]
+    except (OSError, KeyError, csv.Error):
+        raise ManifestError("bars_10s.csv ilegible o sin bar_start") from None
+    if not starts or (min(starts), max(starts)) != (lo, hi):
+        raise ManifestError(
+            "bars_10s.csv no cubre la ventana de analytics_meta.json (corridas mezcladas)"
+        )
+
+
+def _check_extra_is_this_run(
+    extra: Path, etl: dict[str, Any], run_id: str, declared: set[Path]
+) -> None:
+    """Todo archivo de extras que el tablero leería debe tener hash y ser de esta corrida."""
+    present = [n for n in (*data.EXTRA_CSV_CONTRACT, EXTRA_META) if (extra / n).is_file()]
+    for name in present:
+        if (extra / name).resolve() not in declared:
+            raise ManifestError(f"{data.rel(extra / name)} no está entre los artifacts con hash")
+    if not present:
+        return
+    meta = _read_json(extra / EXTRA_META, EXTRA_META)
+    if meta.get("ingest_run_id") != run_id:
+        raise ManifestError(
+            f"{EXTRA_META} analizó {meta.get('ingest_run_id')!r}, no {run_id} (corridas mezcladas)"
+        )
+    if meta.get("lake") != etl.get("lake"):
+        raise ManifestError(
+            f"{EXTRA_META} salió del lago {meta.get('lake')!r} y el ETL de {etl.get('lake')!r}"
+        )
+
+
 def load_manifest(path: Path, root: Path = ROOT) -> RunBundle:
     """El bundle de un manifiesto, o `ManifestError` con el motivo por el que no se acepta."""
     doc = _read_json(path, "manifest.json")
@@ -233,6 +347,10 @@ def load_manifest(path: Path, root: Path = ROOT) -> RunBundle:
     rec = _read_json(reconcile, "reconcile")
     if rec.get("matches") is not True:
         raise ManifestError(f"la reconciliación no coincide (faltan {rec.get('missing')!r})")
+    _check_reconcile_is_this_run(rec, etl, journal, root)
+    _check_analytics_is_this_run(results, etl)
+    if extra is not None:
+        _check_extra_is_this_run(extra, etl, run_id, declared)
 
     window = doc.get("window_utc") if isinstance(doc.get("window_utc"), dict) else {}
     counts = doc.get("counts") if isinstance(doc.get("counts"), dict) else {}

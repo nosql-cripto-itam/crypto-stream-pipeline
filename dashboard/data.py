@@ -408,9 +408,27 @@ def load_csv(name: str, bundle: Any = None) -> pd.DataFrame:
     missing = [c for c in columns if c not in frame.columns]
     if missing:
         raise InvalidSource(f"{rel(path)}: faltan columnas {', '.join(missing)}")
-    if frame.empty and not may_be_empty:
+    if frame.empty and not may_be_empty and not _empty_is_a_result(name, path.parent):
         raise InvalidSource(f"{rel(path)}: sin filas")
     return frame
+
+
+def nothing_scored(results: Path) -> bool:
+    """¿Q3 no evaluó ningún retorno? (la serie de z tiene filas y ninguna trae z).
+
+    Pasa en una captura corta (2 min = 12 barras, menos que el mínimo de retornos previos): Spark
+    deja `q3_abrupt_by_product.csv` solo con encabezado. Eso es un resultado («insuficiente»), no
+    un archivo roto; con algún z en la serie, el mismo archivo vacío sí es inválido.
+    """
+    try:
+        z = pd.read_csv(results / "q3_zscore_series.csv", usecols=["z"])
+    except (OSError, ValueError):
+        return False
+    return not z.empty and not z["z"].notna().any()
+
+
+def _empty_is_a_result(name: str, results: Path) -> bool:
+    return name == "q3_abrupt_by_product.csv" and nothing_scored(results)
 
 
 def _utc_column(frame: pd.DataFrame, column: str) -> pd.DataFrame:
@@ -1025,6 +1043,18 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
+# Un received_at anterior al `time` del evento no es una medición: es el reloj del host desfasado
+# respecto al de Coinbase (en WSL2 el reloj de pared salta, LESSONS L15).
+NEGATIVE_LATENCY = "no fiable: received_at anterior al time del evento (reloj del host, L15)"
+
+
+def _latency_text(latency_ms: float | None) -> float | str | None:
+    """Latencia de recepción en ms (1 decimal), o el aviso si sale negativa; nunca un negativo."""
+    if latency_ms is None:
+        return None
+    return NEGATIVE_LATENCY if latency_ms < 0 else round(latency_ms, 1)
+
+
 def trace_event(
     product: str,
     trade_id: int,
@@ -1082,7 +1112,7 @@ def trace_event(
                 {
                     "received_at": hit.received_at,
                     "connection": hit.connection,
-                    "latencia_recepcion_ms": None if latency_ms is None else round(latency_ms, 1),
+                    "latencia_recepcion_ms": _latency_text(latency_ms),
                 },
                 raw=hit.raw,
             )

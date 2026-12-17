@@ -20,10 +20,12 @@ Con `--processing DETALLE` solo escribe `status: "processing"` (el primer paso d
 `process_run.sh`, antes de reescribir nada): el tablero deja de ofrecer la corrida hasta que el
 manifiesto final la vuelva a declarar lista.
 
-Valida que existan los archivos obligatorios, que todos hablen de la misma corrida y que la
-reconciliación diario contra Cassandra coincida. Si algo falla, escribe igual el manifiesto con
-`status: "failed"` y el motivo (el tablero lo omite y muestra por qué) y sale con 1. Escribe en un
-temporal y lo renombra (`os.replace`): un lector nunca ve un manifiesto a medias.
+Valida que existan los archivos obligatorios, que todos hablen de la misma corrida (run_id del
+ETL, del reporte y de los extras; lago y ventana de analytics; diario y conteos de la
+reconciliación) y que la reconciliación diario contra Cassandra coincida. Si algo falla, escribe
+igual el manifiesto con `status: "failed"` y el motivo (el tablero lo omite y muestra por qué) y
+sale con 1. Escribe en un temporal y lo renombra (`os.replace`): un lector nunca ve un manifiesto
+a medias.
 
 Solo biblioteca estándar; no toca Cassandra, Docker ni la red.
 """
@@ -31,12 +33,13 @@ Solo biblioteca estándar; no toca Cassandra, Docker ni la red.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import os
 import re
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -59,8 +62,10 @@ REQUIRED_RESULTS = (
     "q5_crossovers.csv",
     "q5_ma_series.csv",
 )
-# Salidas de spark_jobs/analytics_extra.py (opcionales: la corrida sirve sin ellas).
-EXTRA_GLOB = ("x*.csv", "analytics_extra_meta.json")
+# Salidas de spark_jobs/analytics_extra.py (opcionales: la corrida sirve sin ellas, pero si están,
+# su meta debe declarar esta corrida). Una prueba exige que cubran `data.EXTRA_CSV_CONTRACT`.
+EXTRA_META = "analytics_extra_meta.json"
+EXTRA_GLOB = ("x*.csv", EXTRA_META)
 
 
 def sha256(path: Path) -> str:
@@ -104,6 +109,74 @@ def _iso(value: Any) -> str | None:
 
 def _int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _naive(value: Any) -> datetime | None:
+    """Marca de Spark (UTC, con o sin zona) → datetime sin zona; None si no es fecha."""
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment.astimezone(UTC).replace(tzinfo=None) if moment.tzinfo else moment
+
+
+def _analytics_problems(results: Path, meta: dict[str, Any], etl: dict[str, Any]) -> list[str]:
+    """Mismas reglas que `dashboard/runs.py`: lago del ETL, ventana dentro, barras que la cubren."""
+    if meta.get("lake") != etl.get("lake"):
+        return [
+            f"analytics_meta.json[lake] = {meta.get('lake')!r}, el ETL leyó {etl.get('lake')!r} "
+            "(corridas mezcladas)"
+        ]
+    bar_s = meta.get("bar_seconds")
+    gold = meta.get("gold_window") if isinstance(meta.get("gold_window"), dict) else {}
+    events = etl.get("event_time_window_utc")
+    events = events if isinstance(events, dict) else {}
+    lo, hi = _naive(gold.get("min")), _naive(gold.get("max"))
+    first, last = _naive(events.get("min")), _naive(events.get("max"))
+    if not isinstance(bar_s, int) or bar_s <= 0 or None in (lo, hi, first, last):
+        return ["analytics_meta.json o etl_summary.json sin ventana o sin bar_seconds"]
+    seconds = first.hour * 3600 + first.minute * 60 + first.second
+    floor = first.replace(microsecond=0) - timedelta(seconds=seconds % bar_s)
+    if not floor <= lo <= hi <= last:
+        return [
+            f"las barras de analytics_meta.json ({gold.get('min')} a {gold.get('max')}) caen "
+            f"fuera de la ventana del ETL ({events.get('min')} a {events.get('max')}) "
+            "(corridas mezcladas)"
+        ]
+    try:
+        with (results / "bars_10s.csv").open(newline="", encoding="utf-8") as fh:
+            starts = [_naive(row["bar_start"]) for row in csv.DictReader(fh)]
+    except (OSError, KeyError, csv.Error):
+        return ["bars_10s.csv ilegible o sin bar_start"]
+    if not starts or None in starts or (min(starts), max(starts)) != (lo, hi):
+        return ["bars_10s.csv no cubre la ventana de analytics_meta.json (corridas mezcladas)"]
+    return []
+
+
+def _reconcile_problems(
+    rec: dict[str, Any], etl: dict[str, Any], journal: Path, root: Path
+) -> list[str]:
+    """La reconciliación es la del diario de esta corrida y bronze cabe en lo que encontró.
+
+    Menor o igual y no igual: `cb reconcile` busca por clave primaria sin mirar ingest_run_id, y
+    una corrida posterior que reciba otra vez el último ticker de esta reescribe esa fila.
+    """
+    raw = rec.get("journal_dir")
+    if not isinstance(raw, str) or not raw:
+        return ["reconcile sin journal_dir"]
+    target = Path(raw) if Path(raw).is_absolute() else root / raw
+    if target.resolve() != journal.resolve():
+        return [f"reconcile es del diario {raw}, no de {rel(journal, root)} (corridas mezcladas)"]
+    counts = etl.get("counts") if isinstance(etl.get("counts"), dict) else {}
+    found = (rec.get("journal_unique_valid_tickers"), rec.get("found_in_cassandra"))
+    bronze = counts.get("bronze")
+    numbers = all(isinstance(v, int) and not isinstance(v, bool) for v in (*found, bronze))
+    if not numbers or found[0] != found[1] or not 0 < bronze <= found[1]:
+        return [
+            f"reconcile cuenta {found[0]!r} en el diario y {found[1]!r} en Cassandra, pero bronze "
+            f"tiene {bronze!r} (corridas mezcladas)"
+        ]
+    return []
 
 
 def build(
@@ -186,20 +259,33 @@ def build(
         # y un manifiesto «ready» que luego se rechaza nunca aparecería en el selector.
         if found != run_id:
             problems.append(f"{what} = {found!r}, no {run_id} (corridas mezcladas)")
-    # Los metadatos de analytics no siempre traen ingest_run_id (la corrida original no); si lo
-    # traen, debe ser esta corrida.
-    metas = [results / "analytics_meta.json"]
+    # analytics_meta.json no siempre trae ingest_run_id (analytics.py no lo escribe); si lo trae,
+    # debe ser esta corrida. Q1 a Q5 se atan a la corrida por lago y ventana (abajo).
+    meta_doc = _read(results / "analytics_meta.json", [], "analytics_meta.json")
+    if meta_doc.get("ingest_run_id") not in (None, run_id):
+        problems.append(
+            f"analytics_meta.json[ingest_run_id] = {meta_doc['ingest_run_id']!r}, no {run_id}"
+        )
+    if meta_doc and etl:
+        problems += _analytics_problems(results, meta_doc, etl)
     if extra is not None:
-        metas.append(extra / "analytics_extra_meta.json")
-    for meta in metas:
-        doc = _read(meta, [], meta.name) if meta.is_file() else {}
-        if doc.get("ingest_run_id") not in (None, run_id):
-            problems.append(f"{meta.name}[ingest_run_id] = {doc['ingest_run_id']!r}, no {run_id}")
+        # Los extras sí deben declarar su corrida: analytics_extra.py siempre lo escribe.
+        extra_meta = _read(extra / EXTRA_META, problems, f"{EXTRA_META} de los extras")
+        if extra_meta and extra_meta.get("ingest_run_id") != run_id:
+            problems.append(
+                f"{EXTRA_META}[ingest_run_id] = {extra_meta.get('ingest_run_id')!r}, no {run_id}"
+            )
+        if extra_meta and etl and extra_meta.get("lake") != etl.get("lake"):
+            problems.append(
+                f"{EXTRA_META}[lake] = {extra_meta.get('lake')!r}, el ETL leyó {etl.get('lake')!r}"
+            )
     if rec and rec.get("matches") is not True:
         problems.append(
             f"la reconciliación no coincide: faltan {rec.get('missing')!r} en Cassandra "
             "(ejecuta cb replay y vuelve a reconciliar)"
         )
+    if rec and etl:
+        problems += _reconcile_problems(rec, etl, journal, root)
     if not journal.is_dir():
         notes.append(f"{rel(journal, root)} no existe en este equipo (data/ no se versiona)")
     if not lake.is_dir():

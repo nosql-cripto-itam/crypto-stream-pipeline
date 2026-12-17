@@ -43,6 +43,11 @@ def _setup_db(args: argparse.Namespace) -> int:
     return 0
 
 
+def _evidence_path(stamp: str) -> Path:
+    """Evidencia versionada de una captura (relativa al directorio de trabajo, como el diario)."""
+    return Path("evidence") / f"collect_{stamp}.json"
+
+
 def _collect(args: argparse.Namespace) -> int:
     from coinbase_pipeline.collector import run_collector
     from coinbase_pipeline.store import connect
@@ -51,6 +56,16 @@ def _collect(args: argparse.Namespace) -> int:
         # Quien lanza la corrida (el tablero) ya fijó su identidad: diario y evidencia la comparten.
         run_id = args.run_id
         stamp = run_id.removeprefix("collect-")
+        # Una identidad dada a mano puede ser la de una corrida que ya existe: se anexaría a su
+        # diario, se reescribiría su evidencia versionada y sus filas quedarían mezcladas en
+        # Cassandra bajo el mismo ingest_run_id (el filtro de Spark). Se rechaza antes de conectar.
+        taken = [
+            str(p)
+            for p in (args.out or Path("data/journal") / run_id, _evidence_path(stamp))
+            if p.exists()
+        ]
+        if taken:
+            raise SystemExit(f"{run_id} ya se usó (existe {', '.join(taken)}); elige otro run_id")
     else:
         stamp = datetime.now(UTC).strftime(_STAMP)
         run_id = f"collect-{stamp}"
@@ -68,7 +83,7 @@ def _collect(args: argparse.Namespace) -> int:
         )
     finally:
         cluster.shutdown()
-    _dump(report, Path("evidence") / f"collect_{stamp}.json")
+    _dump(report, _evidence_path(stamp))
     return 0
 
 

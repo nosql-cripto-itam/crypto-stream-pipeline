@@ -62,8 +62,43 @@ PIN_KEY = "_cb_run_pinned"
 DROPPED_KEY = "_cb_run_dropped"
 
 
+# Preselección al arrancar: `CB_DASHBOARD_RUN=<run_id>` (o `bash scripts/dashboard.sh ...
+# --corrida <run_id>`) fija la corrida de cada sesión nueva UNA vez; después manda el selector.
+RUN_ENV = runs.RUN_ENV
+RUN_ENV_APPLIED_KEY = "_cb_run_env_applied"
+
+
+def _why_unavailable(run_id: str, skipped: list[str]) -> str:
+    """El motivo de omisión del manifiesto de `run_id`, o uno genérico si no hay manifiesto."""
+    prefix = f"{run_id}: "
+    return next(
+        (s.removeprefix(prefix) for s in skipped if s.startswith(prefix)),
+        "ya no está entre las corridas válidas",
+    )
+
+
+def _preselect(store: Any, bundles: list[runs.RunBundle], skipped: list[str]) -> None:
+    """Aplica `CB_DASHBOARD_RUN` la primera vez que la sesión resuelve su corrida.
+
+    Solo si la sesión aún no eligió nada. Un run_id que no está entre las corridas válidas se
+    ignora (no se guarda) y deja el aviso de «corrida no disponible» que muestra `page_top`.
+    """
+    if store.get(RUN_ENV_APPLIED_KEY):
+        return
+    store[RUN_ENV_APPLIED_KEY] = True
+    wanted = os.environ.get(RUN_ENV, "").strip()
+    if not wanted or store.get(RUN_KEY) is not None:
+        return
+    if any(b.run_id == wanted for b in bundles):
+        store[RUN_KEY] = wanted
+        return
+    why = _why_unavailable(wanted, skipped)
+    store[DROPPED_KEY] = (wanted, f"{why}; pedida con {RUN_ENV}", runs.choose(bundles, None).run_id)
+
+
 def _resolve(store: Any) -> tuple[runs.RunBundle, list[str]]:
     bundles, skipped = run_choices()
+    _preselect(store, bundles, skipped)
     return runs.choose(bundles, store.get(RUN_KEY)), skipped
 
 
@@ -79,11 +114,7 @@ def pin_bundle(store: Any = None) -> runs.RunBundle:
     wanted = store.get(RUN_KEY)
     chosen, skipped = _resolve(store)
     if wanted is not None and wanted != chosen.run_id:
-        prefix = f"{wanted}: "
-        why = next(
-            (s.removeprefix(prefix) for s in skipped if s.startswith(prefix)),
-            "ya no está entre las corridas válidas",
-        )
+        why = _why_unavailable(wanted, skipped)
         select_run(chosen.run_id, store)
         store[DROPPED_KEY] = (wanted, why, chosen.run_id)
     store[PIN_KEY] = chosen

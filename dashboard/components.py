@@ -349,6 +349,14 @@ def style_fig(fig: go.Figure, *, height: int = 360, legend: bool = False) -> go.
 
 PLOTLY_CONFIG = {"displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"]}
 
+# Ejes de hora: HH:MM cuando las marcas van cada minuto o más (captura de 12 min o 1 h) y HH:MM:SS
+# cuando Plotly las pone cada pocos segundos (una grabación de 2 min): con «%H:%M» fijo, las marcas
+# cada 10 s se leían «19:26 19:26 19:26…».
+TIME_TICKSTOPS = [
+    dict(dtickrange=[None, 59_999], value="%H:%M:%S"),  # marcas cada minuto exacto: HH:MM
+    dict(dtickrange=[60_000, None], value="%H:%M"),
+]
+
 
 def chart(fig: go.Figure) -> None:
     st.plotly_chart(fig, width="stretch", config=PLOTLY_CONFIG)

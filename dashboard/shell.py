@@ -125,8 +125,9 @@ SELECT_KEY = "_cb_run_select"  # clave del widget; la selección de verdad es `r
 SELECTOR_BOX = "cb_run_selector"
 # El selector va fijo en la barra de navegación superior, a la derecha (antes del menú ⋮): una fila
 # propia empujaba 60 px el bloque principal y Spark se salía de 1080 px (medido: 1025 → 1084).
+# 400 px: con 300 la etiqueta «Grabación de 2 min desde el tablero · 17 dic 2026» quedaba cortada.
 _SELECTOR_CSS = f"""<style>
-.st-key-{SELECTOR_BOX} {{ position: fixed; top: 12px; right: 72px; width: 300px; z-index: 999991; }}
+.st-key-{SELECTOR_BOX} {{ position: fixed; top: 12px; right: 72px; width: 400px; z-index: 999991; }}
 </style>"""
 
 

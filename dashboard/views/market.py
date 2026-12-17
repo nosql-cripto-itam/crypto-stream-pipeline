@@ -11,7 +11,6 @@ página es exactamente la de siempre.
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
@@ -157,7 +156,9 @@ def _hero_chart(ix: pd.DataFrame, ticks: pd.DataFrame, height: int = HERO_HEIGHT
         )  # fmt: skip
     ui.style_fig(fig, height=height)
     fig.update_layout(barmode="stack", bargap=0.12, margin=dict(l=8, r=118, t=10, b=8))
-    fig.update_xaxes(tickformat="%H:%M", hoverformat="%H:%M:%S UTC", showspikes=False)
+    fig.update_xaxes(
+        tickformatstops=ui.TIME_TICKSTOPS, hoverformat="%H:%M:%S UTC", showspikes=False
+    )
     if len(ticks.index):
         # Rango ceñido a las barras: sin el relleno automático, las etiquetas finales quedan
         # pegadas a sus líneas, en el margen derecho, y no en un hueco sin datos.
@@ -515,13 +516,13 @@ def _live_panel(product: str, obs: runtime.Observation) -> None:
 
 # --- Grabación desde el tablero (solo con CB_DASHBOARD_RECORDING=1) --------------------------------
 # La lógica (candado, fases, arranque) es de `dashboard/recording.py`; aquí solo se decide qué se
-# muestra y se llama a `rec.start` / `rec.current`. Los directorios se pasan leyendo los atributos
-# del módulo en cada llamada (no los valores por omisión de la firma) para que las pruebas y el
-# arnés de capturas los dirijan a carpetas temporales.
+# muestra y se llama a `rec.start` / `rec.current`. `recording` resuelve `rec.CONTROL_DIR` y
+# `rec.PROC` al llamar (no al definir sus funciones), así que las pruebas y el arnés de capturas
+# los dirigen a carpetas temporales reasignando esos atributos.
 #
-# Lo que se muestra es una «forma» (`kind`), no directamente `rec.Phase`: además de las cinco fases
-# hay `stale` (proceso vivo, pero su fila de collector_status dejó de actualizarse: no es terminal)
-# e `idle` (nunca hubo grabación, o la última terminó hace más de TERMINAL_SHOW_S).
+# Lo que se muestra es una «forma» (`kind`): el valor de `rec.Phase` (incluida `stale`, proceso
+# vivo con su fila de collector_status vieja, que decide el backend) o `idle` (nunca hubo
+# grabación, o la última terminó hace más de TERMINAL_SHOW_S).
 
 REC_MINUTES_KEY = "cb_rec_minutes"
 REC_GO_KEY = "cb_rec_go"
@@ -530,10 +531,12 @@ REC_MSG_KEY = "_cb_rec_msg"  # motivo del último intento rechazado, se muestra 
 REC_STRIP = "cb_rec_strip"
 REC_DEFAULT_MIN = 5
 REC_EVERY_S = 3  # refresco de la franja SOLO mientras hay una grabación activa
-REC_ACTIVE = frozenset({rec.Phase.STARTING, rec.Phase.RECORDING, rec.Phase.FINISHING})
-STALE = "stale"
+REC_ACTIVE = frozenset(
+    {rec.Phase.STARTING, rec.Phase.RECORDING, rec.Phase.FINISHING, rec.Phase.STALE}
+)
+STALE = rec.Phase.STALE.value
 IDLE = "idle"
-KIND_ACTIVE = frozenset({p.value for p in REC_ACTIVE} | {STALE})
+KIND_ACTIVE = frozenset(p.value for p in REC_ACTIVE)
 KIND_TEXT = {
     rec.Phase.STARTING.value: "Iniciando",
     rec.Phase.RECORDING.value: "Grabando",
@@ -639,25 +642,11 @@ def ended_at(view: rec.RecordingView) -> datetime | None:
     return started + timedelta(minutes=view.minutes or 0)
 
 
-def shown_kind(
-    view: rec.RecordingView | None,
-    process_view: rec.RecordingView | None = None,
-    now: datetime | None = None,
-) -> str:
-    """Qué forma muestra la franja.
-
-    `process_view` es la misma grabación juzgada solo por su proceso (`status_ok=False`): si así
-    sigue activa pero con la fila de collector_status da «Falló», es una fila vieja con el proceso
-    vivo, que aún puede volver a Grabando o terminar en Completada; se muestra como `stale`.
-    """
+def shown_kind(view: rec.RecordingView | None, now: datetime | None = None) -> str:
+    """Qué forma muestra la franja: la fase del backend, o `idle` si no hay grabación o la
+    terminada ya es vieja (`TERMINAL_SHOW_S`)."""
     if view is None:
         return IDLE
-    if (
-        view.phase is rec.Phase.FAILED
-        and process_view is not None
-        and process_view.phase in REC_ACTIVE
-    ):
-        return STALE
     if view.phase in (rec.Phase.DONE, rec.Phase.FAILED):
         ended = ended_at(view)
         now = data.as_utc(now or datetime.now(UTC))
@@ -671,23 +660,11 @@ def recording_view(obs: runtime.Observation) -> tuple[rec.RecordingView | None, 
     """(la grabación en curso o la más reciente, con la fila de collector_status de SU corrida;
     la forma que muestra la franja)."""
     _, ok, _ = recording_inputs(obs)
-    # Primero sin fila: dice de qué corrida se trata y qué dice su proceso por sí solo.
-    process_view = rec.current(control_dir=rec.CONTROL_DIR, status_ok=False, proc_root=rec.PROC)
-    view = process_view
-    if process_view is not None and ok:
-        rows = (obs.snap.status or {}).get("collectors") or []
-        view = rec.current(
-            control_dir=rec.CONTROL_DIR,
-            status_row=rec.pick_status_row(rows, process_view.run_id),
-            status_ok=True,
-            proc_root=rec.PROC,
-        )
-    kind = shown_kind(view, process_view)
-    if kind == STALE:
-        # `rec.current` deja de contar el tiempo cuando la fila da falla; el proceso sigue vivo y
-        # su transcurrido es el que se mide sin la fila.
-        view = dataclasses.replace(view, elapsed_s=process_view.elapsed_s)
-    return view, kind
+    # `rec.current` elige la fila de SU corrida; sin lectura actual (`ok` False) la fase sale solo
+    # del proceso. Una fila vieja con el proceso vivo ya llega como `Phase.STALE`.
+    rows = ((obs.snap.status or {}).get("collectors") or []) if ok else []
+    view = rec.current(status_rows=rows, status_ok=ok)
+    return view, shown_kind(view)
 
 
 def strip_state(kind: str) -> str:
@@ -719,7 +696,7 @@ def start_blocked(obs: runtime.Observation, kind: str) -> str | None:
     row, _, why = recording_inputs(obs)
     if why is not None:
         return why
-    busy = rec.active_collectors(rec.PROC)
+    busy = rec.active_collectors()
     if busy:
         return f"Ya hay un colector corriendo (pid {', '.join(str(c.pid) for c in busy)})"
     age = _status_age(obs, row)
@@ -816,6 +793,7 @@ def _start_clicked(minutes: int) -> None:
         st.session_state[REC_MSG_KEY] = f"Ya hay una grabación en curso ({view.run_id})."
         return
     row, ok, _ = recording_inputs(obs)
+    # Carpetas explícitas: el arranque deja constancia de dónde escribe (las pruebas lo verifican).
     result = rec.start(minutes, row, ok, control_dir=rec.CONTROL_DIR, proc_root=rec.PROC)
     if result.ok:
         st.session_state.pop(REC_MSG_KEY, None)
@@ -949,12 +927,6 @@ def _in_selector(run_id: str) -> bool:
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]<>()#+!|~$-])")
 
 
-def _kind_detail(view: rec.RecordingView, kind: str) -> str:
-    if kind == STALE:
-        return f"El proceso sigue vivo, pero {view.detail[:1].lower()}{view.detail[1:]}"
-    return view.detail
-
-
 def _details_label(view: rec.RecordingView, kind: str) -> str:
     """«Detalles · <por qué>» (los rótulos de Streamlit interpretan markdown: se escapa)."""
     if kind == rec.Phase.DONE.value:
@@ -962,7 +934,7 @@ def _details_label(view: rec.RecordingView, kind: str) -> str:
     elif kind == rec.Phase.FAILED.value:
         why = f"{view.detail} · motivo completo y registro"
     else:
-        why = _kind_detail(view, kind)
+        why = view.detail
     return "Detalles · " + _MD_SPECIAL.sub(r"\\\1", why)
 
 
@@ -983,7 +955,7 @@ def _details(view: rec.RecordingView, kind: str) -> None:
     ui.html_block(
         ui.kv_table(
             {
-                "fase": f"{KIND_TEXT[kind]} — {_kind_detail(view, kind)}",
+                "fase": f"{KIND_TEXT[kind]} — {view.detail}",
                 "duración": f"{view.minutes} min" if view.minutes else None,
                 "código de salida": view.exit_code,
                 "error": view.error,

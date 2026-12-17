@@ -101,7 +101,10 @@ def test_every_question_renders_for_every_ready_run(run_id, question, state):
     assert nav == question
     if question != "layers":
         conclusion = _conclusion(at)
-        assert conclusion.startswith(("En esta ventana", "A 60 s", "Insuficiente"))
+        # Una captura corta (2 min) no llega a n ≥ 20: la conclusión lo dice («insuficiente»).
+        assert conclusion.startswith(("En esta ventana", "A 60 s", "Insuficiente")) or (
+            "insuficiente" in conclusion.lower()
+        )
         assert "Metodología y fuente" in [e.label for e in at.expander]
         assert len(at.get("plotly_chart")) >= 1
     # Las tablas tal cual siguen bajo el borde, con Q1 a Q5 en pestañas.
@@ -162,10 +165,13 @@ def test_rendered_conclusion_and_figures_quote_the_csv(run_id):
         for b in order[i + 1 :]
         if int(n_rows[a][b]) >= claims.MIN_N
     ]
-    hi, lo = max(pairs, key=lambda p: p[2]), min(pairs, key=lambda p: p[2])
     at = _app(run_id, "corr")
     assert not at.exception
     conclusion = _conclusion(at)
+    if len(pairs) < 2:  # captura corta: ningún par con n ≥ 20, no se nombran extremos
+        assert conclusion.startswith("Datos insuficientes") and "ρ =" not in conclusion
+        return
+    hi, lo = max(pairs, key=lambda p: p[2]), min(pairs, key=lambda p: p[2])
     text = _plain(_text(at))
     for a, b, rho, n in (hi, lo):
         assert f"{claims.pair_label(a, b)} (ρ = {rho:.2f}, n = {claims.fmt_int(n)})" in conclusion
@@ -185,7 +191,10 @@ def test_frequency_matrix_is_the_x4_rows(run_id):
     for r in data.csv_rows(data.resolve(bundle).extra / "x4_corr_by_freq.csv"):
         mat, n = analytics.freq_matrix(x4, int(r["freq_s"]), order)
         a, b = r["product_a"], r["product_b"]
-        assert mat.loc[a, b] == mat.loc[b, a] == float(r["corr"])
+        if r["corr"] == "":  # coeficiente nulo (pocas cubetas comunes): hueco, nunca 0
+            assert pd.isna(mat.loc[a, b]) and pd.isna(mat.loc[b, a])
+        else:
+            assert mat.loc[a, b] == mat.loc[b, a] == float(r["corr"])
         assert n.loc[a, b] == int(r["n_obs"])
     mat, _ = analytics.freq_matrix(x4, 60, order)
     assert all(pd.isna(mat.loc[p, p]) for p in order)  # x4 no trae diagonal: queda vacía
@@ -383,8 +392,9 @@ def test_thin_run_never_shows_nan_or_zero_counts(question, state, tmp_path, monk
     assert not NAN_RE.search(text), NAN_RE.search(text)
     assert not NAN_RE.search(_specs(at)), NAN_RE.search(_specs(at))
     if question == "vol":
-        # Ningún activo con ventanas de sigma: cada uno dice por qué no tiene línea.
-        assert text.count("ninguna ventana de 5 min con n_obs ≥ 20") == 5
+        # Ningún activo con ventanas de sigma: Q1 es la gráfica y una sola línea dice por qué.
+        assert text.count("Ningún activo tiene una ventana de 5 min con n_obs ≥ 20") == 1
+        assert "ninguna ventana de 5 min" not in text
         assert "sin dato" in text  # sigma de DOGE en Q1 (barras) y su anualizada
 
 
@@ -583,10 +593,20 @@ def test_volatility_names_assets_without_windows(run_id):
     at = _app(run_id, "vol")
     assert not at.exception
     text = _plain(_text(at))
+    assets = x3["product_id"].nunique()
+    if len(empty) == assets:
+        # Ninguna línea que dibujar (la grabación de 2 min): una sola frase con el n máximo de
+        # cada activo, y la cifra clave dice que todas las ventanas quedaron en hueco.
+        tops = ", ".join(
+            f"{claims.short(p)} {int(x3[x3['product_id'] == p]['n_obs'].max())}"
+            for p in dict.fromkeys(x3["product_id"])  # en el orden del CSV
+        )
+        assert f"(máximo por activo: {tops}): no hay líneas móviles" in text
+        assert "ventanas con σ móvil" in [lbl for _, lbl in _figures(at)]
+        return
     for p in empty:
         top = int(x3[x3["product_id"] == p]["n_obs"].max())
         assert f"{claims.short(p)}: ninguna ventana de 5 min con n_obs ≥ 20 (máximo {top})" in text
-    assets = x3["product_id"].nunique()
     who = f"{assets - len(empty)} de {assets} activos" if empty else f"{assets} activos"
     label = f"ventanas con σ · {who}"
     assert label in [lbl for _, lbl in _figures(at)]
@@ -602,8 +622,11 @@ def test_end_labels_stay_on_the_right_edge(run_id):
     x3 = data.load_extra_csv("x3_rolling_vol.csv", bundle)
     fig = analytics._lines_fig(x3, "std_10s", scale=1e4, hover="")
     labels = [(a.text, a.x) for a in fig.layout.annotations]
-    assert {(a.xref, a.x, a.xanchor) for a in fig.layout.annotations} == {("paper", 1, "left")}
     ok = x3[x3["std_10s"].notna()]
+    if ok.empty:  # captura corta: ninguna ventana con desviación, ninguna etiqueta
+        assert not labels
+        return
+    assert {(a.xref, a.x, a.xanchor) for a in fig.layout.annotations} == {("paper", 1, "left")}
     last_x = ok["bar_start"].max()
     for p, sub in ok.groupby("product_id"):
         end = sub["bar_start"].max()

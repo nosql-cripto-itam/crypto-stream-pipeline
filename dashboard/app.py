@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:  # Streamlit solo agrega la carpeta del script
 import streamlit as st  # noqa: E402
 
 from dashboard import components as ui  # noqa: E402
-from dashboard import recording, runtime  # noqa: E402
+from dashboard import data, recording, runtime  # noqa: E402
 
 st.set_page_config(
     page_title="Monitor de mercado cripto",
@@ -45,6 +45,16 @@ def sidebar() -> None:
         capture_day = f" ({runtime.capture(runtime.bundle()).start:%Y-%m-%d})"
     except Exception:  # la leyenda no depende de que la evidencia cargue
         capture_day = ""
+    # La traza también es la de la corrida elegida (o ninguna: una grabación corta no la trae).
+    try:
+        trace_md = data.resolve(runtime.bundle()).trace_md
+        verified = (
+            f"traza de {data.rel(trace_md)}"
+            if trace_md is not None
+            else "esta corrida no tiene traza verificada"
+        )
+    except Exception:
+        verified = "traza verificada de la corrida elegida"
     # Antes del toggle: fija el valor inicial de la sesión (CB_DASHBOARD_RECORDED=1 → grabado).
     # Si el widget se crea primero, deja la clave en False y el lanzador «grabado» no tiene efecto.
     runtime.forced_recorded()
@@ -61,7 +71,7 @@ def sidebar() -> None:
             f'<div>{ui.pill("live", "EN VIVO")}<div class="d">estado del colector ≤15 s, ticks ≤30 s que declaran esa corrida y lectura actual correcta</div></div>'
             f'<div>{ui.pill("connected", "CONECTADO")}<div class="d">Cassandra responde, pero falta una señal de EN VIVO (estado del colector, ticks de su corrida o lectura actual)</div></div>'
             f'<div>{ui.pill("recorded", "HISTÓRICO / GRABADO")}<div class="d">evidencia versionada de la corrida elegida{capture_day}; Resiliencia muestra siempre el experimento histórico</div></div>'
-            f'<div>{ui.pill("verified", "VERIFICADO")}<div class="d">traza de docs/TRACE.md</div></div>'
+            f'<div>{ui.pill("verified", "VERIFICADO")}<div class="d">{ui.esc(verified)}</div></div>'
             "</div>"
         )
         roles = (

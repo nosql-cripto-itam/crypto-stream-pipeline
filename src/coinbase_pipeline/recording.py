@@ -33,9 +33,15 @@ ERROR_MAX_CHARS = 500
 # `password=…`, `CB_INGEST_PASSWORD: …`, `token=…`, y también con el nombre entre comillas como en
 # JSON (`"password": "…"`) o en el repr de un dict (`'password': '…'`): se conserva el nombre y se
 # borra el valor.
+# - Entre comillas: se borra completo aunque traiga espacios o comillas escapadas (`\"`); si la
+#   comilla no cierra (un error truncado), hasta el fin de la línea.
+# - Sin comillas: hasta el siguiente espacio, pero la puntuación pegada al final (`)`, `,`, `;`)
+#   se conserva: «(password=x) en …» queda «(password=***) en …». Solo la del final: en
+#   `password=ab,cd` la coma está dentro del valor y se borra todo (ante la duda, se oculta de más).
 _SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b([\w.-]*(?:password|passwd|pwd|secret|token)[\w.-]*)([\"']?\s*[=:]\s*)"
-    r"(\"[^\"]*\"|'[^']*'|\S+)"
+    r"(\"(?:[^\"\\\n]|\\.)*(?:\"|$)|'(?:[^'\\\n]|\\.)*(?:'|$)|\S+?(?=[),;]*(?:\s|$)))",
+    re.MULTILINE,
 )
 _SECRET_ENV = re.compile(r"CB_\w*PASSWORD")
 

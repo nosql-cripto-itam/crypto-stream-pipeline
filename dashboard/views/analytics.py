@@ -245,7 +245,7 @@ def _end_labels(
 
 
 def _time_axes(fig: go.Figure) -> None:
-    fig.update_xaxes(tickformat="%H:%M", hoverformat="%H:%M:%S UTC")
+    fig.update_xaxes(tickformatstops=ui.TIME_TICKSTOPS, hoverformat="%H:%M:%S UTC")
 
 
 def _lines_fig(
@@ -258,15 +258,19 @@ def _lines_fig(
         sub = frame[frame["product_id"] == p].sort_values("bar_start")
         if sub.empty:
             continue
-        y = sub[column] * scale
+        y = (sub[column] * scale).reset_index(drop=True)
+        # Un valor con hueco a ambos lados no forma segmento y una línea sola no lo dibuja: lleva
+        # un punto, como en Mercado (el resto de la serie, sin marcadores).
+        alone = y.notna() & y.shift(1).isna() & y.shift(-1).isna()
         fig.add_trace(
             go.Scatter(
                 x=sub["bar_start"],
                 y=y,
                 name=_short(p),
-                mode="lines",
+                mode="lines+markers",
                 connectgaps=False,
                 line=dict(color=ui.ASSET_COLORS[p], width=2),
+                marker=dict(color=ui.ASSET_COLORS[p], size=[6 if a else 0 for a in alone]),
                 hovertemplate=f"{_short(p)} {hover}<extra></extra>",
             )
         )
@@ -586,15 +590,23 @@ def _pair_figures(pairs, unit: str) -> list[tuple[str, str, str]]:
 def q1_bars(q1: pd.DataFrame, *, height: int, bar_s: int) -> go.Figure:
     """σ de Q1 por activo en barras horizontales ordenadas (la mayor arriba), en bps, con n."""
     q1 = q1.sort_values("std_10s", ascending=True)
+    # Con menos de MIN_N retornos la barra va en gris y lo dice: la conclusión no la compara.
+    thin = [not (pd.notna(n) and n >= claims.MIN_N) for n in q1["n_returns"]]
     fig = go.Figure(
         go.Bar(
             y=q1["product_id"].map(_short),
             x=q1["std_10s"] * 1e4,
             orientation="h",
-            marker=dict(color=[ui.ASSET_COLORS.get(p, ui.MUTED) for p in q1["product_id"]]),
+            marker=dict(
+                color=[
+                    ui.MUTED if t else ui.ASSET_COLORS.get(p, ui.MUTED)
+                    for p, t in zip(q1["product_id"], thin, strict=True)
+                ]
+            ),
             text=[
                 f"{claims.fmt_num(v * 1e4, '.2f', ' bps')} · n = {claims.fmt_n(n)}"
-                for v, n in zip(q1["std_10s"], q1["n_returns"], strict=True)
+                + (" · pocos datos" if t else "")
+                for v, n, t in zip(q1["std_10s"], q1["n_returns"], thin, strict=True)
             ],
             textposition="outside",
             cliponaxis=False,
@@ -630,12 +642,25 @@ def _vol() -> None:
         if x3 is not None
         else []
     )
+    ok, total = claims.rolling_coverage(x3, "std_10s") if x3 is not None else (0, 0)
+    # Sin ninguna ventana válida (captura corta) x3 sería un eje vacío: Q1 vuelve a ser la
+    # gráfica principal y los huecos se dicen en una sola línea.
+    lines = x3 is not None and ok > 0
     with right:
         ui.html_block(ui.conclusion(claims.vol_answer(q1, bar_s=bar_s)))
-        if x3 is not None:
+        if x3 is not None and not lines:
+            ui.html_block(
+                ui.key_figures(
+                    [
+                        (f"0 / {claims.fmt_int(total)}", "ventanas con σ móvil",
+                         f"n_obs ≥ {min_obs}; todas en hueco"),
+                        (window, "ventana móvil", "por tiempo"),
+                    ]
+                )
+            )  # fmt: skip
+        elif x3 is not None:
             ui.html_block('<div class="cc-label">σ de toda la ventana (Q1)</div>')
             _chart(q1_bars(q1, height=200, bar_s=bar_s))
-            ok, total = claims.rolling_coverage(x3, "std_10s")
             assets = x3["product_id"].nunique()
             who = f"{assets - len(gaps)} de {assets} activos" if gaps else f"{assets} activos"
             ui.html_block(
@@ -658,6 +683,8 @@ def _vol() -> None:
         ui.html_block(bad5 + bad_meta)
         annual = " · ".join(
             f"{_short(r.product_id)} {claims.fmt_num(r.annualized_illustrative, '.0%')}"
+            if pd.notna(r.n_returns) and r.n_returns >= claims.MIN_N
+            else f"{_short(r.product_id)} sin dato (n = {claims.fmt_n(r.n_returns)} < {claims.MIN_N})"
             for r in q1.sort_values("std_10s", ascending=False).itertuples()
         )
         activity = ""
@@ -688,7 +715,7 @@ def _vol() -> None:
             sources.append(_extra_src("x5_activity_vs_vol.csv"))
         _method(ui.esc(method) + activity + _sources(*sources))
     with left:
-        if x3 is not None:
+        if lines:
             fig = _lines_fig(x3, "std_10s", scale=1e4, hover="σ %{y:.2f} bps")
             fig.update_yaxes(
                 rangemode="tozero",
@@ -702,6 +729,9 @@ def _vol() -> None:
                 )
         else:
             _chart(q1_bars(q1, height=CHART_H, bar_s=bar_s))
+            if x3 is not None:
+                line = claims.rolling_none_line(x3, "std_10s", window_text_=window, min_obs=min_obs)
+                ui.html_block(f'<div class="cc-src cc-gap">{ui.esc(line)}</div>')
 
 
 # --- 3 · Rendimiento -----------------------------------------------------------------------------
@@ -993,11 +1023,13 @@ def _abrupt() -> None:
     q1 = _q1_or_none()
     _question(
         "¿Hubo movimientos fuera de lo habitual?",
-        f"z de cada retorno de {bar_s} s contra la media y σ de sus {meta['window_rows']} retornos "
-        f"previos; abrupto = |z| > {threshold:g}.",
+        f"z de cada retorno de {bar_s} s contra la media y σ de hasta {meta['window_rows']} "
+        f"retornos previos (mínimo {meta['min_obs']}); abrupto = |z| > {threshold:g}.",
     )
     left, right = _columns()
-    products = [p for p in data.PRODUCTS if p in set(by["product_id"])]
+    # Q3 sin filas (nada evaluado, captura corta): los activos salen de la serie de z.
+    listed = set(by["product_id"]) if not by.empty else set(z["product_id"])
+    products = [p for p in data.PRODUCTS if p in listed]
     worst = (
         str(by.loc[by["max_abs_z"].idxmax(), "product_id"])
         if by["max_abs_z"].notna().any()
@@ -1009,7 +1041,9 @@ def _abrupt() -> None:
         k = claims.abrupt_asset_counts(by, q1, product)
         ui.html_block(ui.conclusion(claims.abrupt_answer(by, meta, q1)))
         figures = [
-            (claims.fmt_int(k["exceeded"]), f"eventos |z| > {threshold:g} · {_short(product)}", ""),
+            # Sin retornos evaluados, 0 eventos se leería como «no hubo»: no se sabe.
+            ("sin dato" if k["scored"] == 0 else claims.fmt_int(k["exceeded"]),
+             f"eventos |z| > {threshold:g} · {_short(product)}", ""),
             ("—" if k["max_abs_z"] is None else f"{k['max_abs_z']:.2f}", f"máximo |z| · {_short(product)}", ""),
             (claims.fmt_int(k["scored"]), f"retornos evaluados · {_short(product)}", "con z calculado"),
             ("sin dato" if k["unscored"] is None else claims.fmt_int(k["unscored"]), f"no evaluados · {_short(product)}",
@@ -1143,8 +1177,10 @@ def _trend() -> None:
         ui.html_block(ui.conclusion(claims.trend_answer(cross, full["q5"], product, kind)))
         column = f"{kind.lower()}_crossovers"
         ranked = cross.sort_values(column, ascending=False)
+        # Sin barras con régimen no hubo nada que cruzar: «—», no un 0 que diga «sin cruces».
         rows = [
-            (r["product_id"], claims.fmt_n(r[column]),
+            (r["product_id"],
+             "—" if not r["n_regime_bars"] > 0 else claims.fmt_n(r[column]),
              f"{claims.fmt_n(r['n_regime_bars'])} barras con régimen")
             for _, r in ranked.iterrows()
         ]  # fmt: skip

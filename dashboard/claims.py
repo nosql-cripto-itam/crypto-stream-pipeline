@@ -109,6 +109,10 @@ def q3_counts(by: pd.DataFrame, q1: pd.DataFrame | None = None) -> dict[str, int
     Con Q1, cada activo debe tener a lo más tantos evaluados como retornos: si no, Q3 y Q1 no
     vienen de la misma corrida y la frase no se arma (`InvalidSource`).
     """
+    if by.empty:
+        # Ningún retorno evaluado (`data.nothing_scored`): no hay nada que cruzar con Q1.
+        total = int(q1["n_returns"].sum()) if q1 is not None else None
+        return {"scored": 0, "total": total, "unscored": total, "exceeded": 0}
     if q1 is not None:
         both = (
             by.set_index("product_id")["n_scored"]
@@ -287,7 +291,9 @@ def market_answer(cap) -> str:
 
 def capture_integrity(cap) -> str:
     """Integridad del flujo capturado: huecos y duplicados de trade_id según el colector."""
-    return f"{fmt_int(cap.gaps)} huecos de trade_id · {fmt_int(cap.duplicates)} duplicados"
+    gaps = "hueco" if cap.gaps == 1 else "huecos"
+    dups = "duplicado" if cap.duplicates == 1 else "duplicados"
+    return f"{fmt_int(cap.gaps)} {gaps} de trade_id · {fmt_int(cap.duplicates)} {dups}"
 
 
 def asset_share(cap) -> dict[str, float]:
@@ -390,31 +396,62 @@ def q3_scope(by: pd.DataFrame, meta: dict, q1: pd.DataFrame | None = None) -> st
     )
 
 
-def trace_stations(sections: dict, etl: dict) -> list[dict[str, str]]:
-    """Las estaciones del recorrido del evento verificado, con valores tomados de `docs/TRACE.md`.
+JOURNAL_ABSENT = "sin dato"  # corto: el riel lo dibuja en serif como los demás valores
+
+
+def trace_stations(
+    sections: dict, etl: dict, *, journal_optional: bool = False
+) -> list[dict[str, str]]:
+    """Las estaciones del recorrido del evento verificado, con valores tomados de `TRACE.md`.
 
     No se calcula nada nuevo: cada valor es texto de una sección de la traza (o de
     `etl_summary.json` para la hora del ETL). Falta una sección → `InvalidSource`.
+
+    Con `journal_optional=True` (la vista), una traza sin la sección 0 (la línea del diario: no
+    siempre se genera, p. ej. la de la captura de 1 h) deja la estación «Diario» marcada como
+    ausente en lugar de tumbar todo el recorrido; las otras cinco siguen siendo obligatorias.
     """
     import json
     import re
 
     from dashboard.data import trace_metrics
 
-    for number in (0, 1, 2, 3, 4, 5):
+    has_journal = 0 in sections or not journal_optional
+    for number in (0, 1, 2, 3, 4, 5) if has_journal else (1, 2, 3, 4, 5):
         if number not in sections:
-            raise InvalidSource(f"docs/TRACE.md sin la sección {number}")
+            raise InvalidSource(f"TRACE.md sin la sección {number}")
     raw = json.loads(sections[1].code or "{}")
-    journal = json.loads(sections[0].code or "{}")
-    prose0 = " ".join(sections[0].prose)
-    line = re.search(r"línea (\d+)", prose0)
-    lag = re.search(r"Llegó ([\d.]+) ms", prose0)
     cass, silver, gold = sections[2].table, sections[3].table, sections[4].table
     metrics = trace_metrics(sections)
-    if not (raw and journal and line and lag and cass and silver and gold) or (
-        "share_var_pct" not in metrics or "regime_sma" not in metrics
+    journal, line, lag = {}, None, None
+    if has_journal:
+        journal = json.loads(sections[0].code or "{}")
+        prose0 = " ".join(sections[0].prose)
+        line = re.search(r"línea (\d+)", prose0)
+        lag = re.search(r"Llegó ([\d.]+) ms", prose0)
+    if (
+        not (raw and cass and silver and gold)
+        or (has_journal and not (journal and line and lag))
+        or ("share_var_pct" not in metrics or "regime_sma" not in metrics)
     ):
-        raise InvalidSource("docs/TRACE.md sin los valores del recorrido")
+        raise InvalidSource("TRACE.md sin los valores del recorrido")
+    journal_station = (
+        {
+            "key": "journal",
+            "system": "Colector",
+            "title": "Diario",
+            "value": f"+{lag[1]} ms",
+            "detail": f"línea {fmt_int(int(line[1]))} · recibido {journal['received_at'][11:26]}",
+        }
+        if has_journal
+        else {
+            "key": "journal",
+            "system": "Colector",
+            "title": "Diario",
+            "value": JOURNAL_ABSENT,
+            "detail": "TRACE.md sin la sección 0 · (la línea del diario)",
+        }
+    )
     regime = {1: "alcista", -1: "bajista"}.get(metrics["regime_sma"], str(metrics["regime_sma"]))
     return [
         {
@@ -424,13 +461,7 @@ def trace_stations(sections: dict, etl: dict) -> list[dict[str, str]]:
             "value": f'"{raw["price"]}"',
             "detail": f"price en el JSON · {raw['time'][11:]}",
         },
-        {
-            "key": "journal",
-            "system": "Colector",
-            "title": "Diario",
-            "value": f"+{lag[1]} ms",
-            "detail": f"línea {fmt_int(int(line[1]))} · recibido {journal['received_at'][11:26]}",
-        },
+        journal_station,
         {
             "key": "cassandra",
             "system": "Cassandra",
@@ -468,12 +499,17 @@ def trace_answer(sections: dict) -> str:
     import json
 
     if 1 not in sections or not sections[1].code:
-        raise InvalidSource("docs/TRACE.md sin la sección 1")
+        raise InvalidSource("TRACE.md sin la sección 1")
     raw = json.loads(sections[1].code)
-    return (
-        f"Sí. Una operación real de {raw['product_id']} (trade_id {raw['trade_id']}), "
-        "del JSON de Coinbase a dos métricas de Spark."
-    )
+    event = f"una operación real de {raw['product_id']} (trade_id {raw['trade_id']})"
+    if 0 not in sections:
+        # Sin la sección 0 la traza empieza en el JSON guardado en Cassandra: el tramo del diario
+        # no está probado aquí y la respuesta no puede decir «de punta a punta» sin matiz.
+        return (
+            f"Sí, desde Cassandra: {event}, del JSON guardado a dos métricas de Spark; la línea "
+            "del diario no está en esta traza."
+        )
+    return f"Sí. {event[0].upper()}{event[1:]}, del JSON de Coinbase a dos métricas de Spark."
 
 
 def layer_cards(etl: dict) -> tuple[list[dict[str, str]], list[str]]:
@@ -720,26 +756,43 @@ def rolling_corr_answer(
 
 
 def vol_answer(q1: pd.DataFrame, *, bar_s: int = 10, min_n: int = MIN_N) -> str:
-    """Conclusión de Q1: activo con mayor y menor σ de retornos, con su n."""
-    ok = q1[q1["std_10s"].notna() & (q1["n_returns"] >= 2)]
+    """Conclusión de Q1: activo con mayor y menor σ de retornos, con su n.
+
+    Solo compiten los activos con al menos `min_n` retornos (la regla de las demás conclusiones):
+    una σ de 3 retornos de un tramo de la ventana no se compara con otra de toda la ventana.
+    """
+    measured = q1[q1["std_10s"].notna() & q1["n_returns"].notna()]
+    ok = measured[measured["n_returns"] >= min_n]
     if len(ok) < 2:
+        # Solo el n máximo: con empates (varios activos con n = 12) nombrar uno sería arbitrario.
+        top = f" (máximo n = {fmt_int(measured['n_returns'].max())})" if len(measured) else ""
         return (
-            f"Datos {INSUFFICIENT}s en esta ventana: menos de dos activos con retornos de {bar_s} s "
-            "suficientes para estimar su desviación estándar."
+            f"Datos {INSUFFICIENT}s en esta ventana: menos de dos activos con al menos {min_n} "
+            f"retornos de {bar_s} s{top}; no se nombra el de mayor ni el de menor variación."
         )
     hi = ok.loc[ok["std_10s"].idxmax()]
     lo = ok.loc[ok["std_10s"].idxmin()]
 
     def one(row) -> str:
-        thin = ", pocos datos" if row["n_returns"] < min_n else ""
         return (
             f"{short(row['product_id'])} (σ = {row['std_10s'] * 1e4:.2f} bps, "
-            f"n = {fmt_int(row['n_returns'])}{thin})"
+            f"n = {fmt_int(row['n_returns'])})"
         )
 
+    left_out = measured[measured["n_returns"] < min_n]
+    tail = (
+        " Fuera de la comparación por tener menos de "
+        f"{min_n} retornos: "
+        + ", ".join(
+            f"{short(r.product_id)} (n = {fmt_int(r.n_returns)})" for r in left_out.itertuples()
+        )
+        + "."
+        if not left_out.empty
+        else ""
+    )
     return (
         f"En esta ventana, {one(hi)} tuvo la mayor variación entre barras de {bar_s} s y "
-        f"{one(lo)} la menor."
+        f"{one(lo)} la menor.{tail}"
     )
 
 
@@ -847,8 +900,15 @@ def abrupt_answer(by: pd.DataFrame, meta: dict, q1: pd.DataFrame | None = None) 
 def abrupt_asset_counts(
     by: pd.DataFrame, q1: pd.DataFrame | None, product: str
 ) -> dict[str, int | float | None]:
-    """Evaluados, no evaluados (Q1 − Q3), eventos y máximo |z| de un activo; None si no se sabe."""
-    row = by.set_index("product_id").loc[product]
+    """Evaluados, no evaluados (Q1 − Q3), eventos y máximo |z| de un activo; None si no se sabe.
+
+    Con Q3 sin filas (ningún retorno evaluado en toda la corrida) el activo tiene 0 evaluados y
+    0 eventos, y su máximo |z| no existe (None).
+    """
+    if by.empty:
+        row = pd.Series({"n_scored": 0, "n_abs_z_gt_3": 0, "max_abs_z": float("nan")})
+    else:
+        row = by.set_index("product_id").loc[product]
     scored = int(row["n_scored"])
     total = None
     if q1 is not None:
@@ -911,6 +971,20 @@ def rolling_by_asset(frame: pd.DataFrame, column: str) -> dict[str, dict]:
             "max_n_obs": _n_or_none(sub["n_obs"].max()) if "n_obs" in sub else None,
         }
     return out
+
+
+def rolling_none_line(
+    frame: pd.DataFrame, column: str, *, window_text_: str = "5 min", min_obs: int = MIN_N
+) -> str:
+    """Una sola línea cuando NINGÚN activo tiene ventana válida: el n máximo de cada uno."""
+    tops = ", ".join(
+        f"{short(p)} {'sin dato' if c['max_n_obs'] is None else fmt_int(c['max_n_obs'])}"
+        for p, c in rolling_by_asset(frame, column).items()
+    )
+    return (
+        f"Ningún activo tiene una ventana de {window_text_} con n_obs ≥ {min_obs} (máximo por "
+        f"activo: {tops}): no hay líneas móviles; se muestra la σ de toda la ventana (Q1)."
+    )
 
 
 def rolling_gap_lines(

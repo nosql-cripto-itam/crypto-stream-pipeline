@@ -145,6 +145,9 @@ def _verified_answer() -> str:
     Si la traza falta devuelve "" (sin respuesta): el aviso «Traza · no disponible» lo da el
     cuerpo de la página, y así no aparece duplicado ni se cuela en la vista del explorador.
     """
+    if data.resolve(_run()).trace_md is None:
+        # Corrida sin traza: la respuesta lo dice (el aviso de abajo explica qué hacer).
+        return "No con una traza verificada: esta grabación no tiene TRACE.md."
     try:
         return claims.trace_answer(runtime.trace_sections(_run()))
     except Exception:
@@ -238,7 +241,7 @@ def _gold_chart(sec, raw: dict, bar: pd.Timestamp, bar_end: pd.Timestamp, step: 
     ui.style_fig(fig, height=330)
     fig.update_layout(hovermode="closest", margin=dict(l=8, r=12, t=40, b=8))
     fig.update_yaxes(tickformat=",.0f")
-    fig.update_xaxes(tickformat="%H:%M")
+    fig.update_xaxes(tickformatstops=ui.TIME_TICKSTOPS)
     ui.chart(fig)
 
 
@@ -274,7 +277,7 @@ def _q5_chart(raw: dict, bar: pd.Timestamp, bar_end: pd.Timestamp, step: timedel
     ui.style_fig(fig, height=330)
     fig.update_layout(hovermode="closest", margin=dict(l=8, r=70, t=40, b=8))
     fig.update_yaxes(tickformat=",.0f")
-    fig.update_xaxes(tickformat="%H:%M")
+    fig.update_xaxes(tickformatstops=ui.TIME_TICKSTOPS)
     ui.chart(fig)
 
 
@@ -310,6 +313,16 @@ def _detail(key: str, sec: dict, stations: dict, etl: dict) -> None:
                 + f'<table class="tr-fields">{rows}</table>'
             )
         _full_record(lambda: st.code(_pretty(sec[1].code), language="json"))
+    elif key == "journal" and 0 not in sec:
+        # La traza de esta corrida no trae la línea del diario: se dice, sin inventarla.
+        ui.html_block(
+            ui.not_in_run(
+                "Diario",
+                f"{_trace_label()} no incluye la sección 0 (la línea del diario durable). El resto "
+                "del recorrido sí es de la traza; «Rastrear otro evento» busca la línea en el "
+                "diario local si está en este equipo.",
+            )
+        )
     elif key == "journal":
         journal = json.loads(sec[0].code)
         prose0 = " ".join(sec[0].prose)
@@ -481,8 +494,12 @@ def _detail(key: str, sec: dict, stations: dict, etl: dict) -> None:
                 f"Ese retorno aporta el {metrics['share_var_pct']:.2f} % de la varianza con que se calcula la volatilidad de {ui.esc(sym)} (Q1), "
                 f"y en ese momento la SMA6 ({metrics['sma_fast']:,.2f}) estaba {relation} la SMA18 ({metrics['sma_slow']:,.2f}): "
                 f"régimen {regime} en Q5.<br><br>"
-                "El mismo texto de Coinbase (<code>raw</code>) está en el diario y en Cassandra carácter por carácter; "
-                f"silver tipa, deduplica, marca banderas y enriquece (en esta captura: "
+                + (
+                    "El mismo texto de Coinbase (<code>raw</code>) está en el diario y en Cassandra carácter por carácter; "
+                    if 0 in sec
+                    else "El texto de Coinbase se guarda tal cual en Cassandra (<code>raw_json</code>; esta traza no incluye la línea del diario); "
+                )
+                + f"silver tipa, deduplica, marca banderas y enriquece (en esta captura: "
                 f"{ui.esc(counts['duplicates_removed'])} duplicados, {ui.esc(counts['quarantine'])} en cuarentena), "
                 "y gold agrega sin rellenar.</div>"
             )  # fmt: skip
@@ -495,7 +512,7 @@ def _detail(key: str, sec: dict, stations: dict, etl: dict) -> None:
 def _verified(context) -> None:
     sec = runtime.trace_sections(_run())  # primero: sin la traza, nada de esta vista se dibuja
     etl = runtime.etl_summary(_run())
-    stations_list = claims.trace_stations(sec, etl)
+    stations_list = claims.trace_stations(sec, etl, journal_optional=True)
     stations = {s["key"]: s for s in stations_list}
     raw = json.loads(sec[1].code)
     with context:
@@ -651,7 +668,17 @@ def render() -> None:
             "Vista", VIEWS, default=VIEWS[0], key="trace_view", label_visibility="collapsed"
         ) or VIEWS[0]  # fmt: skip
     with ui.guard("Traza"):
-        if view == VIEWS[0]:
+        if view == VIEWS[0] and data.resolve(_run()).trace_md is None:
+            # Corrida sin traza (p. ej. una grabación corta): aviso neutro, no un panel caído.
+            ui.html_block(
+                ui.not_in_run(
+                    "Evento verificado",
+                    f"La corrida {_run().run_id} no tiene traza verificada (TRACE.md de "
+                    "spark_jobs/trace.py). «Rastrear otro evento» sigue una operación con las "
+                    "fuentes de esta corrida; el selector de arriba a la derecha cambia de corrida.",
+                )
+            )
+        elif view == VIEWS[0]:
             _verified(context)
         else:
             _explorer(context)

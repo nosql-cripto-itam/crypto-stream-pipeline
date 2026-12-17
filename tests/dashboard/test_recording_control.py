@@ -444,12 +444,16 @@ def test_failed_when_process_died_without_terminal_state(env):
     assert view(env, 30, row(2)).phase is rec.Phase.FAILED
 
 
-def test_failed_when_own_status_row_goes_stale(env):
+def test_stale_own_status_row_with_live_process_is_stale_not_failed(env):
+    """Fila de esta corrida con >60 s y el proceso vivo: STALE (aviso), nunca FAILED."""
     assert start(env).ok
     write_state(env)
     v = view(env, 100, row(-39))  # escrita en NOW+39: a los 100 s tiene 61 s
-    assert v.phase is rec.Phase.FAILED and "collector_status" in v.detail
-    assert v.received is None
+    assert v.phase is rec.Phase.STALE
+    assert v.detail.startswith("El proceso sigue vivo, pero collector_status de esta corrida")
+    assert "hace 61 s" in v.detail
+    assert v.received is None  # sin contadores de una fila vieja
+    assert v.elapsed_s == 100.0  # el reloj sigue: el proceso vive
 
 
 def test_without_live_snapshot_phase_comes_from_process(env):
@@ -471,7 +475,7 @@ def test_without_live_snapshot_phase_comes_from_process(env):
         rec.classify(state, lock, row(0), now, status_ok=False, proc_root=env.proc)
         is rec.Phase.RECORDING
     )
-    assert rec.classify(state, lock, row(0), now, proc_root=env.proc) is rec.Phase.FAILED
+    assert rec.classify(state, lock, row(0), now, proc_root=env.proc) is rec.Phase.STALE
 
 
 def test_finishing_overdue_is_flagged_but_not_failed(env):

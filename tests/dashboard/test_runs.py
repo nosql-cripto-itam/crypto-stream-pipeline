@@ -58,10 +58,14 @@ def _fake_run(root: Path, run_id: str = NEW, *, trace: bool = False, extra: bool
     shutil.copy(data.CAPTURE_REPORT, report)
     _edit_json(report, lambda d: d.update(run_id=run_id))
     shutil.copy(data.HISTORIC_RECONCILE, out / "reconcile.json")
+    # La reconciliación debe ser la del diario de esta corrida (el de `paths.journal`).
+    _edit_json(out / "reconcile.json", lambda d: d.update(journal_dir=f"data/journal/{run_id}"))
     if trace:
         shutil.copy(data.TRACE_MD, out / "TRACE.md")
     if extra:
         (results / "x1_normalized.csv").write_text("product_id,bar_start\n", encoding="utf-8")
+        meta = {"ingest_run_id": run_id, "lake": "data/lake"}  # el lago del etl_summary copiado
+        (results / "analytics_extra_meta.json").write_text(json.dumps(meta), encoding="utf-8")
     return out
 
 
