@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "run_id": "collect-20261217T170221Z",
+  "label": "Captura de 1 h · 17 dic 2026",
+  "source": "Coinbase Exchange WebSocket ticker → cb collect → Cassandra (LOCAL_QUORUM)",
+  "status": "ready",
+  "status_detail": "todas las validaciones pasaron",
+  "window_utc": {
+    "start": "2026-12-17T17:02:14.618392+00:00",
+    "end": "2026-12-17T18:03:34.952352+00:00"
+  },
+  "counts": {
+    "journal_lines": 160180,
+    "valid_tickers": 141828,
+    "silver_rows": 141827,
+    "gold_bars": 1842
+  },
+  "reconcile": {
+    "matches": true,
+    "missing": 0,
+    "found_in_cassandra": 141827
+  },
+  "paths": {
+    "results": "runs/collect-20261217T170221Z/results",
+    "trace_md": "runs/collect-20261217T170221Z/TRACE.md",
+    "capture_report": "runs/collect-20261217T170221Z/collect_report.json",
+    "reconcile": "runs/collect-20261217T170221Z/reconcile.json",
+    "journal": "data/journal/collect-20261217T170221Z",
+    "lake": "data/runs/collect-20261217T170221Z/lake",
+    "extra": "runs/collect-20261217T170221Z/results"
+  },
+  "artifacts": {
+    "runs/collect-20261217T170221Z/TRACE.md": "e3b439e2e8fbf7c06ae2b673bcde042564b8e673f39732071ffacd149420ce06",
+    "runs/collect-20261217T170221Z/collect_report.json": "a7ca505380f7087ca5ce95d962d8f5b1990b7d782ebb0f886b6f9f2f130503a5",
+    "runs/collect-20261217T170221Z/reconcile.json": "4ee7498ca399fe15115a96a65d4712e80aa4fddd0e50a3443ca2f18707fe27e0",
+    "runs/collect-20261217T170221Z/results/analytics_extra_meta.json": "8e6f41da7010010b92ebbb1dea800720cad8a455cbe6e2d572e21e494fb7d643",
+    "runs/collect-20261217T170221Z/results/analytics_meta.json": "f0834dd7dabcae0500a904ebc78e0677df58ab9b6b35201c2006e0aed5f53715",
+    "runs/collect-20261217T170221Z/results/bars_10s.csv": "12c8342367561181bf502ed45b7412ad476892540543f53eadf95814b1d38d02",
+    "runs/collect-20261217T170221Z/results/etl_summary.json": "99bd1d1dc43c753335d16df53ae6a2222ec8d0cf433ba1073705ba5a8f95f617",
+    "runs/collect-20261217T170221Z/results/q1_volatility.csv": "3eb7f2cf6bb9305305e247346480aae3ebd9cbecf8b05eaad462f5ef118512db",
+    "runs/collect-20261217T170221Z/results/q2_correlation.csv": "83509c8d8ce9ac4f158f37f3c980437e8f29b81d10f7440fef753b35d2fdfad4",
+    "runs/collect-20261217T170221Z/results/q2_pair_n.csv": "106b38f4304a5e766ba624dd8f112486df602edf31cf62c4b638557037cf8ab3",
+    "runs/collect-20261217T170221Z/results/q3_abrupt_by_product.csv": "beab6e97dc0bf9ccc789d439cf47b0dac7c91a3a898cfbf770c87fde6e5dc271",
+    "runs/collect-20261217T170221Z/results/q3_abrupt_moves.csv": "6e4a3a942d6e2545adb8b68cf28b4a1256693899fc37c7f69c3354caaa8202f4",
+    "runs/collect-20261217T170221Z/results/q3_zscore_series.csv": "9d1a1281620c73a9342492f839d57dc56356323da832cb1e8dbd2c9cac2643ac",
+    "runs/collect-20261217T170221Z/results/q4_spread_vs_vol.csv": "8bb429412fbfdb65bedfc16cd031352c5868d7737fa99604788406c3a9dc6bc6",
+    "runs/collect-20261217T170221Z/results/q5_crossovers.csv": "c31176be0b495b970de5b3f24241d401f9c5e039af90ee3fbd916e7196920346",
+    "runs/collect-20261217T170221Z/results/q5_ma_series.csv": "9ad0ebaf954e1d257cb5a3953f241a3e6b0e867a273de16e061cbad66fe31456",
+    "runs/collect-20261217T170221Z/results/x1_normalized.csv": "4c36b534ef841f0d01dda44e0b632d389cdb015b313b591dc74e93d3d04c733d",
+    "runs/collect-20261217T170221Z/results/x2_rolling_corr.csv": "4e425b531b855bf69ffb3d68bde241786292b5871215babe45f5100aeacd9d10",
+    "runs/collect-20261217T170221Z/results/x3_rolling_vol.csv": "00762fb4b194da4d274a08a8fe55efcbc04e7fee00610143e4ced80ca047d010",
+    "runs/collect-20261217T170221Z/results/x4_corr_by_freq.csv": "16a861881015b2ffa5b6e7dc78e1e2502aee7915469cfa4e47e64509ac2cbe55",
+    "runs/collect-20261217T170221Z/results/x5_activity_vs_vol.csv": "4e5fc96f6e30ff9b1aefc860d24fee11e63bfca8113cb2f92aced1b3214d099e",
+    "runs/collect-20261217T170221Z/results/x6_drawdown.csv": "9c4bea52e865918b295e17e8cdea379151ed330c852de52df727c4d34391fbd8"
+  },
+  "generated_at": "2026-12-17T18:06:11+00:00",
+  "default": false
+}
