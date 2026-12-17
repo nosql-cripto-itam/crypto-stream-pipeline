@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from coinbase_pipeline import cli, collector, recording, store
+from coinbase_pipeline import cli, collector, config, recording, store
 
 RID = "collect-20261217T190000Z"
 
@@ -109,7 +109,10 @@ def test_collect_out_still_wins_over_run_id_journal(fake_collect, workdir):
 
 
 @pytest.fixture
-def paths(workdir):
+def paths(workdir, monkeypatch):
+    # El envoltorio valida y fija CB_CASSANDRA_HOSTS en el entorno del proceso (F03): con setenv,
+    # monkeypatch lo restaura al terminar cada prueba.
+    monkeypatch.setenv("CB_CASSANDRA_HOSTS", config.DEFAULT_HOSTS)
     control = workdir / "data" / "recordings"
     control.mkdir(parents=True)
     lock = control / recording.LOCK_NAME
@@ -136,7 +139,10 @@ def test_wrapper_done_when_exit_zero_and_report_exists(paths, monkeypatch):
         seen["argv"] = argv
         seen["state"] = _state(paths)  # «running» ya está escrito mientras corre la captura
         paths.journal.mkdir(parents=True)
-        (paths.journal / "collect_report.json").write_text("{}", encoding="utf-8")
+        # Con al menos un ticker válido: una captura vacía no es «done» (F01, test_empty_recording).
+        (paths.journal / "collect_report.json").write_text(
+            '{"stream": {"tickers": {"valid": 1}}}', encoding="utf-8"
+        )
         return 0
 
     monkeypatch.setattr(cli, "main", fake_main)

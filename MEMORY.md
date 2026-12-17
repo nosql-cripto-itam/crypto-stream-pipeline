@@ -1,8 +1,16 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-12-17, al cerrar la captura de 1 h, la grabación desde el tablero y la analítica restaurada. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-12-17, al cerrar las correcciones F01–F06 de la revisión de Codex sobre `ac511ce`. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
+- **Correcciones F01–F06 (Codex sobre `ac511ce`): hechas y verificadas, en un commit sobre `ac511ce` en `feat/recording-analytics`. Sin publicar. Siguiente: re-revisión de Codex solo de este diff.**
+  - F01: captura con código 0 y 0 tickers válidos → `failed`/`failure: empty` (diario e informe intactos), franja «Falló» sin oferta de procesar; `process_run.sh` la rechaza antes de escribir. Regla única: `coinbase_pipeline.recording.empty_capture_reason`.
+  - F02: `grabar` fija `--server.address 127.0.0.1` justo después del script, rechaza cualquier `--server.address`, quita `STREAMLIT_SERVER_ADDRESS` y corre `python -m dashboard.launch_check` (click + cargador de config de Streamlit, sin servidor). En la app, `views.market.loopback_problem` deshabilita «Grabar».
+  - F03: `config.recording_hosts()` solo acepta 127.0.0.1:19041–19043 literales; se valida en `launch_check` (con `.env`), `rec.start`/`start_blocked` y el envoltorio; el hijo recibe el destino validado fijado en su `env`. Pruebas de interfaz: fixture `approved_destination` (no cambia `CB_CASSANDRA_HOSTS`).
+  - F04: los activos de 5 · Movimientos abruptos salen de `q3_zscore_series.csv`; un activo de Q1 sin fila en Q3 = 0 evaluados.
+  - F05/F06: el orden por frecuencia cambia (30 s: BTC–SOL 0.82 > BTC–ETH 0.80); 4 huecos = 33 ids tras la reconexión, sin afirmar pérdida en origen; credenciales = separación de roles, no aislamiento (el tablero carga el `.env`).
+  - Pruebas: 75 de las nuevas fallan contra `ac511ce` (4 controles pasan); ahora suite por omisión 990 passed, 2 skipped (pyspark), 7 deselected (910 previas + 80 nuevas), ruff limpio, `revisar` «listo» (3 avisos de traza). Arranque real de la demo con `.env` real: «Grabar» habilitado en CONECTADO, sin clic. Matriz: `docs/VERIFICATION.md` §11i; evidencia: `evidence/codex_corrections_20261217/`.
+  - Cuidado: Streamlit lee `.streamlit/config.toml` relativo al cwd la primera vez y lo guarda para el proceso; una prueba que hace `chdir` antes del primer AppTest deja `server.address` vacío y bloquea la grabación en las siguientes.
 - **Captura de 1 h, grabación desde el tablero y analítica restaurada: hecho y verificado. Rama `feat/recording-analytics` desde `9169138` (hasta `53bb9f9`, más un commit final de documentación). Sin publicar ni PR.**
   - Captura `collect-20261217T170221Z` (17:02–18:03Z): duración real ≈61 min 12 s. El informe dice 3600.1 s porque el reloj monotónico se quedó corto (L15); el reloj del host sigue a Coinbase con ≈50 ms de diferencia. 141 828 válidos = escritos a LOCAL_QUORUM, 0 pendientes, 1 reconexión. Reconcile 141 827/141 827, sin replay. Bundle en `runs/collect-20261217T170221Z/` (Q1–Q5, x1–x6, TRACE.md sin la sección 0); lago en `data/runs/…/lake`.
   - Dos grabaciones reales de 2 min desde el tablero:
@@ -95,7 +103,7 @@ Actualizado: 2026-12-17, al cerrar la captura de 1 h, la grabación desde el tab
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Usuario: revisar la rama `feat/recording-analytics` (capturas `evidence/recording_analytics_20261217/final/`, guía `docs/DEMO_DASHBOARD.md` §«Demo del 18 dic») y decidir si se fusiona con `feat/dashboard-presentation-design` / `main` (no se hizo push ni PR).
+1. Codex: re-revisar solo el diff de las correcciones F01–F06 (`ac511ce..HEAD`). Usuario: revisar la rama `feat/recording-analytics` (capturas `evidence/recording_analytics_20261217/final/`, guía `docs/DEMO_DASHBOARD.md` §«Demo del 18 dic») y decidir si se fusiona con `feat/dashboard-presentation-design` / `main` (no se hizo push ni PR).
 2. Mañana antes de la demo: `bash scripts/dashboard.sh revisar` y `revisar --vivo`; arrancar `bash scripts/dashboard.sh grabar --corrida collect-20261217T170221Z`; ensayar una grabación de 2 min.
 3. Equipo: decidir si se hace un reinicio escalonado del clúster antes de la demo (L14); no se ejecutó.
 4. Opcional: pasar `docs/review/demo_reliability_brief.md` §«Residuos de C01–C03» a Codex.

@@ -18,6 +18,10 @@
 # candado (data/recordings/active.lock): una captura a la vez, y nunca si ya hay un colector vivo
 # o si collector_status se actualizó hace <30 s. No hay botón de detener. Al terminar, se procesa
 # con `bash scripts/process_run.sh <run_id>` y aparece en el selector cuando su manifiesto está listo.
+# Con `grabar`, antes de arrancar Streamlit (`python -m dashboard.launch_check`, sale con 2 si no):
+#   - la dirección es fija, 127.0.0.1: se rechaza `--server.address` en cualquier forma, no se hereda
+#     STREAMLIT_SERVER_ADDRESS y se comprueba la dirección efectiva con el cargador de Streamlit;
+#   - CB_CASSANDRA_HOSTS (entorno + .env) debe ser del clúster del proyecto (127.0.0.1:19041–19043).
 #
 # Las banderas extra pasan a Streamlit (p. ej. `--server.port 8502`).
 # `env -u PYTHONPATH`: el ROS del equipo contamina el entorno de Python (LESSONS.md L5).
@@ -63,6 +67,22 @@ export CB_DASHBOARD_RECORDED=0
 # La grabación es opt-in: solo `grabar` la habilita (un valor heredado del entorno no cuenta).
 export CB_DASHBOARD_RECORDING=0
 [[ "$mode" == "grabar" ]] && CB_DASHBOARD_RECORDING=1
-# Las banderas repiten .streamlit/config.toml para que no dependan del directorio de trabajo.
-run streamlit run dashboard/app.py \
-  --server.address 127.0.0.1 --client.showErrorDetails none "$@"
+# Las banderas repiten .streamlit/config.toml para que no dependan del directorio de trabajo. La
+# dirección va justo después del script: así un `--` de quien llama no la convierte en argumento
+# del script (lo que va tras `--` llega a app.py, no a Streamlit).
+st_args=(dashboard/app.py --server.address 127.0.0.1 --client.showErrorDetails none "$@")
+if [[ "$mode" == "grabar" ]]; then
+  # Primera barrera, con un mensaje claro; la revisión de abajo cubre cualquier otra sintaxis.
+  for arg in "$@"; do
+    case "$arg" in
+      --server.address|--server.address=*)
+        echo "dashboard.sh grabar: la dirección es fija (127.0.0.1); quita $arg" >&2
+        exit 2 ;;
+    esac
+  done
+  env -u PYTHONPATH -u STREAMLIT_SERVER_ADDRESS uv run --locked --group dashboard \
+    python -m dashboard.launch_check -- "${st_args[@]}" || exit 2
+  exec env -u PYTHONPATH -u STREAMLIT_SERVER_ADDRESS uv run --locked --group dashboard \
+    streamlit run "${st_args[@]}"
+fi
+run streamlit run "${st_args[@]}"

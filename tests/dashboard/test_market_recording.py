@@ -49,7 +49,7 @@ class FakeLaunch:
         self.proc_root = proc_root
         self.calls: list[list[str]] = []
 
-    def __call__(self, argv, *, cwd, log_path, popen=None):
+    def __call__(self, argv, *, cwd, log_path, popen=None, env=None):
         self.calls.append(list(argv))
         pid = 4242 + len(self.calls) - 1
         make_proc(self.proc_root, pid, list(argv))
@@ -57,7 +57,7 @@ class FakeLaunch:
 
 
 @pytest.fixture(autouse=True)
-def isolated(tmp_path, monkeypatch):
+def isolated(tmp_path, monkeypatch, approved_destination):
     """Control y /proc en tmp_path; `launch` falla si alguien llega sin el doble que registra."""
     control, proc = tmp_path / "recordings", tmp_path / "proc"
     proc.mkdir()

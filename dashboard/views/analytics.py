@@ -1027,8 +1027,10 @@ def _abrupt() -> None:
         f"retornos previos (mínimo {meta['min_obs']}); abrupto = |z| > {threshold:g}.",
     )
     left, right = _columns()
-    # Q3 sin filas (nada evaluado, captura corta): los activos salen de la serie de z.
-    listed = set(by["product_id"]) if not by.empty else set(z["product_id"])
+    # Los activos salen de la serie de z (todo activo con algún retorno observado), no solo de
+    # Q3 por activo: Spark agrupa ahí solo los retornos evaluados, así que un activo sin ningún z
+    # (pocos retornos previos) faltaría y no se podría elegir.
+    listed = set(z["product_id"]) | set(by["product_id"])
     products = [p for p in data.PRODUCTS if p in listed]
     worst = (
         str(by.loc[by["max_abs_z"].idxmax(), "product_id"])
@@ -1045,7 +1047,9 @@ def _abrupt() -> None:
             ("sin dato" if k["scored"] == 0 else claims.fmt_int(k["exceeded"]),
              f"eventos |z| > {threshold:g} · {_short(product)}", ""),
             ("—" if k["max_abs_z"] is None else f"{k['max_abs_z']:.2f}", f"máximo |z| · {_short(product)}", ""),
-            (claims.fmt_int(k["scored"]), f"retornos evaluados · {_short(product)}", "con z calculado"),
+            (claims.fmt_int(k["scored"]), f"retornos evaluados · {_short(product)}",
+             "con z calculado" if k["total"] is None
+             else f"con z, de {claims.fmt_int(k['total'])} observados"),
             ("sin dato" if k["unscored"] is None else claims.fmt_int(k["unscored"]), f"no evaluados · {_short(product)}",
              f"sin {meta['min_obs']} previos o σ previa 0"),
         ]  # fmt: skip

@@ -19,3 +19,15 @@ CLOSED = "127.0.0.1:9"  # discard: nada escucha ahí en este equipo
 def _never_the_academic_cluster(request, monkeypatch):
     if request.node.get_closest_marker("live_readonly") is None:
         monkeypatch.setenv("CB_CASSANDRA_HOSTS", CLOSED)
+
+
+@pytest.fixture
+def approved_destination(monkeypatch):
+    """La validación de destino de la grabación (F03) da por bueno el clúster del proyecto, SIN
+    cambiar CB_CASSANDRA_HOSTS: el entorno sigue en el puerto cerrado, así que si algo se saliera
+    de los dobles tampoco llegaría a los puertos 19041 a 19043."""
+    from coinbase_pipeline import config
+
+    approved = ",".join(config.RECORDING_HOSTS)
+    monkeypatch.setattr(config, "recording_hosts", lambda: approved)
+    return approved

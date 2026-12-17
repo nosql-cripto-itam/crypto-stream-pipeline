@@ -8,7 +8,8 @@
 #
 # Pasos, en orden (cualquier fallo detiene el script, salvo la traza):
 #   1. Comprueba que no haya un colector vivo (cb collect o coinbase_pipeline.recording): procesar
-#      una corrida que aún escribe daría conteos de una foto a medias. Después escribe
+#      una corrida que aún escribe daría conteos de una foto a medias. Una captura con 0 tickers
+#      válidos tampoco se procesa (se detiene sin escribir nada). Después escribe
 #      runs/RUN/manifest.json con status processing: el tablero deja de ofrecer la corrida antes
 #      de que se reescriba cualquiera de sus archivos (al reprocesar, el manifiesto viejo seguía
 #      «ready» mientras Spark vaciaba los CSV).
@@ -81,6 +82,20 @@ fi
   echo "Falta $JOURNAL/collect_report.json: la captura no terminó limpia." >&2
   exit 1
 }
+# Una captura vacía (0 tickers válidos, aunque el colector saliera con 0) no se procesa: misma regla
+# que el envoltorio de grabación (coinbase_pipeline.recording.empty_capture_reason). Antes de
+# escribir nada: su diario y su informe quedan como estaban, para diagnóstico.
+uv run python - "$JOURNAL/collect_report.json" "$RUN" <<'PY' || exit 1
+import sys
+from pathlib import Path
+
+from coinbase_pipeline.recording import empty_capture_reason, read_json
+
+reason = empty_capture_reason(read_json(Path(sys.argv[1])))
+if reason:
+    print(f"{sys.argv[2]}: {reason}; no se procesa (el diario y el informe se conservan).", file=sys.stderr)
+    sys.exit(1)
+PY
 [[ -f "$JAR" ]] || { echo "Falta $JAR (uv run python scripts/fetch_spark_jars.py)" >&2; exit 1; }
 mkdir -p "$RESULTS"
 # Antes de reescribir cualquier archivo con hash (reconcile.json, results/, TRACE.md): si la corrida

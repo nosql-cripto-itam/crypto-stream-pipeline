@@ -1,0 +1,46 @@
+Modo grabado (evidencia versionada):
+  OK    captura (colector + ETL): collect-20261123T184518Z: 16 266 tickers, 2026-11-23
+  OK    resumen del ETL: bronze 16 266 → silver 16 266 → 366 barras gold (Spark 3.5.8)
+  OK    barras gold: 366 barras de 5 activos
+  OK    análisis Q1–Q5: 10 archivos de results/ con su contrato; Q3: 0 de 217 evaluados superan |z| > 3 (resultado válido, no falta de datos)
+  OK    experimentos de falla: 2 experimentos (14 pasos): 1 nodo caído, 0 pendientes; 2 nodos caídos, 960 pendientes al final
+  OK    reconciliación diario vs Cassandra: 960 pendientes → 0 tras replay en 5 productos
+  OK    experimento 2 vs reconciliación: 960 pendientes al final del experimento 2 = 960 faltantes antes del replay
+  OK    traza verificada: docs/TRACE.md: 6 secciones, σ BTC 2.311 bps
+  OK    diario local (opcional): 1 archivo(s) en data/journal/capture-20261123T184518Z
+  OK    lago local (opcional): data/lake/silver presente
+Corridas del selector (runs/):
+  OK    corridas grabadas (runs/*/manifest.json): 4 corrida(s) para el selector: collect-20261123T184518Z (por omisión), collect-20261217T170221Z, collect-20261217T192618Z, collect-20261217T211945Z
+  OK    captura (colector + ETL) · collect-20261217T170221Z: collect-20261217T170221Z: 141 828 tickers, 2026-12-17
+  OK    resumen del ETL · collect-20261217T170221Z: bronze 141 827 → silver 141 827 → 1842 barras gold (Spark 3.5.8)
+  OK    barras gold · collect-20261217T170221Z: 1842 barras de 5 activos
+  OK    análisis Q1–Q5 · collect-20261217T170221Z: 10 archivos de runs/collect-20261217T170221Z/results/ con su contrato; Q3: 11 de 1562 evaluados superan el umbral
+  AVISO traza verificada · collect-20261217T170221Z: runs/collect-20261217T170221Z/TRACE.md: 5 secciones, σ BTC 4.501 bps; sin la sección 0 (línea del diario): «Diario» sale ausente
+  OK    diario local (opcional) · collect-20261217T170221Z: 2 archivo(s) en data/journal/collect-20261217T170221Z
+  OK    lago local (opcional) · collect-20261217T170221Z: data/runs/collect-20261217T170221Z/lake/silver presente
+  OK    captura (colector + ETL) · collect-20261217T192618Z: collect-20261217T192618Z: 4 208 tickers, 2026-12-17
+  OK    resumen del ETL · collect-20261217T192618Z: bronze 4 208 → silver 4 208 → 63 barras gold (Spark 3.5.8)
+  OK    barras gold · collect-20261217T192618Z: 63 barras de 5 activos
+  OK    análisis Q1–Q5 · collect-20261217T192618Z: 10 archivos de runs/collect-20261217T192618Z/results/ con su contrato; Q3: 0 de 0 evaluados (ninguno con 20 retornos previos): datos insuficientes, no un archivo roto
+  AVISO traza verificada · collect-20261217T192618Z: La corrida collect-20261217T192618Z no tiene traza verificada (TRACE.md)
+  OK    diario local (opcional) · collect-20261217T192618Z: 1 archivo(s) en data/journal/collect-20261217T192618Z
+  OK    lago local (opcional) · collect-20261217T192618Z: data/runs/collect-20261217T192618Z/lake/silver presente
+  OK    captura (colector + ETL) · collect-20261217T211945Z: collect-20261217T211945Z: 2 912 tickers, 2026-12-17
+  OK    resumen del ETL · collect-20261217T211945Z: bronze 2 912 → silver 2 912 → 69 barras gold (Spark 3.5.8)
+  OK    barras gold · collect-20261217T211945Z: 69 barras de 5 activos
+  OK    análisis Q1–Q5 · collect-20261217T211945Z: 10 archivos de runs/collect-20261217T211945Z/results/ con su contrato; Q3: 0 de 0 evaluados (ninguno con 20 retornos previos): datos insuficientes, no un archivo roto
+  AVISO traza verificada · collect-20261217T211945Z: La corrida collect-20261217T211945Z no tiene traza verificada (TRACE.md)
+  OK    diario local (opcional) · collect-20261217T211945Z: 1 archivo(s) en data/journal/collect-20261217T211945Z
+  OK    lago local (opcional) · collect-20261217T211945Z: data/runs/collect-20261217T211945Z/lake/silver presente
+  OK    conclusiones de Spark · collect-20261123T184518Z: 37 frases de la página de Spark (Q1–Q5, x1–x6, capas)
+  OK    análisis adicionales x1–x6 · collect-20261123T184518Z: 6 CSV + meta en runs/collect-20261123T184518Z/extra; x4 a 10 s = Q2 en 10 pares (máx |Δρ| 4.4e-16, mismo n)
+  OK    conclusiones de Spark · collect-20261217T170221Z: 37 frases de la página de Spark (Q1–Q5, x1–x6, capas)
+  OK    análisis adicionales x1–x6 · collect-20261217T170221Z: 6 CSV + meta en runs/collect-20261217T170221Z/results; x4 a 10 s = Q2 en 10 pares (máx |Δρ| 1.1e-15, mismo n)
+  OK    conclusiones de Spark · collect-20261217T192618Z: 37 frases de la página de Spark (Q1–Q5, x1–x6, capas)
+  OK    análisis adicionales x1–x6 · collect-20261217T192618Z: 6 CSV + meta en runs/collect-20261217T192618Z/results; x4 a 10 s = Q2 en 10 pares (máx |Δρ| 1.1e-16, mismo n)
+  OK    conclusiones de Spark · collect-20261217T211945Z: 37 frases de la página de Spark (Q1–Q5, x1–x6, capas)
+  OK    análisis adicionales x1–x6 · collect-20261217T211945Z: 6 CSV + meta en runs/collect-20261217T211945Z/results; x4 a 10 s = Q2 en 10 pares (máx |Δρ| 5.6e-16, mismo n)
+Servidor:
+  OK    127.0.0.1:8501 libre
+Resultado: el modo grabado está listo, con 3 aviso(s)
+revisar exit 0

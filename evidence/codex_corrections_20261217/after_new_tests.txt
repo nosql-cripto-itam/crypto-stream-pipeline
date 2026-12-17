@@ -1,0 +1,6 @@
+All checks passed!
+100 files already formatted
+ruff exit 0
+.......................................                                  [100%]
+111 passed in 45.31s
+new tests (+ franja de Mercado) exit 0

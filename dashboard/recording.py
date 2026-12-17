@@ -9,10 +9,13 @@ Solo lógica (sin Streamlit): la interfaz llama a `start` y a `current` y pinta 
   Todo eso, desde el escaneo de `/proc` hasta reescribir el candado con el pid, corre bajo una
   guarda: un `threading.Lock` del módulo (dos pestañas de Streamlit son hilos del mismo proceso) y
   `flock` sobre `.guard` (dos tableros). La guarda no espera: si está tomada, se rechaza.
+- **Solo el clúster del proyecto.** Antes de todo, `CB_CASSANDRA_HOSTS` efectivo (entorno + `.env`,
+  ya cargado por `dashboard.data`) debe ser uno o varios de 127.0.0.1:19041–19043
+  (`config.recording_hosts`); el hijo recibe ese valor validado fijado en su entorno.
 - **Sin shell y sin secretos.** El hijo es `python -m coinbase_pipeline.recording` con una lista de
   argumentos fija y lo lanza `coinbase_pipeline.recording.launch` (`dashboard/` no lanza procesos
-  por su cuenta); hereda el entorno del tablero y carga `.env` por su cuenta. Lo que se muestra
-  (error, log) pasa por `sanitize`.
+  por su cuenta); hereda el entorno del tablero (con el destino fijado) y carga `.env` por su
+  cuenta. Lo que se muestra (error, log) pasa por `sanitize`.
 - **Nunca se inventa progreso.** Recibidos/escritos/pendientes salen de la fila de
   `collector_status` de ESTA corrida y solo si tiene ≤15 s; si no, None («sin dato»).
 
@@ -35,6 +38,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from coinbase_pipeline import config
 from coinbase_pipeline.recording import (
     LOCK_NAME,
     MINUTES,
@@ -116,6 +120,15 @@ class Collector:
 
 def enabled() -> bool:
     return os.environ.get(ENV_FLAG) == "1"
+
+
+def destination_problem() -> str | None:
+    """Por qué el destino de Cassandra no sirve para grabar; None si es el clúster del proyecto."""
+    try:
+        config.recording_hosts()
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 # Las carpetas se resuelven al llamar, no al definir la función: así reasignar `CONTROL_DIR` o
@@ -350,6 +363,11 @@ def start(
         return StartResult(
             False, f"La grabación desde el tablero está deshabilitada ({ENV_FLAG}=1)."
         )
+    # Antes de cualquier otra cosa (ni /proc ni candado): el destino debe ser el clúster propio.
+    try:
+        hosts = config.recording_hosts()
+    except ValueError as exc:
+        return StartResult(False, f"{exc}.")
     # Solo enteros: `5.0 in MINUTES` es True, pero el hijo recibiría «5.0» y argparse lo rechaza.
     if type(minutes) is not int or minutes not in MINUTES:
         allowed = ", ".join(str(m) for m in MINUTES)
@@ -358,7 +376,7 @@ def start(
         if not guarded:
             return StartResult(False, "Otro arranque de grabación está en curso; intenta de nuevo.")
         return _start_guarded(
-            minutes, status_row, status_ok, now, popen, proc_root, control_dir, root or ROOT
+            minutes, status_row, status_ok, now, popen, proc_root, control_dir, root or ROOT, hosts
         )
 
 
@@ -371,6 +389,7 @@ def _start_guarded(
     proc_root: Path,
     control_dir: Path,
     root: Path,
+    hosts: str,
 ) -> StartResult:
     collectors = active_collectors(proc_root)
     if collectors:
@@ -421,8 +440,13 @@ def _start_guarded(
         release_lock(lock, run_id)
         shown = ", ".join(p.relative_to(root).as_posix() for p in taken)
         return StartResult(False, f"{run_id} ya tiene datos ({shown}); intenta en un segundo.")
+    # El hijo usa exactamente el destino validado: `load_dotenv` no pisa una variable ya puesta,
+    # así que un `.env` que cambie entre esta validación y el arranque del hijo no lo mueve.
+    child_env = {**os.environ, "CB_CASSANDRA_HOSTS": hosts}
     try:
-        child = launch(argv, cwd=root, log_path=log_path(run_id, control_dir), popen=popen)
+        child = launch(
+            argv, cwd=root, log_path=log_path(run_id, control_dir), popen=popen, env=child_env
+        )
     except Exception as exc:
         release_lock(lock, run_id)
         return StartResult(False, sanitize(f"No se pudo lanzar la grabación: {exc}"))
@@ -462,6 +486,13 @@ def _assess(
     if state and state.get("phase") == "done":
         return Phase.DONE, "La captura terminó y dejó collect_report.json."
     if state and state.get("phase") == "failed":
+        if state.get("failure") == "empty":
+            return (
+                Phase.FAILED,
+                "Captura vacía: el colector terminó sin ningún ticker válido; no se procesa.",
+            )
+        if state.get("exit_code") == 0:
+            return Phase.FAILED, "La captura terminó sin un informe utilizable."
         return Phase.FAILED, f"La captura terminó con código {state.get('exit_code')}."
     source = state or lock or {}
     run_id = source.get("run_id")

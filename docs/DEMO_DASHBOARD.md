@@ -21,7 +21,7 @@ Abrir http://localhost:8501. El selector de arriba a la derecha dice «Captura d
 
 Una pregunta a la vez con la barra numerada; cada una tiene una gráfica, una conclusión que sale del CSV de Spark y la metodología en «Metodología y fuente».
 
-- **1 · Correlación** (abre sola): «Los cinco activos se movieron juntos en esta hora: todas las correlaciones de retornos de 10 s son positivas, de 0.68 a 0.83. BTC–ETH es el par más alto (0.83, con 367 barras); XRP–DOGE, el más bajo (0.68, 193 barras, porque DOGE cotiza poco).» Opcional: «Por frecuencia» (30 s y 60 s cambian poco el orden) o «Móvil» (la correlación de 5 min no es constante).
+- **1 · Correlación** (abre sola): «Los cinco activos se movieron juntos en esta hora: todas las correlaciones de retornos de 10 s son positivas, de 0.68 a 0.83. BTC–ETH es el par más alto (0.83, con 367 barras); XRP–DOGE, el más bajo (0.68, 193 barras, porque DOGE cotiza poco).» Opcional: «Por frecuencia»: todas siguen positivas, pero el par más alto cambia (10 s: BTC–ETH 0.83, n = 367; 30 s: BTC–SOL 0.82, n = 123, con BTC–ETH 0.80 en segundo lugar; 60 s: BTC–ETH 0.84, n = 61). No decir que el orden se mantiene: con n de 123 y 61 las diferencias entre pares son chicas frente al error. O «Móvil» (la correlación de 5 min no es constante).
 - **2 · Volatilidad**: «DOGE varió más entre barras (7.7 bps de σ) y BTC menos (4.5 bps). La σ móvil muestra que los primeros 10 minutos fueron los más agitados.» La anualizada es solo ilustrativa.
 - **3 · Rendimiento**: «Base 100: SOL terminó en 101.2 y ETH en 100.3; la peor caída desde un pico fue de ETH, −1.03 %.»
 - **4 · Liquidez**: «El spread mediano de BTC es 0.05 bps; el de DOGE, 6.3 bps.» No afirmar una relación con la volatilidad: son cinco activos.

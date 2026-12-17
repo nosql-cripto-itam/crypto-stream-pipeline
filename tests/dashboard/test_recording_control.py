@@ -62,12 +62,15 @@ class FakePopen:
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, approved_destination):
+    # (`approved_destination`: la validación de destino pasa sin cambiar CB_CASSANDRA_HOSTS.)
     monkeypatch.setenv(rec.ENV_FLAG, "1")
     proc = tmp_path / "proc"
     proc.mkdir()
     control = tmp_path / "recordings"
-    return SimpleNamespace(proc=proc, control=control, popen=FakePopen(proc))
+    return SimpleNamespace(
+        proc=proc, control=control, popen=FakePopen(proc), hosts=approved_destination
+    )
 
 
 def start(env, minutes=5, status_row=None, status_ok=True, now=NOW):
@@ -117,7 +120,9 @@ def test_start_launches_fixed_argv_without_shell(env):
     assert kwargs["stdin"] is subprocess.DEVNULL
     assert kwargs["stderr"] is subprocess.STDOUT
     assert kwargs["close_fds"] is True
-    assert "shell" not in kwargs and "env" not in kwargs
+    assert "shell" not in kwargs
+    # F03: el entorno del hijo es el del tablero con el destino validado fijado; nada más cambia.
+    assert kwargs["env"] == {**os.environ, "CB_CASSANDRA_HOSTS": env.hosts}
     assert kwargs["stdout"].closed  # el tablero no se queda con el descriptor del log
     assert Path(kwargs["stdout"].name) == rec.log_path(RID, env.control)
     lock = lock_of(env)
@@ -517,7 +522,14 @@ def test_only_dashboard_recording_reaches_launch_and_launch_is_safe():
     (call,) = popen_calls
     keywords = {k.arg for k in call.keywords}
     assert None not in keywords  # sin **kwargs que pudieran colar shell o env
-    assert not keywords & {"shell", "env", "executable", "preexec_fn"}
+    assert not keywords & {"shell", "executable", "preexec_fn"}
+    # `env` solo como copia de lo que pasa quien llama (F03: el tablero fija ahí el destino
+    # validado); quien llama es solo `rec.start`, con el entorno del tablero más esa variable.
+    (env_kw,) = [k for k in call.keywords if k.arg == "env"]
+    assert ast.unparse(env_kw.value) == "None if env is None else dict(env)"
+    source = inspect.getsource(rec._start_guarded)
+    assert 'child_env = {**os.environ, "CB_CASSANDRA_HOSTS": hosts}' in source
+    assert source.count("env=") == 1 and "env=child_env" in source
     first = call.args[0]
     assert isinstance(first, ast.Call) and first.func.id == "list"  # lista de argumentos
 

@@ -107,7 +107,10 @@ def q3_counts(by: pd.DataFrame, q1: pd.DataFrame | None = None) -> dict[str, int
     """Retornos evaluados por Q3 frente al total de Q1 (los demás no tenían historia suficiente).
 
     Con Q1, cada activo debe tener a lo más tantos evaluados como retornos: si no, Q3 y Q1 no
-    vienen de la misma corrida y la frase no se arma (`InvalidSource`).
+    vienen de la misma corrida y la frase no se arma (`InvalidSource`). Un activo de Q1 sin fila
+    en Q3 tiene 0 evaluados: Spark agrupa Q3 solo sobre los retornos con z, así que un activo con
+    retornos observados pero ninguno evaluable no aparece ahí. Un activo de Q3 que falta en Q1 sí
+    es una incoherencia.
     """
     if by.empty:
         # Ningún retorno evaluado (`data.nothing_scored`): no hay nada que cruzar con Q1.
@@ -119,11 +122,7 @@ def q3_counts(by: pd.DataFrame, q1: pd.DataFrame | None = None) -> dict[str, int
             .to_frame()
             .join(q1.set_index("product_id")["n_returns"], how="outer")
         )
-        bad = both[
-            both["n_scored"].isna()
-            | both["n_returns"].isna()
-            | (both["n_scored"] > both["n_returns"])
-        ]
+        bad = both[both["n_returns"].isna() | (both["n_scored"].fillna(0) > both["n_returns"])]
         if not bad.empty:
             raise InvalidSource(
                 f"Q3 y Q1 no cuadran por activo (evaluados > retornos o activo faltante): {sorted(bad.index)}"
@@ -902,10 +901,11 @@ def abrupt_asset_counts(
 ) -> dict[str, int | float | None]:
     """Evaluados, no evaluados (Q1 − Q3), eventos y máximo |z| de un activo; None si no se sabe.
 
-    Con Q3 sin filas (ningún retorno evaluado en toda la corrida) el activo tiene 0 evaluados y
-    0 eventos, y su máximo |z| no existe (None).
+    Un activo sin fila en Q3 (ningún retorno suyo evaluado; o Q3 entero vacío) tiene 0 evaluados
+    y 0 eventos, y su máximo |z| no existe (None): todos sus retornos observados quedan como no
+    evaluados.
     """
-    if by.empty:
+    if by.empty or product not in set(by["product_id"]):
         row = pd.Series({"n_scored": 0, "n_abs_z_gt_3": 0, "max_abs_z": float("nan")})
     else:
         row = by.set_index("product_id").loc[product]

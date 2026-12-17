@@ -36,7 +36,7 @@ def kill(root: Path, pid: int) -> None:
 
 
 @pytest.fixture
-def redirected(tmp_path, monkeypatch):
+def redirected(tmp_path, monkeypatch, approved_destination):
     """`rec.CONTROL_DIR` y `rec.PROC` reasignados: nadie pasa carpetas explícitas."""
     monkeypatch.setenv(rec.ENV_FLAG, "1")
     control, proc = tmp_path / "recordings", tmp_path / "proc"

@@ -688,11 +688,28 @@ def _status_age(obs: runtime.Observation, row: Mapping[str, Any] | None) -> floa
     return None if updated is None else (obs.now - updated).total_seconds()
 
 
+LOOPBACK = "127.0.0.1"
+
+
+def loopback_problem() -> str | None:
+    """La grabación exige que el servidor escuche solo en 127.0.0.1 (`scripts/dashboard.sh grabar`
+    lo fija y lo comprueba antes de arrancar); esto lo vuelve a mirar dentro de la app por si se
+    lanzó Streamlit a mano con otra dirección."""
+    address = st.get_option("server.address")
+    if address == LOOPBACK:
+        return None
+    shown = address or "todas las interfaces"
+    return f"Para grabar, el tablero debe escuchar solo en 127.0.0.1 (server.address = {shown})"
+
+
 def start_blocked(obs: runtime.Observation, kind: str) -> str | None:
     """Por qué no se puede iniciar ahora, con los mismos criterios que `rec.start` (que vuelve a
     comprobarlos al hacer clic); None si se puede."""
     if kind in KIND_ACTIVE:
         return "Hay una grabación en curso"
+    for problem in (loopback_problem(), rec.destination_problem()):
+        if problem:
+            return problem.rstrip(".")
     row, _, why = recording_inputs(obs)
     if why is not None:
         return why
@@ -787,6 +804,10 @@ def _start_clicked(minutes: int) -> None:
     `rec.start` dejan pasar solo a una. El cambio de forma de la franja (alto de la gráfica,
     refresco) lo detecta el fragmento de la franja y pide una ejecución completa.
     """
+    exposed = loopback_problem()
+    if exposed:
+        st.session_state[REC_MSG_KEY] = f"{exposed}."
+        return
     obs = runtime.observation()
     view, kind = recording_view(obs)
     if view is not None and kind in KIND_ACTIVE:
@@ -960,6 +981,9 @@ def _details(view: rec.RecordingView, kind: str) -> None:
                 "código de salida": view.exit_code,
                 "error": view.error,
                 "diario": data.rel(view.journal_dir) if view.journal_dir else None,
+                "informe": data.rel(view.journal_dir / "collect_report.json")
+                if view.journal_dir and (view.journal_dir / "collect_report.json").exists()
+                else None,
                 "estado": data.rel(view.state_path),
                 "registro": data.rel(view.log_path),
             }
