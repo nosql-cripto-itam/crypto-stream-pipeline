@@ -1,6 +1,8 @@
 """Accesores con caché acotada y el cálculo del modo (grabado / conectado / en vivo).
 
-- Archivos versionados: `cache_data` con la fecha de modificación en la clave, sin TTL.
+- Archivos versionados: `cache_data` con la corrida (`RunBundle.key`), las rutas y su fecha de
+  modificación en la clave, sin TTL. La corrida elegida vive en `st.session_state["cb_run"]`;
+  sin argumento, cada accesor lee la evidencia histórica (la que cita Resiliencia).
 - Cassandra: una observación (`live.LiveClient.observe`) con TTL de 5 s, compartida por todas las
   vistas; el sondeo TCP, 3 s. El colector publica su estado cada 5 s.
 - Una sola instancia de `LiveClient` por proceso (`cache_resource`), con roles de solo lectura;
@@ -14,53 +16,176 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import streamlit as st
 
-from dashboard import data, live
+from dashboard import data, live, runs
 
 FORCE_KEY = "forced_recorded"
 
 
+RUN_KEY = "cb_run"  # run_id elegido en ESTA sesión del navegador (nunca un global de módulo)
+
+
 def _mtime(*paths) -> tuple[float, ...]:
-    return tuple(p.stat().st_mtime if p.exists() else 0.0 for p in paths)
+    return tuple(p.stat().st_mtime if p is not None and p.exists() else 0.0 for p in paths)
+
+
+# --- Corridas ----------------------------------------------------------------------------------
+
+
+@st.cache_data(ttl=5, show_spinner=False)
+def _discover() -> tuple[list[runs.RunBundle], list[str]]:
+    # 5 s: un manifiesto nuevo aparece sin reiniciar; los hashes tienen su propia caché.
+    return runs.discover()
+
+
+def run_choices() -> tuple[list[runs.RunBundle], list[str]]:
+    """(corridas válidas, motivos de omisión). Nunca lanza: sin manifiestos, las rutas históricas."""
+    try:
+        bundles, skipped = _discover()
+    except Exception as exc:  # un error inesperado no tumba la página: rutas históricas
+        return [runs.DEFAULT_BUNDLE], [
+            f"no se pudieron leer los manifiestos ({type(exc).__name__})"
+        ]
+    return (bundles or [runs.DEFAULT_BUNDLE]), skipped
+
+
+# La corrida resuelta UNA vez por ejecución completa de la página (`pin_bundle`, desde
+# `shell.page_top`). Todas las lecturas de esa ejecución, y los refrescos del fragmento de cabecera
+# que la siguen, usan este mismo objeto: si el descubrimiento (TTL 5 s) cambia a media página, una
+# vista nunca mezcla paneles de dos corridas.
+PIN_KEY = "_cb_run_pinned"
+# (run_id pedido, motivo, run_id que se muestra) cuando la corrida elegida dejó de ser válida.
+DROPPED_KEY = "_cb_run_dropped"
+
+
+def _resolve(store: Any) -> tuple[runs.RunBundle, list[str]]:
+    bundles, skipped = run_choices()
+    return runs.choose(bundles, store.get(RUN_KEY)), skipped
+
+
+def pin_bundle(store: Any = None) -> runs.RunBundle:
+    """Resuelve la corrida de esta ejecución y la fija en la sesión (ver `PIN_KEY`).
+
+    Si la corrida guardada en `cb_run` ya no es válida (p. ej. `process_run.sh` la marcó
+    «processing» para reprocesarla), no se cae en silencio a otra: la sesión pasa a la de por
+    omisión con `select_run` (suelta el `trade_id` del explorador, que era de la otra captura) y
+    deja en `DROPPED_KEY` el motivo para que la página lo diga.
+    """
+    store = st.session_state if store is None else store
+    wanted = store.get(RUN_KEY)
+    chosen, skipped = _resolve(store)
+    if wanted is not None and wanted != chosen.run_id:
+        prefix = f"{wanted}: "
+        why = next(
+            (s.removeprefix(prefix) for s in skipped if s.startswith(prefix)),
+            "ya no está entre las corridas válidas",
+        )
+        select_run(chosen.run_id, store)
+        store[DROPPED_KEY] = (wanted, why, chosen.run_id)
+    store[PIN_KEY] = chosen
+    return chosen
+
+
+def bundle(store: Any = None) -> runs.RunBundle:
+    """La corrida de esta ejecución: la fijada por `pin_bundle` o, sin fijar, la elegida en la
+    sesión (`st.session_state["cb_run"]`) o la de por omisión."""
+    store = st.session_state if store is None else store
+    pinned = store.get(PIN_KEY)
+    if pinned is not None:
+        return pinned
+    return _resolve(store)[0]
+
+
+def pin_is_current(store: Any = None) -> bool:
+    """¿La corrida fijada sigue entre las válidas, con los mismos artefactos? (sin fijar: sí)."""
+    store = st.session_state if store is None else store
+    pinned = store.get(PIN_KEY)
+    if pinned is None:
+        return True
+    bundles, _ = run_choices()
+    return any(b.key == pinned.key for b in bundles)
+
+
+def select_run(run_id: str, store: Any = None) -> None:
+    """Cambia la corrida de la sesión y suelta lo que dependía de la anterior."""
+    store = st.session_state if store is None else store
+    if store.get(RUN_KEY) == run_id:
+        return
+    store[RUN_KEY] = run_id
+    # La observación guardada se rehace en el siguiente ciclo; la corrida se vuelve a fijar en la
+    # siguiente ejecución completa.
+    for key in (*RUN_SCOPED_KEYS, OBSERVATION_KEY, PIN_KEY):
+        store.pop(key, None)
+
+
+# Estado de sesión que pertenece a una corrida: el trade_id del explorador es de esa captura.
+RUN_SCOPED_KEYS = ("tr_tid", "tr_last")
+
+
+def _key(b: runs.RunBundle | None, *paths) -> tuple:
+    """Clave de caché: la corrida (o «histórico»), las rutas efectivas y sus fechas de modificación.
+
+    Las rutas van en la clave porque las de la corrida histórica siguen a los atributos vigentes de
+    `data` (las pruebas los sustituyen); `bundle.key` distingue corridas y versiones de una corrida.
+    """
+    return ("historico" if b is None else b.key, tuple(str(p) for p in paths), _mtime(*paths))
+
+
+# --- Fuentes de la corrida (con `b=None`, la evidencia histórica) --------------------------------
+# Las funciones cacheadas reciben la clave y el bundle con guion bajo (Streamlit no lo hashea): dos
+# pestañas con corridas distintas nunca comparten un frame.
 
 
 @st.cache_data(show_spinner=False)
-def _bars(stamp):
-    return data.load_bars()
+def _bars(key, _b):
+    return data.load_bars(_b)
 
 
-def bars():
-    return _bars(_mtime(data.RESULTS / "bars_10s.csv"))
-
-
-@st.cache_data(show_spinner=False)
-def _csv(name: str, stamp):
-    return data.load_csv(name)
-
-
-def csv(name: str):
-    return _csv(name, _mtime(data.RESULTS / name))
+def bars(b: runs.RunBundle | None = None):
+    return _bars(_key(b, data.resolve(b).results / "bars_10s.csv"), b)
 
 
 @st.cache_data(show_spinner=False)
-def _series(name: str, stamp):
-    return data.load_series(name)
+def _csv(name: str, key, _b):
+    return data.load_csv(name, _b)
 
 
-def series(name: str):
-    return _series(name, _mtime(data.RESULTS / name))
+def csv(name: str, b: runs.RunBundle | None = None):
+    return _csv(name, _key(b, data.resolve(b).results / name), b)
 
 
 @st.cache_data(show_spinner=False)
-def _capture(stamp) -> data.Capture:
-    return data.load_capture()
+def _series(name: str, key, _b):
+    return data.load_series(name, _b)
 
 
-def capture() -> data.Capture:
-    return _capture(_mtime(data.CAPTURE_REPORT, data.RESULTS / "etl_summary.json"))
+def series(name: str, b: runs.RunBundle | None = None):
+    return _series(name, _key(b, data.resolve(b).results / name), b)
+
+
+@st.cache_data(show_spinner=False)
+def _capture(key, _b) -> data.Capture:
+    return data.load_capture(_b)
+
+
+def capture(b: runs.RunBundle | None = None) -> data.Capture:
+    """Resumen de la captura. Sin argumento, la captura histórica (la de los experimentos)."""
+    paths = data.resolve(b)
+    return _capture(_key(b, paths.capture_report, paths.results / "etl_summary.json"), b)
+
+
+@st.cache_data(show_spinner=False)
+def _run_reconcile(key, _b) -> dict:
+    return data.load_run_reconcile(_b)
+
+
+def run_reconcile(b: runs.RunBundle | None = None) -> dict:
+    """Reconciliación de la captura de la corrida (cabecera); no la del experimento."""
+    return _run_reconcile(_key(b, data.resolve(b).reconcile), b)
 
 
 @st.cache_data(show_spinner=False)
@@ -69,6 +194,7 @@ def _experiments(stamp):
 
 
 def experiments():
+    """Experimentos de nodos caídos: evidencia histórica fija, sea cual sea la corrida elegida."""
     return _experiments(
         _mtime(
             data.EVIDENCE / "cassandra_node_down.txt",
@@ -83,6 +209,7 @@ def _reconcile(stamp):
 
 
 def reconcile():
+    """Diario contra Cassandra antes y después del replay del experimento 2 (histórico fijo)."""
     return _reconcile(
         _mtime(
             data.EVIDENCE / "reconcile_capture_before_replay.json",
@@ -92,34 +219,44 @@ def reconcile():
 
 
 @st.cache_data(show_spinner=False)
-def _trace_sections(stamp):
-    return data.parse_trace_md()
+def _trace_sections(key, _b):
+    return data.parse_trace_md(bundle=_b)
 
 
-def trace_sections():
-    return _trace_sections(_mtime(data.TRACE_MD))
+def trace_sections(b: runs.RunBundle | None = None):
+    path = data.resolve(b).trace_md
+    if path is None:  # la corrida no tiene traza: no se cae a la histórica (es de otra corrida)
+        return data.parse_trace_md(bundle=b)
+    return _trace_sections(_key(b, path), b)
 
 
 @st.cache_data(show_spinner=False)
-def _etl_summary(stamp):
-    return data.load_json(data.RESULTS / "etl_summary.json")
+def _result_json(name: str, key, _b):
+    return data.result_json(name, _b)
 
 
-def etl_summary():
-    return _etl_summary(_mtime(data.RESULTS / "etl_summary.json"))
+def result_json(name: str, b: runs.RunBundle | None = None):
+    """Un JSON de los resultados de la corrida (p. ej. `analytics_meta.json`)."""
+    return _result_json(name, _key(b, data.resolve(b).results / name), b)
+
+
+def etl_summary(b: runs.RunBundle | None = None):
+    return result_json("etl_summary.json", b)
 
 
 @st.cache_resource(show_spinner=False)
-def _journal_index(stamp):
-    return data.build_journal_index(data.journal_dir())
+def _journal_index(key):
+    return data.build_journal_index(Path(key[1][0]))
 
 
-def journal_index():
-    """Índice del diario local (≈1 s la primera vez). Un fallo no se guarda en caché."""
+def journal_index(b: runs.RunBundle | None = None):
+    """Índice del diario local de la corrida. Un fallo no se guarda en caché."""
     try:
-        directory = data.journal_dir()
+        directory = data.journal_dir(b)
         files = sorted(directory.glob("*.ndjson")) if directory.is_dir() else []
-        return _journal_index(_mtime(directory, *files)), None
+        if not files and not directory.is_dir():
+            raise data.SourceMissing(f"No existe {data.rel(directory)} (data/ no se versiona)")
+        return _journal_index(_key(b, directory, *files)), None
     except data.SourceMissing as exc:
         return None, str(exc)
 

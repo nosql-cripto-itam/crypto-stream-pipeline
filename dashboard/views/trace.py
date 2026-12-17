@@ -98,6 +98,21 @@ button[kind="primaryFormSubmit"] p { color: var(--bg) !important; font-weight: 6
 """
 
 
+def _run():
+    """La corrida elegida en la sesión: todo lo de esta página sale de ella."""
+    return runtime.bundle()
+
+
+def _res() -> str:
+    """Directorio de resultados de la corrida, relativo (para citar la fuente)."""
+    return data.rel(data.resolve(_run()).results)
+
+
+def _trace_label() -> str:
+    path = data.resolve(_run()).trace_md
+    return data.rel(path) if path is not None else "TRACE.md (esta corrida no tiene)"
+
+
 def _pretty(raw: str) -> str:
     try:
         return json.dumps(json.loads(raw), indent=2, ensure_ascii=False)
@@ -131,7 +146,7 @@ def _verified_answer() -> str:
     cuerpo de la página, y así no aparece duplicado ni se cuela en la vista del explorador.
     """
     try:
-        return claims.trace_answer(runtime.trace_sections())
+        return claims.trace_answer(runtime.trace_sections(_run()))
     except Exception:
         return ""
 
@@ -198,7 +213,7 @@ def _gold_chart(sec, raw: dict, bar: pd.Timestamp, bar_end: pd.Timestamp, step: 
     """Cierres de BTC alrededor de la barra; cada punto se dibuja al terminar su barra de 10 s,
     que es cuando el cierre queda fijado: así el evento cae justo sobre el punto de su barra."""
     product = raw["product_id"]
-    rows = _bar_window(runtime.bars(), bar, product)
+    rows = _bar_window(runtime.bars(_run()), bar, product)
     if rows.empty:
         raise data.SourceMissing("bars_10s.csv sin barras alrededor del evento")
     color = ui.ASSET_COLORS.get(product, ui.INK_2)
@@ -230,7 +245,7 @@ def _gold_chart(sec, raw: dict, bar: pd.Timestamp, bar_end: pd.Timestamp, step: 
 def _q5_chart(raw: dict, bar: pd.Timestamp, bar_end: pd.Timestamp, step: timedelta) -> None:
     """Cierre, SMA6 y SMA18 de Q5 alrededor de la barra, con la misma convención de tiempo."""
     product = raw["product_id"]
-    rows = _bar_window(runtime.series("q5_ma_series.csv"), bar, product)
+    rows = _bar_window(runtime.series("q5_ma_series.csv", _run()), bar, product)
     if rows.empty:
         raise data.SourceMissing("q5_ma_series.csv sin filas alrededor del evento")
     ends = rows["bar_start"] + step
@@ -382,7 +397,7 @@ def _detail(key: str, sec: dict, stations: dict, etl: dict) -> None:
             ui.html_block(
                 ui.heading("Lo que silver agrega", f"en toda la captura: {counts['duplicates_removed']} duplicados, {counts['quarantine']} en cuarentena")
                 + f'<table class="tr-env">{"".join(f"<tr><td>{ui.esc(k)}</td><td>{ui.esc(v)}</td></tr>" for k, v in added.items())}</table>'
-                + f'<div class="cc-src">{ui.source_note("results/etl_summary.json")} · duplicados y cuarentena</div>'
+                + f'<div class="cc-src">{ui.source_note(f"{_res()}/etl_summary.json")} · duplicados y cuarentena</div>'
             )  # fmt: skip
 
         def silver_record() -> None:
@@ -402,7 +417,9 @@ def _detail(key: str, sec: dict, stations: dict, etl: dict) -> None:
             # Guard propio: si falta el CSV, solo la gráfica queda «no disponible» (la traza sigue).
             with ui.guard("Traza"):
                 _gold_chart(sec, raw, bar, bar_end, step)
-                ui.html_block(f'<div class="cc-src">{ui.source_note("results/bars_10s.csv")}</div>')
+                ui.html_block(
+                    f'<div class="cc-src">{ui.source_note(f"{_res()}/bars_10s.csv")}</div>'
+                )
         with right:
             ret_bps = float(gold["log_return"]) * 1e4
             cover = (
@@ -432,7 +449,7 @@ def _detail(key: str, sec: dict, stations: dict, etl: dict) -> None:
             with ui.guard("Traza"):
                 _q5_chart(raw, bar, bar_end, step)
                 ui.html_block(
-                    f'<div class="cc-src">{ui.source_note("results/q5_ma_series.csv")}</div>'
+                    f'<div class="cc-src">{ui.source_note(f"{_res()}/q5_ma_series.csv")}</div>'
                 )
         with right:
             ui.html_block(
@@ -449,6 +466,9 @@ def _detail(key: str, sec: dict, stations: dict, etl: dict) -> None:
         counts = etl["counts"]
         no_gaps = " (sin huecos de trade_id)" if float(gold["coverage"]) == 1.0 else ""
         sym = raw["product_id"].split("-")[0]
+        # El régimen sale de la traza de la corrida (no siempre es bajista, como en la del 23 nov).
+        below = metrics["regime_sma"] < 0
+        relation, regime = ("por debajo de", "bajista") if below else ("por encima de", "alcista")
         with left:
             ui.html_block(
                 ui.heading("Qué nos dice este evento")
@@ -459,8 +479,8 @@ def _detail(key: str, sec: dict, stations: dict, etl: dict) -> None:
                 f"Esa barra agrupó {ui.esc(gold['n_ticks'])} ticks con cobertura {ui.esc(gold['coverage'])}{no_gaps} "
                 f"y cerró {_signed(ret_bps)} bps frente a la anterior.<br><br>"
                 f"Ese retorno aporta el {metrics['share_var_pct']:.2f} % de la varianza con que se calcula la volatilidad de {ui.esc(sym)} (Q1), "
-                f"y en ese momento la SMA6 ({metrics['sma_fast']:,.2f}) estaba por debajo de la SMA18 ({metrics['sma_slow']:,.2f}): "
-                "régimen bajista en Q5.<br><br>"
+                f"y en ese momento la SMA6 ({metrics['sma_fast']:,.2f}) estaba {relation} la SMA18 ({metrics['sma_slow']:,.2f}): "
+                f"régimen {regime} en Q5.<br><br>"
                 "El mismo texto de Coinbase (<code>raw</code>) está en el diario y en Cassandra carácter por carácter; "
                 f"silver tipa, deduplica, marca banderas y enriquece (en esta captura: "
                 f"{ui.esc(counts['duplicates_removed'])} duplicados, {ui.esc(counts['quarantine'])} en cuarentena), "
@@ -468,19 +488,19 @@ def _detail(key: str, sec: dict, stations: dict, etl: dict) -> None:
             )  # fmt: skip
             ui.html_block(
                 '<div class="cc-src" style="margin-top:14px">La interpretación se compone con los valores de '
-                "<code>docs/TRACE.md</code> y <code>results/etl_summary.json</code>; no agrega datos nuevos.</div>"
+                f"<code>{ui.esc(_trace_label())}</code> y <code>{ui.esc(_res())}/etl_summary.json</code>; no agrega datos nuevos.</div>"
             )
 
 
 def _verified(context) -> None:
-    sec = runtime.trace_sections()  # primero: sin la traza, nada de esta vista se dibuja
-    etl = runtime.etl_summary()
+    sec = runtime.trace_sections(_run())  # primero: sin la traza, nada de esta vista se dibuja
+    etl = runtime.etl_summary(_run())
     stations_list = claims.trace_stations(sec, etl)
     stations = {s["key"]: s for s in stations_list}
     raw = json.loads(sec[1].code)
     with context:
         ui.html_block(
-            f'<div class="tr-prov">{ui.pill("verified", "VERIFICADO", "docs/TRACE.md")}'
+            f'<div class="tr-prov">{ui.pill("verified", "VERIFICADO", _trace_label())}'
             "<span>Generada por <code>spark_jobs/trace.py</code> sobre la captura real; la operación fija "
             f"el cierre de la barra mediana de {ui.esc(raw['product_id'].split('-')[0])} (no se eligió a mano).</span></div>"
         )
@@ -497,13 +517,13 @@ def _verified(context) -> None:
         ui.html_block(visuals.journey_svg(stations_list, active=key if key in stations else None))
     ui.html_block('<div class="cc-fold"></div>')
     _detail(key, sec, stations, etl)
-    ui.html_block(f'<div class="cc-src">{ui.source_note("docs/TRACE.md", kind="verified")}</div>')
+    ui.html_block(f'<div class="cc-src">{ui.source_note(_trace_label(), kind="verified")}</div>')
 
 
 def _suggestions(bars: pd.DataFrame) -> list[tuple[str, str, int]]:
     """Eventos reales con interés: el cierre de las barras con mayor |z| (Q3). Opcionales."""
     try:
-        moves = runtime.csv("q3_abrupt_moves.csv").head(3)
+        moves = runtime.csv("q3_abrupt_moves.csv", _run()).head(3)
     except data.SourceMissing:
         return []
     out = []
@@ -527,13 +547,13 @@ def _explorer(context) -> None:
     with context:
         ui.banner(
             "<b>Calculado por el tablero</b> a partir del diario local, Cassandra (lectura puntual "
-            "con la clave primaria completa) y los archivos de <code>results/</code>. No forma parte de "
-            "la evidencia verificada; la referencia es la traza de <code>docs/TRACE.md</code>. Solo "
-            f"eventos de la captura <code>{ui.esc(runtime.capture().run_id)}</code>.",
+            f"con la clave primaria completa) y los archivos de <code>{ui.esc(_res())}/</code>. No forma "
+            f"parte de la evidencia verificada; la referencia es la traza de <code>{ui.esc(_trace_label())}</code>. Solo "
+            f"eventos de la captura <code>{ui.esc(runtime.capture(_run()).run_id)}</code>.",
             "warn",
         )
-    cap = runtime.capture()
-    bars = runtime.bars()
+    cap = runtime.capture(_run())
+    bars = runtime.bars(_run())
     sugg = _suggestions(bars)
     if sugg:
         cols = st.columns([0.8] + [1] * len(sugg) + [1.2], vertical_alignment="center")
@@ -565,7 +585,7 @@ def _explorer(context) -> None:
     if submitted:
         st.session_state["tr_last"] = (product, int(tid))
     product, tid = st.session_state["tr_last"]
-    index, j_error = runtime.journal_index()
+    index, j_error = runtime.journal_index(_run())
     hit = index.get((product, tid)) if index else None
     row, c_error = None, None
     mode, _ = runtime.current()
@@ -583,9 +603,9 @@ def _explorer(context) -> None:
     with ui.guard("Traza"):
         stages = data.trace_event(
             product, tid, capture=cap, bars=bars,
-            q5=runtime.series("q5_ma_series.csv"), q3=runtime.series("q3_zscore_series.csv"),
-            q1=runtime.csv("q1_volatility.csv"), journal_index=index, journal_error=j_error,
-            cassandra_row=row, cassandra_error=c_error,
+            q5=runtime.series("q5_ma_series.csv", _run()), q3=runtime.series("q3_zscore_series.csv", _run()),
+            q1=runtime.csv("q1_volatility.csv", _run()), journal_index=index, journal_error=j_error,
+            cassandra_row=row, cassandra_error=c_error, bundle=_run(),
         )  # fmt: skip
         ui.html_block(
             ui.heading(
@@ -622,6 +642,7 @@ def render() -> None:
         number="04 · Trazabilidad",
         question="¿Podemos seguir un evento de punta a punta?",
         answer=_verified_answer if current == VIEWS[0] else _explorer_answer,
+        run=True,
     )
     st.html(CSS)
     context, switch = st.columns([3, 1], vertical_alignment="center")

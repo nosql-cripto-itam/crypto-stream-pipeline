@@ -27,20 +27,31 @@ def _short(product: str) -> str:
     return product.split("-")[0]
 
 
+def _run():
+    """La corrida elegida en la sesión: todo lo de esta página sale de sus resultados."""
+    return runtime.bundle()
+
+
+def _src(text: str) -> str:
+    """Cita con el directorio de resultados de la corrida en lugar de `results/`."""
+    res = data.rel(data.resolve(_run()).results)
+    return text if res == "results" else text.replace("results/", f"{res}/")
+
+
 def _caption(path: str, extra: str = "") -> None:
     ui.html_block(
-        f'<div class="cc-src">{ui.source_note(path)}{" · " + ui.esc(extra) if extra else ""}</div>'
+        f'<div class="cc-src">{ui.source_note(_src(path))}{" · " + ui.esc(_src(extra)) if extra else ""}</div>'
     )
 
 
 def _meta() -> dict:
-    return data.load_json(data.RESULTS / "analytics_meta.json")
+    return runtime.result_json("analytics_meta.json", _run())
 
 
 def _q1_or_none() -> pd.DataFrame | None:
     # El total de retornos (Q1) solo acota el texto de Q3; sin Q1, se dice solo lo evaluado.
     try:
-        return runtime.csv("q1_volatility.csv")
+        return runtime.csv("q1_volatility.csv", _run())
     except data.SourceMissing:
         return None
 
@@ -49,7 +60,7 @@ def _q1_or_none() -> pd.DataFrame | None:
 
 
 def _layers() -> None:
-    etl = runtime.etl_summary()
+    etl = runtime.etl_summary(_run())
     counts = etl["counts"]
     # Todo se arma antes de dibujar: si falta una clave, cae el panel entero, no medio panel.
     layers, links = claims.layer_cards(etl)
@@ -60,7 +71,7 @@ def _layers() -> None:
     detail = (
         f"{ui.esc(claims.outside_rows(etl))} Banderas de calidad en silver: {flags}.<br>"
         f"{ui.esc(claims.analytics_limit(etl))}<br>"
-        f"{ui.source_note('results/etl_summary.json')} · "
+        f"{ui.source_note(_src('results/etl_summary.json'))} · "
         f"Spark {ui.esc(etl['spark_version'])} · conector {ui.esc(etl['scc_version'])}"
     )
     ui.html_block(f'<div style="margin:2px 0 0">{svg}</div><div class="cc-src">{detail}</div>')
@@ -208,10 +219,10 @@ def _zscore_fig(z: pd.DataFrame, meta: dict, *, bar_s: int, height: int, labels:
 
 
 def _findings() -> None:
-    q4 = runtime.csv("q4_spread_vs_vol.csv")
-    q1 = runtime.csv("q1_volatility.csv")
-    z = runtime.series("q3_zscore_series.csv")
-    by = runtime.csv("q3_abrupt_by_product.csv")
+    q4 = runtime.csv("q4_spread_vs_vol.csv", _run())
+    q1 = runtime.csv("q1_volatility.csv", _run())
+    z = runtime.series("q3_zscore_series.csv", _run())
+    by = runtime.csv("q3_abrupt_by_product.csv", _run())
     full_meta = _meta()
     meta = full_meta["q3"]
     bar_s = int(full_meta["bar_seconds"])
@@ -248,8 +259,8 @@ def _findings() -> None:
         ui.html_block(
             f'<div class="cc-figlabel" style="margin-top:0">{ui.esc(scope)}</div>'
             f'<div class="cc-src" style="margin-top:2px">'
-            f"{ui.source_note('results/q3_zscore_series.csv')} · "
-            "<code>results/q3_abrupt_by_product.csv</code></div>"
+            f"{ui.source_note(_src('results/q3_zscore_series.csv'))} · "
+            f"<code>{ui.esc(_src('results/q3_abrupt_by_product.csv'))}</code></div>"
         )
 
 
@@ -257,7 +268,7 @@ def _findings() -> None:
 
 
 def _q1() -> None:
-    q1 = runtime.csv("q1_volatility.csv")
+    q1 = runtime.csv("q1_volatility.csv", _run())
     meta = _meta()
     note = claims.q1_note(q1, meta)
     bar_label = f"{meta['bar_seconds']} s"
@@ -295,8 +306,8 @@ def _q1() -> None:
 
 
 def _q2() -> None:
-    corr = runtime.csv("q2_correlation.csv").set_index("product_id")
-    pair_n = runtime.csv("q2_pair_n.csv").set_index("product_id")
+    corr = runtime.csv("q2_correlation.csv", _run()).set_index("product_id")
+    pair_n = runtime.csv("q2_pair_n.csv", _run()).set_index("product_id")
     note = claims.q2_note(corr, pair_n)
     order = list(corr.index)
     text = [
@@ -344,8 +355,8 @@ def _q2() -> None:
 
 
 def _q3() -> None:
-    z = runtime.series("q3_zscore_series.csv")
-    by = runtime.csv("q3_abrupt_by_product.csv")
+    z = runtime.series("q3_zscore_series.csv", _run())
+    by = runtime.csv("q3_abrupt_by_product.csv", _run())
     full_meta = _meta()
     meta = full_meta["q3"]
     q1 = _q1_or_none()
@@ -376,8 +387,10 @@ def _q3() -> None:
 
 
 def _q4() -> None:
-    q4 = runtime.csv("q4_spread_vs_vol.csv")
-    closes = data.market_summary(runtime.bars()).set_index("product_id")["last_close"].to_dict()
+    q4 = runtime.csv("q4_spread_vs_vol.csv", _run())
+    closes = (
+        data.market_summary(runtime.bars(_run())).set_index("product_id")["last_close"].to_dict()
+    )
     note = claims.q4_note(q4, closes)
     ui.html_block(
         ui.heading(
@@ -436,8 +449,8 @@ def regime_runs(regime, meta_bar_s: int = 10) -> list[tuple]:
 
 
 def _q5() -> None:
-    ma = runtime.series("q5_ma_series.csv")
-    cross = runtime.csv("q5_crossovers.csv").set_index("product_id")
+    ma = runtime.series("q5_ma_series.csv", _run())
+    cross = runtime.csv("q5_crossovers.csv", _run()).set_index("product_id")
     full_meta = _meta()
     meta = full_meta["q5"]
     fast, slow = meta["fast"], meta["slow"]
@@ -541,7 +554,7 @@ QUERIES = [
 
 
 def _answer() -> str:
-    return claims.spark_answer(runtime.etl_summary())
+    return claims.spark_answer(runtime.etl_summary(_run()))
 
 
 def render() -> None:
@@ -550,6 +563,7 @@ def render() -> None:
         number="03 · Spark",
         question="¿Cómo convertimos datos crudos en información?",
         answer=_answer,
+        run=True,
     )
     with ui.guard("Capas"):
         _layers()

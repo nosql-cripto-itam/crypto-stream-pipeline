@@ -61,6 +61,12 @@ def _hex_rgba(color: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
+def _sources() -> tuple[str, str]:
+    """(resultados, reporte del colector) de la corrida elegida, relativos, para citar la fuente."""
+    paths = data.resolve(runtime.bundle())
+    return data.rel(paths.results), data.rel(paths.capture_report)
+
+
 def _day(moment: datetime) -> str:
     return f"{moment.day} {MONTHS[moment.month - 1]} {moment.year}"
 
@@ -199,9 +205,8 @@ def _rail(cap: data.Capture, summary: pd.DataFrame, share: dict[str, float]) -> 
         'margin-bottom:6px"><span>último cierre</span>'
         "<span>parte de los eventos</span></div>"
     )
-    src = ui.source_note(
-        f"results/bars_10s.csv · {data.rel(data.CAPTURE_REPORT)} · results/etl_summary.json"
-    )
+    res, report = _sources()
+    src = ui.source_note(f"{res}/bars_10s.csv · {report} · {res}/etl_summary.json")
     return (
         f"<div>{top}{integrity}{head}{''.join(rows)}"
         f'<div class="cc-src" style="border-top:1px solid var(--line);padding-top:8px;margin-top:0">{src}</div></div>'
@@ -303,7 +308,7 @@ def _asset_panel(bars: pd.DataFrame, product: str, cap: data.Capture) -> None:
     ui.html_block(
         f'<div>{ui.asset_label(product)}<div style="margin-top:10px">'
         f"{ui.kv_table(rows)}</div>"
-        f'<div class="cc-src">{ui.source_note(f"results/bars_10s.csv · results/etl_summary.json · {data.rel(data.CAPTURE_REPORT)}")}</div></div>'
+        f'<div class="cc-src">{ui.source_note(f"{_sources()[0]}/bars_10s.csv · {_sources()[0]}/etl_summary.json · {_sources()[1]}")}</div></div>'
     )
 
 
@@ -325,7 +330,7 @@ def _explore(bars: pd.DataFrame, summary: pd.DataFrame, cap: data.Capture) -> No
         with main:
             ui.chart(_price_chart(bars, product))
             ui.html_block(
-                f'<div class="cc-src">{ui.source_note("results/bars_10s.csv (gold, Spark)")} · '
+                f'<div class="cc-src">{ui.source_note(f"{_sources()[0]}/bars_10s.csv (gold, Spark)")} · '
                 "barras sin ticks quedan en blanco: no se rellenan</div>"
             )
         with side:
@@ -395,7 +400,7 @@ def _live_panel(product: str, obs: runtime.Observation) -> None:
     mode, snap, now = obs.mode, obs.snap, obs.now
     if mode.kind is data.ModeKind.RECORDED:
         try:
-            day = f" del {runtime.capture().start:%Y-%m-%d}"
+            day = f" del {runtime.capture(runtime.bundle()).start:%Y-%m-%d}"
         except Exception:  # este aviso no depende de que el reporte de captura cargue
             day = ""
         # Una línea: la cabecera ya dice GRABADO y su motivo; aquí solo se aclara qué sigue.
@@ -509,18 +514,20 @@ def render() -> None:
         live_part,
         number="01 · Mercado",
         question="¿Qué datos estamos capturando?",
-        answer=lambda: claims.market_answer(runtime.capture()),
+        answer=lambda: claims.market_answer(runtime.capture(runtime.bundle())),
+        run=True,
     )
+    run = runtime.bundle()
     obs = runtime.observation()
     with ui.guard("Barras de la captura"):
         # Todo se carga antes de dibujar: si una fuente falla, queda un solo «no disponible».
-        bars = runtime.bars()
-        cap = runtime.capture()
+        bars = runtime.bars(run)
+        cap = runtime.capture(run)
         summary = data.market_summary(bars)
         ix = data.indexed_bps(bars)
         ticks = data.ticks_per_bar(bars)
         share = claims.asset_share(cap)
-        note = claims.activity_note(runtime.etl_summary()["bar_seconds"])
+        note = claims.activity_note(runtime.etl_summary(run)["bar_seconds"])
         hero = _hero_chart(ix, ticks)
         rail = _rail(cap, summary, share)
         # Con paneles vivos posibles arriba, se separa. Depende de `forced` (no del modo del ciclo),
@@ -538,7 +545,7 @@ def render() -> None:
             ui.chart(hero)
             ui.html_block(
                 f'<div class="cc-src" style="margin-top:0">{ui.esc(note)}<br>'
-                f"{ui.source_note('results/bars_10s.csv (gold, Spark)')}</div>"
+                f"{ui.source_note(f'{_sources()[0]}/bars_10s.csv (gold, Spark)')}</div>"
             )
         with side:
             ui.html_block(rail)

@@ -3,8 +3,10 @@
 1. Modo grabado: cada fuente versionada que el tablero usa cumple su contrato (el mismo que aplican
    las vistas: columnas, filas, pasos de los experimentos, claves de la reconciliación) y produce
    las frases con cifras que la demo dice (`claims`).
-2. Puerto del tablero libre en 127.0.0.1.
-3. Opcional (con --vivo): sondeo TCP y una observación de solo lectura (cb_monitor y
+2. Corridas de `runs/`: qué manifiestos acepta el selector del tablero (y por qué omite los
+   demás) y, por cada corrida nueva, las mismas comprobaciones de fuentes (solo avisos).
+3. Puerto del tablero libre en 127.0.0.1.
+4. Opcional (con --vivo): sondeo TCP y una observación de solo lectura (cb_monitor y
    cb_analytics) con el presupuesto normal del tablero; informa qué modo mostraría.
 
 Veredicto: FALLA (sale con 1) si falta una fuente obligatoria o no cumple su contrato. AVISO no
@@ -27,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dashboard import claims, data  # noqa: E402
+from dashboard import claims, data, runs  # noqa: E402
 
 OK, WARN, FAIL = "OK   ", "AVISO", "FALLA"
 
@@ -36,28 +38,34 @@ class Notice(Exception):
     """La fuente cargó, pero hay algo que el presentador debe saber (no impide la demo)."""
 
 
-def _meta() -> dict:
-    return data.load_checked_json("analytics_meta.json")
+def _meta(bundle=None) -> dict:
+    return data.load_checked_json("analytics_meta.json", bundle)
 
 
-def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
-    """(nombre, comprobación, obligatoria). La comprobación devuelve un resumen o lanza el motivo."""
+def recorded_checks(bundle=None) -> list[tuple[str, Callable[[], str], bool]]:
+    """(nombre, comprobación, obligatoria). La comprobación devuelve un resumen o lanza el motivo.
+
+    Con `bundle` (una corrida de `runs/`), las mismas comprobaciones sobre los archivos de esa
+    corrida; sin él, la evidencia histórica de siempre.
+    """
+    paths = data.resolve(bundle)
+    res = data.rel(paths.results)
 
     def capture() -> str:
-        cap = data.load_capture()
+        cap = data.load_capture(bundle)
         claims.market_answer(cap)
         claims.asset_share(cap)  # el riel de Mercado
         return f"{cap.run_id}: {claims.fmt_int(cap.valid_tickers)} tickers, {cap.start:%Y-%m-%d}"
 
     def etl() -> str:
-        summary = data.load_checked_json("etl_summary.json")
+        summary = data.load_checked_json("etl_summary.json", bundle)
         counts = summary["counts"]
         # Lo que la vista Capas y la tarjeta de cada activo leen DENTRO de esos dos mapeos: un
         # conteo por cada activo y conteos enteros por corrida (el contrato solo ve el mapeo).
         by = counts["silver_by_product"]
         if missing := [p for p in data.PRODUCTS if p not in by]:
             raise data.InvalidSource(
-                f"results/etl_summary.json: counts.silver_by_product sin {missing}"
+                f"{res}/etl_summary.json: counts.silver_by_product sin {missing}"
             )
         for path, mapping in (
             ("counts.silver_by_product", {p: by[p] for p in data.PRODUCTS}),
@@ -66,7 +74,7 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
             for key, value in mapping.items():
                 if isinstance(value, bool) or not isinstance(value, int):
                     raise data.InvalidSource(
-                        f"results/etl_summary.json: {path}[{key!r}] = {value!r} no es entero"
+                        f"{res}/etl_summary.json: {path}[{key!r}] = {value!r} no es entero"
                     )
         claims.outside_rows(summary)  # la misma frase que muestra la vista
         claims.layer_cards(summary)  # diagrama de capas: la resta debe cuadrar con otras corridas
@@ -77,17 +85,19 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
         )
 
     def bars() -> str:
-        b = data.load_bars()
+        b = data.load_bars(bundle)
         missing = set(data.PRODUCTS) - set(b["product_id"])
         if missing:
-            raise data.InvalidSource(f"results/bars_10s.csv sin {sorted(missing)}")
+            raise data.InvalidSource(f"{res}/bars_10s.csv sin {sorted(missing)}")
         return f"{len(b)} barras de {b['product_id'].nunique()} activos"
 
     def analytics() -> str:
-        meta = _meta()
-        frames = {name: data.load_csv(name) for name in data.CSV_CONTRACT if name.startswith("q")}
+        meta = _meta(bundle)
+        frames = {
+            name: data.load_csv(name, bundle) for name in data.CSV_CONTRACT if name.startswith("q")
+        }
         for name in ("q3_zscore_series.csv", "q5_ma_series.csv"):
-            data.load_series(name)
+            data.load_series(name, bundle)
         # Las mismas frases que muestra la vista de analítica: si una fuente no las sostiene, falla.
         claims.q1_note(frames["q1_volatility.csv"], meta)
         claims.q2_note(
@@ -99,12 +109,12 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
         for name in per_product:
             missing = set(data.PRODUCTS) - set(frames[name]["product_id"])
             if missing:
-                raise data.InvalidSource(f"results/{name} sin {sorted(missing)}")
+                raise data.InvalidSource(f"{res}/{name} sin {sorted(missing)}")
         q3 = claims.q3_counts(frames["q3_abrupt_by_product.csv"], frames["q1_volatility.csv"])
         if q3["scored"] and frames["q3_abrupt_moves.csv"].empty:
             # Spark escribe los |z| más altos siempre que evaluó algo: vacío aquí es un archivo roto.
             raise data.InvalidSource(
-                f"results/q3_abrupt_moves.csv sin filas aunque Q3 evaluó {q3['scored']} retornos"
+                f"{res}/q3_abrupt_moves.csv sin filas aunque Q3 evaluó {q3['scored']} retornos"
             )
         claims.q3_note(frames["q3_abrupt_by_product.csv"], meta["q3"], frames["q1_volatility.csv"])
         claims.q4_note(frames["q4_spread_vs_vol.csv"], {})
@@ -115,7 +125,7 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
             if q3["exceeded"] == 0
             else f"Q3: {q3['exceeded']} de {q3['scored']} evaluados superan el umbral"
         )
-        return f"{len(frames) + 1} archivos de results/ con su contrato; {verdict}"
+        return f"{len(frames) + 1} archivos de {res}/ con su contrato; {verdict}"
 
     def experiments() -> str:
         exps = data.load_experiments()  # valida pasos stop/start con hora y contadores
@@ -155,15 +165,16 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
         )
 
     def trace() -> str:
-        sec = data.parse_trace_md()
+        sec = data.parse_trace_md(bundle=bundle)
         metrics = data.trace_metrics(sec)
         # El recorrido y la respuesta de la página salen de las mismas secciones.
-        claims.trace_stations(sec, data.load_checked_json("etl_summary.json"))
+        claims.trace_stations(sec, data.load_checked_json("etl_summary.json", bundle))
         claims.trace_answer(sec)
-        return f"docs/TRACE.md: {len(sec)} secciones, σ BTC {metrics['std_10s'] * 1e4:.3f} bps"
+        shown = data.rel(paths.trace_md) if paths.trace_md is not None else "TRACE.md"
+        return f"{shown}: {len(sec)} secciones, σ BTC {metrics['std_10s'] * 1e4:.3f} bps"
 
     def journal() -> str:
-        directory = data.journal_dir()
+        directory = data.journal_dir(bundle)
         files = sorted(directory.glob("*.ndjson")) if directory.is_dir() else []
         if not files:
             raise data.SourceMissing(
@@ -173,13 +184,28 @@ def recorded_checks() -> list[tuple[str, Callable[[], str], bool]]:
         return f"{len(files)} archivo(s) en {data.rel(directory)}"
 
     def lake() -> str:
-        if not (data.LAKE / "silver").is_dir():
+        if not (paths.lake / "silver").is_dir():
             raise data.SourceMissing(
-                f"{data.rel(data.LAKE)}/silver no existe (no se versiona): la etapa silver del "
+                f"{data.rel(paths.lake)}/silver no existe (no se versiona): la etapa silver del "
                 "explorador quedará como no disponible"
             )
-        return f"{data.rel(data.LAKE)}/silver presente"
+        return f"{data.rel(paths.lake)}/silver presente"
 
+    if bundle is not None:
+        # Una corrida de runs/: lo que leen Mercado, Spark y Trazabilidad. Los experimentos de
+        # falla y su reconciliación son evidencia histórica fija y ya se revisan arriba. Nada es
+        # obligatorio: la evidencia versionada de siempre basta para la demo; un problema aquí
+        # se avisa con el nombre de la corrida.
+        tag = f" · {bundle.run_id}"
+        return [
+            (f"captura (colector + ETL){tag}", capture, False),
+            (f"resumen del ETL{tag}", etl, False),
+            (f"barras gold{tag}", bars, False),
+            (f"análisis Q1–Q5{tag}", analytics, False),
+            (f"traza verificada{tag}", trace, False),
+            (f"diario local (opcional){tag}", journal, False),
+            (f"lago local (opcional){tag}", lake, False),
+        ]
     return [
         ("captura (colector + ETL)", capture, True),
         ("resumen del ETL", etl, True),
@@ -204,10 +230,37 @@ def port_free(port: int) -> bool:
     return True
 
 
-def run(*, port: int, check_live: bool, out=print) -> int:
+def run_checks() -> list[tuple[str, Callable[[], str], bool]]:
+    """Manifiestos de `runs/` y, por cada corrida válida que no sea la histórica, sus fuentes."""
+    try:
+        bundles, skipped = runs.discover()
+    except Exception as exc:  # nunca debería pasar (discover atrapa lo suyo): se avisa y se sigue
+        error = exc
+
+        def broken() -> str:
+            raise error
+
+        return [("corridas grabadas (runs/*/manifest.json)", broken, False)]
+
+    def manifests() -> str:
+        names = ", ".join(f"{b.run_id}{' (por omisión)' if b.default else ''}" for b in bundles)
+        if skipped:
+            raise Notice(
+                f"{len(skipped)} manifiesto(s) omitido(s) en el selector: {'; '.join(skipped)}"
+                + (f"; válidas: {names}" if names else "")
+            )
+        return f"{len(bundles)} corrida(s) para el selector: {names}"
+
+    checks = [("corridas grabadas (runs/*/manifest.json)", manifests, False)]
+    for bundle in bundles:
+        if not runs.is_historic(bundle):  # la histórica ya se revisó arriba: no se cuenta dos veces
+            checks.extend(recorded_checks(bundle))
+    return checks
+
+
+def _run_all(out, checks) -> tuple[int, int]:
     failed, warnings = 0, 0
-    out("Modo grabado (evidencia versionada):")
-    for name, check, mandatory in recorded_checks():
+    for name, check, mandatory in checks:
         try:
             out(f"  {OK} {name}: {check()}")
         except Notice as exc:
@@ -223,6 +276,15 @@ def run(*, port: int, check_live: bool, out=print) -> int:
             if not isinstance(exc, data.SourceMissing):
                 kind = "no se pudo leer"
             out(f"  {FAIL} {name} ({kind}): {data.describe_error(exc)}")
+    return failed, warnings
+
+
+def run(*, port: int, check_live: bool, out=print) -> int:
+    out("Modo grabado (evidencia versionada):")
+    failed, warnings = _run_all(out, recorded_checks())
+    out("Corridas del selector (runs/):")
+    more_failed, more_warnings = _run_all(out, run_checks())
+    failed, warnings = failed + more_failed, warnings + more_warnings
     out("Servidor:")
     if port_free(port):
         out(f"  {OK} 127.0.0.1:{port} libre")

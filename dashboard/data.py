@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -41,6 +42,22 @@ EVIDENCE = ROOT / "evidence"
 TRACE_MD = ROOT / "docs" / "TRACE.md"
 LAKE = ROOT / "data" / "lake"
 CAPTURE_REPORT = EVIDENCE / "collect_20261123T184518Z.json"
+HISTORIC_RECONCILE = EVIDENCE / "reconcile_capture.json"
+# El diario de la captura original. Su ruta real sale de la evidencia de reconcile
+# (`journal_dir()`); esta constante solo identifica la ruta histórica dentro de un bundle.
+HISTORIC_JOURNAL = ROOT / "data" / "journal" / "capture-20261123T184518Z"
+# Rutas históricas tal como quedaron al importar. Un bundle (`dashboard/runs.py`) cuyo campo es
+# una de estas rutas se resuelve contra el atributo VIGENTE del módulo (`RESULTS`, `TRACE_MD`, ...):
+# así la corrida original con manifiesto se lee exactamente igual que sin él, y las pruebas que
+# sustituyen esos atributos siguen gobernando lo que se lee.
+HISTORIC = {
+    "results": RESULTS,
+    "trace_md": TRACE_MD,
+    "capture_report": CAPTURE_REPORT,
+    "reconcile": HISTORIC_RECONCILE,
+    "journal": HISTORIC_JOURNAL,
+    "lake": LAKE,
+}
 
 PRODUCTS = ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "DOGE-USD")
 NODES = ("cb-cassandra-1", "cb-cassandra-2", "cb-cassandra-3")
@@ -211,6 +228,58 @@ def human_age(seconds: float | None) -> str:
 
 
 # ---------------------------------------------------------------------------------------------
+# Rutas de una corrida (bundle)
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RunPaths:
+    """Rutas efectivas de una corrida. `trace_md` y `extra` pueden faltar (None)."""
+
+    run_id: str | None
+    results: Path
+    trace_md: Path | None
+    capture_report: Path
+    reconcile: Path
+    lake: Path
+    extra: Path | None
+    journal: Path | None  # None = la ruta histórica, que se lee de la evidencia de reconcile
+
+
+def resolve(bundle: Any = None) -> RunPaths:
+    """Rutas efectivas de `bundle` (un `runs.RunBundle`); None = las rutas históricas.
+
+    Se resuelve al llamar, nunca al importar: una ruta histórica del bundle sigue al atributo
+    vigente del módulo (`HISTORIC`).
+    """
+    current = {
+        "results": RESULTS,
+        "trace_md": TRACE_MD,
+        "capture_report": CAPTURE_REPORT,
+        "reconcile": EVIDENCE / HISTORIC_RECONCILE.name,
+        "journal": None,
+        "lake": LAKE,
+    }
+    if bundle is None:
+        return RunPaths(None, extra=None, **current)
+
+    def pick(name: str) -> Any:
+        value = getattr(bundle, name)
+        return current[name] if value is not None and value == HISTORIC[name] else value
+
+    return RunPaths(
+        bundle.run_id,
+        results=pick("results"),
+        trace_md=pick("trace_md"),
+        capture_report=pick("capture_report"),
+        reconcile=pick("reconcile"),
+        lake=pick("lake"),
+        extra=bundle.extra,
+        journal=pick("journal"),
+    )
+
+
+# ---------------------------------------------------------------------------------------------
 # Fuentes grabadas (versionadas)
 # ---------------------------------------------------------------------------------------------
 
@@ -269,7 +338,7 @@ def _has_type(value: Any, kind: str) -> bool:
     }[kind]
 
 
-def check_json(name: str, doc: dict[str, Any]) -> dict[str, Any]:
+def check_json(name: str, doc: dict[str, Any], label: str | None = None) -> dict[str, Any]:
     """`doc` si trae cada campo de `JSON_CONTRACT[name]` con su tipo; si no, `InvalidSource`."""
     problems = []
     for path, kind in JSON_CONTRACT[name].items():
@@ -281,13 +350,19 @@ def check_json(name: str, doc: dict[str, Any]) -> dict[str, Any]:
         elif not _has_type(value, kind):
             problems.append(f"{path} = {value!r} no es {kind}")
     if problems:
-        raise InvalidSource(f"results/{name}: {'; '.join(problems)}")
+        raise InvalidSource(f"{label or 'results/' + name}: {'; '.join(problems)}")
     return doc
 
 
-def load_checked_json(name: str) -> dict[str, Any]:
-    """Un JSON de `results/` validado contra su contrato (para la revisión previa)."""
-    return check_json(name, load_json(RESULTS / name))
+def load_checked_json(name: str, bundle: Any = None) -> dict[str, Any]:
+    """Un JSON de los resultados de la corrida validado contra su contrato (revisión previa)."""
+    path = resolve(bundle).results / name
+    return check_json(name, load_json(path), None if bundle is None else rel(path))
+
+
+def result_json(name: str, bundle: Any = None) -> dict[str, Any]:
+    """Un JSON de los resultados de la corrida, sin validar (p. ej. `analytics_meta.json`)."""
+    return load_json(resolve(bundle).results / name)
 
 
 # Contrato de cada resultado: columnas que el tablero lee y si un archivo sin filas es un
@@ -322,9 +397,9 @@ CSV_CONTRACT: dict[str, tuple[tuple[str, ...], bool]] = {
 }  # fmt: skip
 
 
-def load_csv(name: str) -> pd.DataFrame:
+def load_csv(name: str, bundle: Any = None) -> pd.DataFrame:
     """Un CSV de `results/` tal cual lo escribió Spark (sin recalcular nada), validado contra su contrato."""
-    path = _require(RESULTS / name)
+    path = _require(resolve(bundle).results / name)
     try:
         frame = pd.read_csv(path)
     except pd.errors.EmptyDataError:
@@ -343,15 +418,15 @@ def _utc_column(frame: pd.DataFrame, column: str) -> pd.DataFrame:
     return frame
 
 
-def load_bars() -> pd.DataFrame:
+def load_bars(bundle: Any = None) -> pd.DataFrame:
     """Barras gold de 10 s (`results/bars_10s.csv`). Las vacías conservan `close` nulo."""
-    return _utc_column(load_csv("bars_10s.csv"), "bar_start").sort_values(
+    return _utc_column(load_csv("bars_10s.csv", bundle), "bar_start").sort_values(
         ["product_id", "bar_start"]
     )
 
 
-def load_series(name: str) -> pd.DataFrame:
-    return _utc_column(load_csv(name), "bar_start")
+def load_series(name: str, bundle: Any = None) -> pd.DataFrame:
+    return _utc_column(load_csv(name, bundle), "bar_start")
 
 
 @dataclass(frozen=True)
@@ -375,22 +450,50 @@ class Capture:
     pending_for_replay: int
 
 
-def load_capture() -> Capture:
-    """Resumen de la captura real de 12 min (colector + ETL), desde la evidencia versionada."""
-    report = load_json(CAPTURE_REPORT)
-    etl = load_json(RESULTS / "etl_summary.json")
+def load_capture(bundle: Any = None) -> Capture:
+    """Resumen de una captura real (colector + ETL), desde su evidencia versionada.
+
+    La duración y la ventana salen de los datos (reporte del colector y ventana de eventos del
+    ETL), nunca de un literal: sirve igual para la captura de 12 min que para una de 1 h.
+    """
+    paths = resolve(bundle)
+    report = load_json(paths.capture_report)
+    etl = load_json(paths.results / "etl_summary.json")
     # El resumen junta dos fuentes: solo tiene sentido si ambas hablan de la misma corrida.
     if report.get("run_id") != etl.get("ingest_run_id"):
         raise InvalidSource(
-            f"{rel(CAPTURE_REPORT)} es de {report.get('run_id')!r} pero etl_summary.json "
+            f"{rel(paths.capture_report)} es de {report.get('run_id')!r} pero etl_summary.json "
             f"analizó {etl.get('ingest_run_id')!r}"
+        )
+    if paths.run_id is not None and report.get("run_id") != paths.run_id:
+        raise InvalidSource(
+            f"{rel(paths.capture_report)} es de {report.get('run_id')!r}, no de {paths.run_id}"
         )
     try:
         return _capture(report, etl)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise InvalidSource(
-            f"{rel(CAPTURE_REPORT)} o etl_summary.json sin la forma esperada: {exc!r}"
+            f"{rel(paths.capture_report)} o etl_summary.json sin la forma esperada: {exc!r}"
         ) from None
+
+
+def load_run_reconcile(bundle: Any = None) -> dict[str, Any]:
+    """Reconciliación diario contra Cassandra de la captura de la corrida (no la del experimento).
+
+    Para la corrida original es `evidence/reconcile_capture.json` (después del replay); para una
+    corrida nueva, `runs/<id>/reconcile.json`.
+    """
+    path = resolve(bundle).reconcile
+    doc = load_json(path)
+    try:
+        return {
+            "matches": doc["matches"] is True,
+            "missing": int(doc["missing"]),
+            "found_in_cassandra": int(doc["found_in_cassandra"]),
+            "source": rel(path),
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        raise InvalidSource(f"{rel(path)}: estructura inválida ({type(exc).__name__})") from None
 
 
 def _capture(report: dict, etl: dict) -> Capture:
@@ -691,8 +794,16 @@ class TraceSection:
     table: dict[str, str] = field(default_factory=dict)
 
 
-def parse_trace_md(path: Path | None = None) -> dict[int, TraceSection]:
-    """Secciones de `docs/TRACE.md`: texto, bloque JSON y tabla `columna | valor`, sin reinterpretar."""
+def parse_trace_md(path: Path | None = None, *, bundle: Any = None) -> dict[int, TraceSection]:
+    """Secciones de `docs/TRACE.md`: texto, bloque JSON y tabla `columna | valor`, sin reinterpretar.
+
+    Con `bundle`, la traza de esa corrida; una corrida sin traza es `SourceMissing` (nunca cae a la
+    traza histórica, que es de otra corrida).
+    """
+    if path is None and bundle is not None:
+        path = resolve(bundle).trace_md
+        if path is None:
+            raise SourceMissing(f"La corrida {bundle.run_id} no tiene traza verificada (TRACE.md)")
     path = TRACE_MD if path is None else path  # se resuelve al llamar (las pruebas lo sustituyen)
     sections: dict[int, TraceSection] = {}
     current: TraceSection | None = None
@@ -757,9 +868,13 @@ class TraceStage:
     note: str = ""
 
 
-def journal_dir() -> Path:
-    """Directorio del diario de la captura, según la evidencia de reconcile."""
-    return ROOT / load_json(EVIDENCE / "reconcile_capture.json")["journal_dir"]
+def journal_dir(bundle: Any = None) -> Path:
+    """Directorio del diario de la captura: el del manifiesto o, en la corrida histórica, el que
+    declara la evidencia de reconcile."""
+    paths = resolve(bundle)
+    if paths.journal is not None:
+        return paths.journal
+    return ROOT / load_json(paths.reconcile)["journal_dir"]
 
 
 @dataclass(frozen=True)
@@ -771,44 +886,129 @@ class JournalHit:
     raw: str
 
 
-def build_journal_index(directory: Path) -> dict[tuple[str, int], JournalHit]:
-    """Índice `(product_id, trade_id)` → línea del diario. Se arma una vez (≈16 k entradas).
+# El diario guarda el mensaje de Coinbase como texto JSON dentro de `raw`, así que en la línea sus
+# comillas van escapadas (`\"`). Basta mirar los bytes para saber si es un ticker y cuál es su
+# identidad; el JSON completo se lee solo de la línea que se consulta.
+_J_TICKER = re.compile(rb'\\"type\\"\s*:\s*\\"ticker\\"')
+_J_PRODUCT = re.compile(rb'\\"product_id\\"\s*:\s*\\"([^"\\]+)\\"')
+_J_TRADE = re.compile(rb'\\"trade_id\\"\s*:\s*(?:\\")?(\d+)')
+# Inicio de cada línea que escribe `coinbase_pipeline.journal.Journal.append` (las claves van en
+# orden fijo: received_at, connection, raw).
+_J_ENVELOPE = b'{"received_at"'
+# Fin de una línea de ticker completa: el `}` del mensaje, la comilla que cierra `raw` y el `}` del
+# sobre. Dentro de `raw` toda comilla va escapada, así que un prefijo roto no puede terminar así.
+_J_END = b'}"}\n'
+
+
+def _parse_journal_line(line: bytes | str) -> tuple[tuple[str, int], dict[str, Any]] | None:
+    """(identidad, registro) de una línea del diario si es un ticker con trade_id; si no, None."""
+    try:
+        record = json.loads(line)
+        message = json.loads(record["raw"])
+    except (ValueError, KeyError, TypeError):
+        return None  # línea parcial o corrupta: el diario la tolera, el índice también
+    if not isinstance(message, dict) or message.get("type") != "ticker":
+        return None
+    if "trade_id" not in message:
+        return None
+    try:
+        return (message.get("product_id"), int(message["trade_id"])), record
+    except (TypeError, ValueError):
+        return None
+
+
+class JournalIndex(Mapping):
+    """Índice `(product_id, trade_id)` → línea del diario, guardando solo (archivo, offset, línea).
+
+    Con ~180 k tickers, decodificar dos veces el JSON de cada línea tardaba 16 s; aquí se recorren
+    los bytes con tres expresiones regulares y el JSON se lee solo al consultar (`__getitem__`),
+    verificando que la línea sea de verdad ese ticker. Si un ticker se repitió (reconexión), queda
+    la primera aparición VÁLIDA, como antes.
+
+    El atajo de bytes solo se usa en líneas con la forma de UN sobre del diario completo (empiezan
+    con `{"received_at"`, terminan con `}"}` y salto, y tienen una sola clave `received_at` y una
+    sola `raw`; dentro de `raw` las comillas van escapadas, así que no cuentan). Un colector que muere a media línea y otro que
+    sigue escribiendo en la misma carpeta dejan un prefijo roto pegado a un registro completo: esa
+    línea no es JSON válido y el constructor anterior la descartaba entera. Con el atajo, las
+    expresiones regulares tomarían la identidad del prefijo (o del registro pegado) y bloquearían
+    una copia válida posterior, o dejarían una clave que `__getitem__` no puede resolver. Por eso
+    esas líneas pasan por la lectura completa, que las descarta igual que antes.
+    """
+
+    def __init__(self, files: list[Path]) -> None:
+        self._files = files
+        self._where: dict[tuple[str, int], tuple[int, int, int]] = {}
+        for number, path in enumerate(files):
+            self._scan(number, path)
+
+    def _scan(self, file_no: int, path: Path) -> None:
+        where = self._where
+        offset = 0
+        with path.open("rb") as fh:
+            for line_no, line in enumerate(fh, start=1):
+                start, offset = offset, offset + len(line)
+                if b"ticker" not in line:
+                    continue
+                key = None
+                if (
+                    line.endswith(_J_END)
+                    and line.startswith(_J_ENVELOPE)
+                    and line.count(b'"received_at"') == 1
+                    and line.count(b'"raw"') == 1
+                    and _J_TICKER.search(line)
+                ):
+                    product, trade = _J_PRODUCT.search(line), _J_TRADE.search(line)
+                    if product and trade:
+                        key = (product.group(1).decode("utf-8"), int(trade.group(1)))
+                if key is None:  # forma inesperada o última línea sin salto: lectura completa
+                    parsed = _parse_journal_line(line)
+                    if parsed is None:
+                        continue
+                    key = parsed[0]
+                if key not in where:
+                    where[key] = (file_no, start, line_no)
+
+    def __getitem__(self, key: tuple[str, int]) -> JournalHit:
+        file_no, offset, line_no = self._where[key]
+        path = self._files[file_no]
+        with path.open("rb") as fh:
+            fh.seek(offset)
+            parsed = _parse_journal_line(fh.readline())
+        if parsed is None or parsed[0] != key:
+            raise KeyError(key)  # el archivo cambió o la línea no era ese ticker: no se inventa
+        record = parsed[1]
+        return JournalHit(
+            rel(path), line_no, record.get("received_at", ""), record.get("connection", 0),
+            record["raw"],
+        )  # fmt: skip
+
+    def __iter__(self):
+        return iter(self._where)
+
+    def __len__(self) -> int:
+        return len(self._where)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._where
+
+
+def build_journal_index(directory: Path) -> JournalIndex:
+    """Índice `(product_id, trade_id)` → línea del diario (ver `JournalIndex`).
 
     Solo mira el `type` y la identidad del ticker; la validación completa ya la hizo el colector.
-    Si un ticker se repitió (reconexión), queda la primera aparición.
+    Medido en un diario sintético de 180 000 tickers (2 archivos, 102 MB): ver
+    `tests/dashboard/test_runs.py::test_journal_index_scales`.
     """
     if not directory.is_dir():
         raise SourceMissing(f"No existe {rel(directory)} (data/ no se versiona)")
-    index: dict[tuple[str, int], JournalHit] = {}
-    for path in sorted(directory.glob("*.ndjson")):
-        with path.open(encoding="utf-8") as fh:
-            for number, line in enumerate(fh, start=1):
-                try:
-                    record = json.loads(line)
-                    message = json.loads(record["raw"])
-                except (ValueError, KeyError, TypeError):
-                    continue  # línea parcial o corrupta: el diario la tolera, el índice también
-                if message.get("type") != "ticker" or "trade_id" not in message:
-                    continue
-                key = (message.get("product_id"), int(message["trade_id"]))
-                index.setdefault(
-                    key,
-                    JournalHit(
-                        rel(path),
-                        number,
-                        record.get("received_at", ""),
-                        record.get("connection", 0),
-                        record["raw"],
-                    ),
-                )
-    return index
+    return JournalIndex(sorted(directory.glob("*.ndjson")))
 
 
-def read_silver(product: str, trade_id: int, lake: Path = LAKE) -> dict[str, Any] | None:
+def read_silver(product: str, trade_id: int, lake: Path | None = None) -> dict[str, Any] | None:
     """Fila silver del evento (Parquet particionado por producto). None si no está."""
     import pyarrow.dataset as ds  # viene con Streamlit; solo hace falta si existe el lago
 
-    base = lake / "silver" / "ticks"
+    base = (LAKE if lake is None else lake) / "silver" / "ticks"  # se resuelve al llamar
     if not base.is_dir():
         raise SourceMissing(f"No existe {rel(base)} (data/ no se versiona)")
     dataset = ds.dataset(base, format="parquet", partitioning="hive")
@@ -838,13 +1038,24 @@ def trace_event(
     journal_error: str | None = None,
     cassandra_row: dict[str, Any] | None = None,
     cassandra_error: str | None = None,
-    silver_reader=read_silver,
+    silver_reader=None,
+    bundle: Any = None,
 ) -> list[TraceStage]:
     """Recorre las capas con lo que haya disponible. Cada etapa dice de dónde sale o por qué falta.
 
-    Gold y métricas salen de `results/` (versionado) y funcionan siempre. Las fórmulas de la
-    contribución a Q1 son las mismas de `spark_jobs/trace.py`.
+    Gold y métricas salen de los resultados de la corrida (versionados) y funcionan siempre. Las
+    fórmulas de la contribución a Q1 son las mismas de `spark_jobs/trace.py`. `bundle` fija el lago
+    y las rutas que se citan; None = las rutas históricas.
     """
+    paths = resolve(bundle)
+    if silver_reader is None:
+
+        def silver_reader(product: str, trade_id: int) -> dict[str, Any] | None:
+            return read_silver(product, trade_id, paths.lake)
+
+    res = rel(paths.results)
+    silver_src = f"{rel(paths.lake)}/silver"
+    journal_src = rel(paths.journal) if paths.journal is not None else "data/journal"
     low, high = capture.trade_id_range.get(product, (None, None))
     if low is None or not (low <= trade_id <= high):
         raise SourceMissing(
@@ -878,7 +1089,7 @@ def trace_event(
         )
     else:
         reason = journal_error or "el evento no aparece en el diario"
-        stages.append(TraceStage("journal", "Diario durable", False, "data/journal", note=reason))
+        stages.append(TraceStage("journal", "Diario durable", False, journal_src, note=reason))
 
     # 2. Cassandra (lectura puntual con la clave primaria completa)
     if cassandra_row:
@@ -913,7 +1124,7 @@ def trace_event(
         silver = silver_reader(product, trade_id)
         if silver is None:
             stages.append(
-                TraceStage("silver", "Silver", False, "data/lake/silver", note="evento no hallado")
+                TraceStage("silver", "Silver", False, silver_src, note="evento no hallado")
             )
         else:
             keep = (
@@ -926,12 +1137,12 @@ def trace_event(
                     "silver",
                     "Silver",
                     True,
-                    "data/lake/silver/ticks (Parquet)",
+                    f"{silver_src}/ticks (Parquet)",
                     {k: _fmt(silver[k]) for k in keep if k in silver},
                 )
             )
     except SourceMissing as exc:
-        stages.append(TraceStage("silver", "Silver", False, "data/lake/silver", note=str(exc)))
+        stages.append(TraceStage("silver", "Silver", False, silver_src, note=str(exc)))
 
     # 4. Gold: la barra cuyo rango de trade_id contiene al evento
     prod_bars = bars[bars["product_id"] == product]
@@ -940,7 +1151,7 @@ def trace_event(
     ]
     if bar.empty:
         stages.append(
-            TraceStage("gold", "Gold · barra 10 s", False, "results/bars_10s.csv", note="sin barra")
+            TraceStage("gold", "Gold · barra 10 s", False, f"{res}/bars_10s.csv", note="sin barra")
         )
         return stages
     b = bar.iloc[0]
@@ -950,7 +1161,7 @@ def trace_event(
             "gold",
             "Gold · barra 10 s",
             True,
-            "results/bars_10s.csv",
+            f"{res}/bars_10s.csv",
             {
                 "bar_start": b["bar_start"].isoformat(),
                 "open": b["open"],
@@ -1001,7 +1212,7 @@ def trace_event(
             "metrics",
             "Métricas Q1 · Q3 · Q5",
             bool(metrics),
-            "results/q1_volatility.csv · q3_zscore_series.csv · q5_ma_series.csv",
+            f"{res}/q1_volatility.csv · q3_zscore_series.csv · q5_ma_series.csv",
             metrics,
             note=(
                 ""
