@@ -4,14 +4,17 @@ Actualizado: 2026-12-17, al cerrar la captura de 1 h, la grabación desde el tab
 
 ## Estado actual
 - **Captura de 1 h, grabación desde el tablero y analítica restaurada: hecho y verificado. Rama `feat/recording-analytics` desde `9169138` (hasta `53bb9f9`, más un commit final de documentación). Sin publicar ni PR.**
-  - Captura `collect-20261217T170221Z` (17:02–18:03Z): 3600.1 s monotónicos (los eventos de Coinbase cubren 61 min 20 s; L15). 141 828 válidos = escritos a LOCAL_QUORUM, 0 pendientes, 1 reconexión. Reconcile 141 827/141 827, sin replay. Bundle en `runs/collect-20261217T170221Z/` (Q1–Q5, x1–x6, TRACE.md sin la sección 0); lago en `data/runs/…/lake`.
-  - Grabación real de 2 min desde el tablero, `collect-20261217T192618Z`: 4 208 = 4 208, reconcile coincide, sin traza (ventana corta).
+  - Captura `collect-20261217T170221Z` (17:02–18:03Z): duración real ≈61 min 12 s. El informe dice 3600.1 s porque el reloj monotónico se quedó corto (L15); el reloj del host sigue a Coinbase con ≈50 ms de diferencia. 141 828 válidos = escritos a LOCAL_QUORUM, 0 pendientes, 1 reconexión. Reconcile 141 827/141 827, sin replay. Bundle en `runs/collect-20261217T170221Z/` (Q1–Q5, x1–x6, TRACE.md sin la sección 0); lago en `data/runs/…/lake`.
+  - Dos grabaciones reales de 2 min desde el tablero:
+    - `collect-20261217T192618Z`: 4 208 = 4 208.
+    - `collect-20261217T211945Z`: 2 912 = 2 912, con el código final y `grabar --corrida collect-20261217T170221Z`; «Grabar» quedó deshabilitado mientras grababa.
+    - Las dos reconcilian y no tienen traza (ventana corta).
   - Nuevos: `dashboard/runs.py` (manifiestos con sha256 + selector por sesión), `dashboard/recording.py` + `src/coinbase_pipeline/recording.py` (grabación opt-in, candado, fases), `spark_jobs/analytics_extra.py` (x1–x6), `scripts/build_manifest.py`, `scripts/process_run.sh`, y `cb collect --run-id` (no reutiliza una corrida existente). Lanzador: `bash scripts/dashboard.sh [grabado|vivo|grabar|revisar] [--corrida <run_id>]`.
   - La página 03 Spark muestra una pregunta a la vez (1 Correlación … 7 Capas). Las conclusiones salen de `claims.py`, con pruebas de concordancia contra los CSV.
-  - Pruebas: suite por omisión 882 passed, 2 skipped, 7 deselected. En el contenedor, `tests/spark/test_analytics_extra.py` da 6 OK. `revisar`: «listo» con 2 avisos (trazas). Matriz: `docs/VERIFICATION.md` §11h. Evidencia: `evidence/recording_analytics_20261217/` (README, `final/` con 37 capturas, `live_recording/`, `offline_out.txt`). Guía: `docs/DEMO_DASHBOARD.md` §«Demo del 18 dic».
+  - Pruebas: suite por omisión 910 passed, 2 skipped, 7 deselected (con 4 corridas en `runs/`); `revisar --vivo` confirmó CQL en los 3 nodos. En el contenedor, `tests/spark/test_analytics_extra.py` da 6 OK. `revisar`: «listo» con 3 avisos de traza. Matriz: `docs/VERIFICATION.md` §11h. Evidencia: `evidence/recording_analytics_20261217/` (README, `final/` con 37 capturas, `live_recording/`, `offline_out.txt`). Guía: `docs/DEMO_DASHBOARD.md` §«Demo del 18 dic».
   - Incidentes: un servidor de capturas leyó el clúster del proyecto, sin escribir (L17). El commit `a1b9f3a` dejó 18 pruebas en rojo hasta `53bb9f9` (L18).
   - Abierto:
-    - STALE, falla y candado viejo solo se probaron con dobles; no se probó que la grabación siga si el tablero muere.
+    - STALE, falla y candado viejo solo se probaron con dobles; no se probó que una grabación en curso siga si el tablero muere.
     - No hay botón de detener (el colector no maneja SIGTERM).
     - Los Q1–Q5 no llevan `ingest_run_id` (`analytics.py` no cambió); el manifiesto los ata por lago y ventana.
     - La traza nueva no tiene la sección 0.

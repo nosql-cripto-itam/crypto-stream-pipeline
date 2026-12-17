@@ -7,7 +7,7 @@ Rama `feat/recording-analytics`, desde `9169138`. Matriz: `docs/VERIFICATION.md`
 - Revisión previa (solo lectura): 3 nodos `UN` (`nodetool status`), login CQL con `cb_analytics` y `cb_monitor`, `cb probe --seconds 10 --evidence-dir ""` aprobado, sin colector vivo (escaneo de `/proc`) y `collector_status` sin actualizar desde el 2026-11-24.
 - Comando: `setsid -w nohup uv run cb collect --seconds 3600`, iniciado a las 17:02:21Z (PID 2180897). Registro en `data/runs/_launch_20261217T170221Z/` (no versionado).
 - Informe del colector: `evidence/collect_20261217T170221Z.json` (copia en `runs/collect-20261217T170221Z/collect_report.json`).
-  - `observed_duration_s` = 3600.1 (reloj monotónico). Los `time` de Coinbase cubren 17:02:14–18:03:34 (61 min 20 s). La diferencia, unos 73 s, coincide con lo que dice L15 del reloj de esta VM; no se investigó más.
+  - Duración real ≈61 min 12 s. `observed_duration_s` = 3600.1 s en el reloj monotónico, que se quedó corto: el reloj del host sigue a Coinbase (último `received_at` 18:03:34.903 frente al último `time` 18:03:34.952, ≈50 ms), y entre la primera y la última recepción pasaron 3 672.5 s (≈61 min 12 s). Por eso los 39.4 ev/s del informe (÷ 3600.1) quedan ≈2 % altos (≈38.6 ev/s); L15. Los `time` de Coinbase cubren 17:02:14–18:03:34 (61 min 20 s; el primero es el snapshot de la suscripción).
   - 160 180 líneas de diario; 141 828 tickers válidos, todos escritos a LOCAL_QUORUM; 0 reintentos, 0 fallas, 0 pendientes. Cola máxima 435; latencia de escritura p50/p95/p99 = 4.5/20.3/38.2 ms.
   - 1 reconexión: Coinbase cerró a las 17:31:00Z con «1001 going away». BTC, ETH, SOL y XRP muestran un hueco de `trade_id` cada uno y DOGE un duplicado. Hubo 16 s sin ningún ticker válido.
 - Procesamiento: `bash scripts/process_run.sh collect-20261217T170221Z --label "Captura de 1 h · 17 dic 2026"`, exit 0.
@@ -41,6 +41,21 @@ Salen de `runs/collect-20261217T170221Z/results/` y la página 03 Spark los mues
 - El detector de fase del arnés no reconoció el texto porque el CSS lo pone en mayúsculas. Se corrigió después en `live_recording.py`; las fases se leyeron en las capturas.
 - Estado del envoltorio: `live_recording/state.json` (`done`, exit 0).
 - Procesada con `process_run.sh`: reconcile 4 208/4 208; 63 barras gold. No hay traza: con 12 barras no se alcanza la SMA de 18. El manifiesto es ready y queda sin traza; la página 04 lo dice.
+
+## 3b. Segunda grabación real desde el tablero, con el código final y el comando de la demo (`collect-20261217T211945Z`)
+
+- Sobre `ec86f25`, después de que `53bb9f9` cambiara el camino de arranque (verificación de run_id reutilizado, rutas resueltas al llamar, fase STALE, una sola llamada a `rec.current`).
+- Precondiciones: ningún colector (escaneo de `/proc`), sin candado, `collector_status` sin actualizar desde las 19:28Z y destinos 127.0.0.1:19041–19043.
+- Comando: `bash scripts/dashboard.sh grabar --corrida collect-20261217T170221Z` en 127.0.0.1:8501 (el de mañana). El selector abrió en la captura de 1 h.
+- `live_recording.py` (ya corregido) registró en `live_recording_head/browser_log.txt`:
+  - 21:19:45Z clic en Iniciar;
+  - iniciando, y en ese momento `botón «Grabar» habilitado=False`;
+  - grabando ×6, terminando y completada;
+  - 0 peticiones fuera de loopback.
+- Captura 10: COMPLETADA, 2 min 4 s, 2 912 recibidos = 2 912 escritos, 0 pendientes. Aparece el aviso «No se puede grabar otra: collector_status se actualizó hace 13 s…». Cabecera y tarjetas en EN VIVO con la corrida nueva.
+- `live_recording_head/state.json`: `done`, exit 0.
+- `process_run.sh`: reconcile 2 912/2 912. Sin traza por la ventana corta. Manifiesto ready.
+- Después: la suite da 910 passed, 2 skipped, 7 deselected. `revisar` ve 4 corridas, «listo», con 3 avisos de traza. `revisar --vivo` confirmó lectura CQL en los 3 nodos.
 
 ## 4. Capturas finales (`final/`, `shots.py`)
 

@@ -1,0 +1,12 @@
+21:19:45Z clic en Iniciar
+21:20:00Z fase visible: iniciando
+21:20:01Z segundo arranque: botón «Grabar» habilitado=False
+21:20:17Z fase visible: grabando
+21:20:32Z fase visible: grabando
+21:20:48Z fase visible: grabando
+21:21:03Z fase visible: grabando
+21:21:19Z fase visible: grabando
+21:21:34Z fase visible: grabando
+21:21:50Z fase visible: terminando
+21:22:05Z fase visible: completada
+21:22:06Z final=completada · peticiones fuera de 127.0.0.1 bloqueadas=0

@@ -15,7 +15,7 @@ bash scripts/dashboard.sh grabar --corrida collect-20261217T170221Z # vivo + con
 bash scripts/dashboard.sh --corrida collect-20261217T170221Z        # grabado puro, misma corrida
 ```
 
-Abrir http://localhost:8501. El selector de arriba a la derecha dice «Captura de 1 h · 17 dic 2026»; desde ahí se cambia a la del 23 nov (la de las diapositivas) o a la de 2 min grabada desde el tablero. Mercado, Spark y Trazabilidad siguen la corrida elegida; Resiliencia siempre muestra el experimento histórico del 23 nov.
+Abrir http://localhost:8501. El selector de arriba a la derecha dice «Captura de 1 h · 17 dic 2026»; desde ahí se cambia a la del 23 nov (la de las diapositivas) o a las dos de 2 min grabadas desde el tablero. Mercado, Spark y Trazabilidad siguen la corrida elegida; Resiliencia siempre muestra el experimento histórico del 23 nov.
 
 ### 2. Correlación, volatilidad, liquidez y tendencias (03 Spark, ≈90 s)
 

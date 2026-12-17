@@ -1,0 +1,21 @@
+{
+  "lake": "data/runs/collect-20261217T211945Z/lake",
+  "bar_seconds": 10,
+  "annualize_factor": 1776.4458899724473,
+  "q2_aligned_observations_all5": 3,
+  "q2_method": "pairwise inner join per pair, no forward fill",
+  "q3": {
+    "window_rows": 30,
+    "min_obs": 20,
+    "threshold": 3.0
+  },
+  "q5": {
+    "fast": 6,
+    "slow": 18
+  },
+  "gold_window": {
+    "min": "2026-12-17T21:19:20",
+    "max": "2026-12-17T21:21:50"
+  },
+  "spark_version": "3.5.8"
+}
