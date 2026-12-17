@@ -244,6 +244,28 @@ def etl_summary(b: runs.RunBundle | None = None):
     return result_json("etl_summary.json", b)
 
 
+# --- Análisis adicionales (x1..x6): `data.ExtraMissing` si la corrida no los trae --------------
+
+
+@st.cache_data(show_spinner=False)
+def _extra_csv(name: str, key, _b):
+    return data.load_extra_csv(name, _b)
+
+
+def extra_csv(name: str, b: runs.RunBundle | None = None):
+    """Un CSV de `analytics_extra.py` de la corrida; la ausencia no se guarda en caché."""
+    return _extra_csv(name, _key(b, data.extra_path(name, b)), b)
+
+
+@st.cache_data(show_spinner=False)
+def _extra_meta(key, _b):
+    return data.load_extra_json("analytics_extra_meta.json", _b)
+
+
+def extra_meta(b: runs.RunBundle | None = None) -> dict:
+    return _extra_meta(_key(b, data.extra_path("analytics_extra_meta.json", b)), b)
+
+
 @st.cache_resource(show_spinner=False)
 def _journal_index(key):
     return data.build_journal_index(Path(key[1][0]))

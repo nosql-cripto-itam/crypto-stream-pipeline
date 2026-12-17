@@ -2,6 +2,8 @@
 
 Arranque: `bash scripts/dashboard.sh` (equivale a `uv run --group dashboard streamlit run
 dashboard/app.py`). Solo lectura: no hay controles que escriban, detengan nodos ni ejecuten replay.
+La única excepción es opt-in: con `bash scripts/dashboard.sh grabar` (CB_DASHBOARD_RECORDING=1),
+01 · Mercado puede lanzar una grabación de duración fija (`dashboard/recording.py`).
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ if str(ROOT) not in sys.path:  # Streamlit solo agrega la carpeta del script
 import streamlit as st  # noqa: E402
 
 from dashboard import components as ui  # noqa: E402
-from dashboard import runtime  # noqa: E402
+from dashboard import recording, runtime  # noqa: E402
 
 st.set_page_config(
     page_title="Monitor de mercado cripto",
@@ -38,8 +40,9 @@ if st.get_option("server.address") not in ("127.0.0.1", "localhost", "::1"):
 
 
 def sidebar() -> None:
+    # La fecha es la de la corrida elegida en esta sesión (la que leen Mercado, Spark y Traza).
     try:
-        capture_day = f" del {runtime.capture().start:%Y-%m-%d}"
+        capture_day = f" ({runtime.capture(runtime.bundle()).start:%Y-%m-%d})"
     except Exception:  # la leyenda no depende de que la evidencia cargue
         capture_day = ""
     # Antes del toggle: fija el valor inicial de la sesión (CB_DASHBOARD_RECORDED=1 → grabado).
@@ -57,15 +60,23 @@ def sidebar() -> None:
             '<div class="cc-legend">'
             f'<div>{ui.pill("live", "EN VIVO")}<div class="d">estado del colector ≤15 s, ticks ≤30 s que declaran esa corrida y lectura actual correcta</div></div>'
             f'<div>{ui.pill("connected", "CONECTADO")}<div class="d">Cassandra responde, pero falta una señal de EN VIVO (estado del colector, ticks de su corrida o lectura actual)</div></div>'
-            f'<div>{ui.pill("recorded", "HISTÓRICO / GRABADO")}<div class="d">evidencia versionada de la captura{capture_day}</div></div>'
+            f'<div>{ui.pill("recorded", "HISTÓRICO / GRABADO")}<div class="d">evidencia versionada de la corrida elegida{capture_day}; Resiliencia muestra siempre el experimento histórico</div></div>'
             f'<div>{ui.pill("verified", "VERIFICADO")}<div class="d">traza de docs/TRACE.md</div></div>'
             "</div>"
         )
-        ui.html_block(
-            '<div class="cc-src" style="margin-top:18px">Solo lectura. Roles: '
-            "<code>cb_monitor</code> (estado) y <code>cb_analytics</code> (lecturas puntuales). "
-            "Nunca <code>cb_admin</code>. Servidor en 127.0.0.1.</div>"
+        roles = (
+            "Roles: <code>cb_monitor</code> (estado) y <code>cb_analytics</code> (lecturas "
+            "puntuales). Nunca <code>cb_admin</code>. Servidor en 127.0.0.1."
         )
+        if recording.enabled():
+            access = (
+                "<b>Grabación habilitada</b> (<code>CB_DASHBOARD_RECORDING=1</code>): "
+                "01 · Mercado puede lanzar <code>cb collect</code>, que escribe en Cassandra con "
+                "el rol de ingesta de <code>.env</code>. Todo lo demás es de solo lectura. "
+            )
+        else:
+            access = "Solo lectura. "
+        ui.html_block(f'<div class="cc-src" style="margin-top:18px">{access}{roles}</div>')
 
 
 # Numeradas porque son la secuencia de la demo; las rutas no cambian (guiones y evidencia las usan).

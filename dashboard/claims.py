@@ -534,3 +534,396 @@ def spark_answer(etl: dict) -> str:
         f"{fmt_int(c['quarantine'])} en cuarentena) y gold las agrega en {fmt_int(c['gold_bars'])} "
         f"barras de {etl['bar_seconds']} s, de donde salen las cinco consultas."
     )
+
+
+# --- Vista Spark por pregunta (Q1–Q5 y los análisis adicionales x1–x6) ------------------------
+# Lenguaje acotado a la ventana grabada (12 min o 1 h): «en esta ventana», nunca causalidad ni
+# predicción. Con datos insuficientes la frase lo dice («insuficiente»); nunca rellena con 0.
+
+INSUFFICIENT = "insuficiente"
+# n mínimo para nombrar un par o un activo en una conclusión: el mismo mínimo que usan las
+# ventanas móviles de analytics_extra.py (ROLL_MIN_OBS) y el z de Q3.
+MIN_N = 20
+
+
+def fmt_rho(value: float) -> str:
+    """Coeficiente de correlación con dos decimales: el mismo texto en el mapa y en la frase."""
+    return f"{value:.2f}"
+
+
+def fmt_bps(value: float) -> str:
+    """bps con las cifras que importan: 0.0033 para BTC, 3.50 para DOGE."""
+    return f"{value:.4f}" if abs(value) < 0.1 else f"{value:.2f}"
+
+
+def pair_label(a: str, b: str) -> str:
+    return f"{short(a)}–{short(b)}"
+
+
+def scope_line(etl: dict, label: str = "") -> str:
+    """Qué corrida y qué ventana respaldan la página, con las barras de gold (`etl_summary.json`)."""
+    start, seconds = window_text(etl)
+    end = datetime.fromisoformat(etl["event_time_window_utc"]["max"])
+    c = etl["counts"]
+    parts = [label] if label else []
+    parts += [
+        etl["ingest_run_id"],
+        f"eventos {start:%Y-%m-%d %H:%M:%S}–{end:%H:%M:%S} UTC ({span_text(seconds)})",
+        f"{fmt_int(c['gold_bars'])} barras de {etl['bar_seconds']} s",
+        f"Spark {etl['spark_version']}",
+    ]
+    return " · ".join(parts)
+
+
+def _n_or_none(value) -> int | None:
+    """n de un par tal cual; nulo queda None («sin dato»), nunca 0."""
+    return int(value) if pd.notna(value) else None
+
+
+def fmt_n(value) -> str:
+    """Conteo con separador de miles; un nulo se escribe «sin dato», nunca 0 ni «nan»."""
+    return "sin dato" if value is None or pd.isna(value) else fmt_int(value)
+
+
+def fmt_num(value, spec: str, suffix: str = "") -> str:
+    """Cifra con formato `spec` (y sufijo); un nulo se escribe «sin dato», nunca «nan»."""
+    if value is None or pd.isna(value):
+        return "sin dato"
+    return f"{format(value, spec)}{suffix}"
+
+
+def fmt_hhmm(value) -> str:
+    """Hora HH:MM de una marca de tiempo; nula, «sin dato» (NaT no se puede formatear)."""
+    return "sin dato" if value is None or pd.isna(value) else f"{pd.Timestamp(value):%H:%M}"
+
+
+def matrix_pairs(
+    corr: pd.DataFrame, pair_n: pd.DataFrame
+) -> list[tuple[str, str, float, int | None]]:
+    """Pares fuera de la diagonal (a, b, ρ, n) en el orden del CSV, leídos de la celda (fila a,
+    columna b) tal cual: no se promedia con la celda simétrica. ρ nulo queda NaN; n nulo, None."""
+    order = list(corr.index)
+    out = []
+    for i, a in enumerate(order):
+        for b in order[i + 1 :]:
+            rho, n = corr.loc[a, b], pair_n.loc[a, b]
+            out.append((a, b, float(rho) if pd.notna(rho) else float("nan"), _n_or_none(n)))
+    return out
+
+
+def freq_pairs(by_freq: pd.DataFrame, freq: int) -> list[tuple[str, str, float, int | None]]:
+    """Pares (a, b, ρ, n) de x4 a la frecuencia `freq` (s), en el orden del CSV; n nulo, None."""
+    rows = by_freq[by_freq["freq_s"] == freq]
+    return [
+        (str(r.product_a), str(r.product_b),
+         float(r.corr) if pd.notna(r.corr) else float("nan"),
+         _n_or_none(r.n_obs))
+        for r in rows.itertuples(index=False)
+    ]  # fmt: skip
+
+
+def _usable(pairs, min_n: int):
+    return [p for p in pairs if not pd.isna(p[2]) and p[3] is not None and p[3] >= min_n]
+
+
+def extreme_pairs(pairs, min_n: int = MIN_N):
+    """(más correlacionado, menos correlacionado) entre los pares con n ≥ `min_n`; None si hay < 2."""
+    ok = _usable(pairs, min_n)
+    if len(ok) < 2:
+        return None
+    return max(ok, key=lambda p: p[2]), min(ok, key=lambda p: p[2])
+
+
+def _pair_text(p) -> str:
+    return f"{pair_label(p[0], p[1])} (ρ = {fmt_rho(p[2])}, n = {fmt_int(p[3])})"
+
+
+def _find_pair(pairs, a: str, b: str):
+    return next((p for p in pairs if {p[0], p[1]} == {a, b}), None)
+
+
+def corr_answer(
+    corr: pd.DataFrame,
+    pair_n: pd.DataFrame,
+    by_freq: pd.DataFrame | None = None,
+    *,
+    bar_s: int = 10,
+    min_n: int = MIN_N,
+) -> str:
+    """Conclusión de Q2: par más y menos correlacionado con su n y, si existe x4, el par más
+    correlacionado a cada frecuencia, lado a lado (sin restar ni promediar coeficientes)."""
+    ext = extreme_pairs(matrix_pairs(corr, pair_n), min_n)
+    if ext is None:
+        return (
+            f"Datos {INSUFFICIENT}s en esta ventana: menos de dos pares con al menos {min_n} "
+            "barras comunes; no se nombra un par más ni menos correlacionado."
+        )
+    hi, lo = ext
+    text = (
+        f"En esta ventana, con retornos de {bar_s} s, {_pair_text(hi)} es el par más "
+        f"correlacionado y {_pair_text(lo)} el menos."
+    )
+    if by_freq is not None and not by_freq.empty:
+        text += " " + freq_clause(by_freq, hi[0], hi[1], min_n=min_n)
+    return text
+
+
+def freq_clause(by_freq: pd.DataFrame, a: str, b: str, *, min_n: int = MIN_N) -> str:
+    """El mismo par a cada frecuencia de x4, lado a lado; bajo `min_n` se dice «insuficiente»."""
+    parts = []
+    for freq in sorted(int(f) for f in by_freq["freq_s"].unique()):
+        p = _find_pair(freq_pairs(by_freq, freq), a, b)
+        if p is None or pd.isna(p[2]) or p[3] is None or p[3] < min_n:
+            n = "sin dato" if p is None or p[3] is None else f"n = {fmt_int(p[3])} < {min_n}"
+            parts.append(f"{freq} s {INSUFFICIENT} ({n})")
+        else:
+            parts.append(f"{freq} s {fmt_rho(p[2])} (n = {fmt_int(p[3])})")
+    return f"Por frecuencia (x4), {pair_label(a, b)}: " + " · ".join(parts) + "."
+
+
+def freq_answer(by_freq: pd.DataFrame, freq: int, *, min_n: int = MIN_N) -> str:
+    """Conclusión del mapa a una frecuencia de x4: extremos con su n, o «insuficiente»."""
+    pairs = freq_pairs(by_freq, freq)
+    ext = extreme_pairs(pairs, min_n)
+    if ext is None:
+        known = [p[3] for p in pairs if p[3] is not None]
+        top = f"máximo n = {fmt_int(max(known))}" if known else "n sin dato"
+        return (
+            f"A {freq} s los datos son {INSUFFICIENT}s en esta ventana: menos de dos pares tienen "
+            f"n ≥ {min_n} ({top}); el mapa se muestra solo como referencia."
+        )
+    hi, lo = ext
+    thin = [p for p in pairs if p[3] is None or p[3] < min_n]
+    tail = f" {len(thin)} pares tienen n < {min_n} y no se comparan." if thin else ""
+    return (
+        f"En esta ventana, con cubetas de {freq} s, {_pair_text(hi)} es el par más correlacionado "
+        f"y {_pair_text(lo)} el menos.{tail}"
+    )
+
+
+def rolling_corr_answer(
+    sub: pd.DataFrame, a: str, b: str, *, window_text_: str = "5 min", min_obs: int = MIN_N
+) -> str:
+    """Correlación móvil (x2) de un par: ventanas evaluadas, su rango y las que quedan en hueco."""
+    total = len(sub)
+    ok = sub[sub["corr"].notna()]
+    if ok.empty:
+        return (
+            f"{pair_label(a, b)}: {INSUFFICIENT} en esta ventana; ninguna ventana de "
+            f"{window_text_} reúne {min_obs} barras con retorno de ambos activos."
+        )
+    return (
+        f"En esta ventana, {pair_label(a, b)} tiene {fmt_int(len(ok))} de {fmt_int(total)} "
+        f"ventanas de {window_text_} con al menos {min_obs} barras comunes; en ellas ρ móvil va de "
+        f"{fmt_rho(ok['corr'].min())} a {fmt_rho(ok['corr'].max())}. Las demás quedan como hueco."
+    )
+
+
+def vol_answer(q1: pd.DataFrame, *, bar_s: int = 10, min_n: int = MIN_N) -> str:
+    """Conclusión de Q1: activo con mayor y menor σ de retornos, con su n."""
+    ok = q1[q1["std_10s"].notna() & (q1["n_returns"] >= 2)]
+    if len(ok) < 2:
+        return (
+            f"Datos {INSUFFICIENT}s en esta ventana: menos de dos activos con retornos de {bar_s} s "
+            "suficientes para estimar su desviación estándar."
+        )
+    hi = ok.loc[ok["std_10s"].idxmax()]
+    lo = ok.loc[ok["std_10s"].idxmin()]
+
+    def one(row) -> str:
+        thin = ", pocos datos" if row["n_returns"] < min_n else ""
+        return (
+            f"{short(row['product_id'])} (σ = {row['std_10s'] * 1e4:.2f} bps, "
+            f"n = {fmt_int(row['n_returns'])}{thin})"
+        )
+
+    return (
+        f"En esta ventana, {one(hi)} tuvo la mayor variación entre barras de {bar_s} s y "
+        f"{one(lo)} la menor."
+    )
+
+
+def rolling_coverage(frame: pd.DataFrame, column: str) -> tuple[int, int]:
+    """(ventanas con valor, ventanas totales) de una serie móvil: el resto son huecos, no ceros."""
+    return int(frame[column].notna().sum()), len(frame)
+
+
+def activity_answer(x5: pd.DataFrame) -> str:
+    """x5: mensajes ticker por barra frente a |retorno|. Es actividad del feed, nunca volumen."""
+    ok = x5[x5["corr_ticks_absret"].notna()]
+    if ok.empty:
+        return (
+            f"Mensajes ticker por barra frente a |retorno|: {INSUFFICIENT} en esta ventana "
+            f"(ningún activo con {MIN_N} barras con retorno)."
+        )
+    hi = ok.loc[ok["corr_ticks_absret"].idxmax()]
+    lo = ok.loc[ok["corr_ticks_absret"].idxmin()]
+    missing = len(x5) - len(ok)
+    tail = f" {missing} activos sin barras suficientes." if missing else ""
+    return (
+        "Mensajes ticker por barra frente a |retorno| (correlación por activo, descriptiva): de "
+        f"{fmt_rho(lo['corr_ticks_absret'])} ({short(lo['product_id'])}) a "
+        f"{fmt_rho(hi['corr_ticks_absret'])} ({short(hi['product_id'])}) en esta ventana. "
+        f"Es actividad del feed, no volumen.{tail}"
+    )
+
+
+def last_index(x1: pd.DataFrame) -> dict[str, tuple[float, object]]:
+    """Último índice 100 no nulo de cada activo y su barra (filtrar y ordenar; no se recalcula)."""
+    out = {}
+    for product, sub in x1[x1["index_100"].notna()].groupby("product_id", sort=False):
+        row = sub.sort_values("bar_start").iloc[-1]
+        out[str(product)] = (float(row["index_100"]), row["bar_start"])
+    return out
+
+
+def perf_answer(x1: pd.DataFrame, x6: pd.DataFrame | None = None) -> str:
+    """x1 (y x6): quién terminó más arriba y más abajo con base 100, y la caída máxima más honda."""
+    ends = last_index(x1)
+    if len(ends) < 2:
+        return (
+            f"Datos {INSUFFICIENT}s en esta ventana: menos de dos activos con cierres para comparar "
+            "con base 100."
+        )
+    hi = max(ends, key=lambda p: ends[p][0])
+    lo = min(ends, key=lambda p: ends[p][0])
+    text = (
+        f"En esta ventana, con base 100 en el primer cierre de cada activo, {short(hi)} terminó "
+        f"más arriba ({ends[hi][0]:.2f}) y {short(lo)} más abajo ({ends[lo][0]:.2f})."
+    )
+    if x6 is not None and not x6.empty and x6["max_drawdown_pct"].notna().any():
+        row = x6.loc[x6["max_drawdown_pct"].idxmin()]
+        text += (
+            f" La caída máxima más honda fue la de {short(row['product_id'])}: "
+            f"{row['max_drawdown_pct']:.2f} % (de {fmt_hhmm(row['peak_bar_start'])} a "
+            f"{fmt_hhmm(row['trough_bar_start'])} UTC)."
+        )
+    return text
+
+
+def liquidity_answer(q4: pd.DataFrame) -> str:
+    """Q4: spread mediano más ajustado y más amplio, con su n de cotizaciones."""
+    ok = q4[q4["median_bps"].notna() & (q4["n_quotes"] > 0)]
+    if len(ok) < 2:
+        return (
+            f"Datos {INSUFFICIENT}s en esta ventana: menos de dos activos con cotizaciones bid/ask."
+        )
+    lo = ok.loc[ok["median_bps"].idxmin()]
+    hi = ok.loc[ok["median_bps"].idxmax()]
+    return (
+        f"En esta ventana, {short(lo['product_id'])} tuvo el spread mediano más ajustado "
+        f"({fmt_bps(lo['median_bps'])} bps, n = {fmt_int(lo['n_quotes'])} cotizaciones) y "
+        f"{short(hi['product_id'])} el más amplio ({fmt_bps(hi['median_bps'])} bps, "
+        f"n = {fmt_int(hi['n_quotes'])})."
+    )
+
+
+def abrupt_answer(by: pd.DataFrame, meta: dict, q1: pd.DataFrame | None = None) -> str:
+    """Q3 con la distinción explícita entre retornos evaluados (con z) y no evaluados."""
+    c = q3_counts(by, q1)
+    threshold = f"{meta['threshold']:g}"
+    why = f"sin {meta['min_obs']} retornos previos o con σ previa 0"
+    if c["scored"] == 0:
+        return (
+            f"{INSUFFICIENT.capitalize()} en esta ventana: ningún retorno tuvo historia "
+            f"suficiente para calcular z ({why})."
+        )
+    rest = ""
+    if c["unscored"]:
+        rest = f" Otros {fmt_int(c['unscored'])} retornos no se evaluaron ({why}): sobre ellos no hay conclusión."
+    if c["exceeded"] == 0:
+        return (
+            f"En esta ventana, ninguno de los {fmt_int(c['scored'])} retornos evaluados superó "
+            f"|z| > {threshold}: resultado negativo, no una falla.{rest}"
+        )
+    worst = by.loc[by["max_abs_z"].idxmax()]
+    return (
+        f"En esta ventana, {fmt_int(c['exceeded'])} de {fmt_int(c['scored'])} retornos evaluados "
+        f"superaron |z| > {threshold} (el mayor, |z| = {worst['max_abs_z']:.2f} en "
+        f"{short(worst['product_id'])}).{rest}"
+    )
+
+
+def abrupt_asset_counts(
+    by: pd.DataFrame, q1: pd.DataFrame | None, product: str
+) -> dict[str, int | float | None]:
+    """Evaluados, no evaluados (Q1 − Q3), eventos y máximo |z| de un activo; None si no se sabe."""
+    row = by.set_index("product_id").loc[product]
+    scored = int(row["n_scored"])
+    total = None
+    if q1 is not None:
+        q = q1.set_index("product_id")
+        total = int(q.loc[product, "n_returns"]) if product in q.index else None
+    return {
+        "scored": scored,
+        "total": total,
+        "unscored": None if total is None else total - scored,
+        "exceeded": int(row["n_abs_z_gt_3"]),
+        "max_abs_z": float(row["max_abs_z"]) if pd.notna(row["max_abs_z"]) else None,
+    }
+
+
+def trend_answer(cross: pd.DataFrame, meta: dict, product: str, kind: str = "SMA") -> str:
+    """Q5 para un activo: cruces de la media rápida y la lenta, sin anticipar nada."""
+    row = cross.set_index("product_id").loc[product]
+    fast, slow = meta["fast"], meta["slow"]
+    if int(row["n_regime_bars"]) == 0:
+        return (
+            f"{short(product)}: {INSUFFICIENT} en esta ventana; no llegó a {slow} cierres para "
+            f"definir un régimen {kind}{fast}/{kind}{slow}."
+        )
+    if kind == "EMA":
+        detail = f"{fmt_int(row['ema_crossovers'])} veces"
+    else:
+        detail = (
+            f"{fmt_int(row['sma_crossovers'])} veces ({fmt_int(row['sma_up'])} al alza, "
+            f"{fmt_int(row['sma_down'])} a la baja)"
+        )
+    return (
+        f"En esta ventana, en {short(product)} la {kind}{fast} cruzó a la {kind}{slow} {detail} en "
+        f"{fmt_int(row['n_regime_bars'])} barras con régimen. Describe la serie grabada; no "
+        "anticipa el siguiente movimiento."
+    )
+
+
+def spark_questions_answer(etl: dict) -> str:
+    """Respuesta de la página de Spark por preguntas: las tres capas con sus cifras."""
+    c = etl["counts"]
+    return (
+        f"Bronze lee de Cassandra las {fmt_int(c['bronze'])} filas de la corrida, "
+        f"silver las tipa en decimal y las limpia ({fmt_int(c['duplicates_removed'])} duplicados, "
+        f"{fmt_int(c['quarantine'])} en cuarentena) y gold las agrega en {fmt_int(c['gold_bars'])} "
+        f"barras de {etl['bar_seconds']} s, de donde salen las preguntas (spread y correlación por "
+        "frecuencia, de silver)."
+    )
+
+
+def rolling_by_asset(frame: pd.DataFrame, column: str) -> dict[str, dict]:
+    """Por activo de una serie móvil (x2/x3): ventanas con valor, totales, última ventana con valor
+    y el n_obs máximo. Solo cuenta y filtra; un activo sin ninguna ventana queda con ok = 0."""
+    out = {}
+    for product, sub in frame.groupby("product_id", sort=False):
+        ok = sub[sub[column].notna()]
+        out[str(product)] = {
+            "ok": len(ok),
+            "total": len(sub),
+            "last": ok["bar_start"].max() if len(ok) else None,
+            "max_n_obs": _n_or_none(sub["n_obs"].max()) if "n_obs" in sub else None,
+        }
+    return out
+
+
+def rolling_gap_lines(
+    frame: pd.DataFrame, column: str, *, window_text_: str = "5 min", min_obs: int = MIN_N
+) -> list[str]:
+    """Una línea por activo SIN ninguna ventana válida: por qué no tiene línea (nunca un 0)."""
+    lines = []
+    for product, c in rolling_by_asset(frame, column).items():
+        if c["ok"]:
+            continue
+        top = "" if c["max_n_obs"] is None else f" (máximo {fmt_int(c['max_n_obs'])})"
+        lines.append(
+            f"{short(product)}: ninguna ventana de {window_text_} con n_obs ≥ {min_obs}{top}; "
+            "sin línea, hueco completo."
+        )
+    return lines

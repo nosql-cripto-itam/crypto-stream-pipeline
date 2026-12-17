@@ -370,3 +370,88 @@ def fmt_price(value: float | str | None) -> str:
 
 def fmt_int(value: int | float) -> str:
     return f"{int(value):,}".replace(",", " ")
+
+
+# --- Vista Spark por pregunta: navegación, conclusión y cifras clave ---------------------------
+# CSS propio de la vista (se inyecta solo ahí con `st.html`, que con solo <style> no ocupa sitio).
+# Los controles van en contenedores con clave (`st.container(key=...)` → `.st-key-<clave>`).
+ANALYTICS_CSS = """<style>
+/* Navegación de preguntas: segmentos sobrios, la elegida en tinta clara (nunca el acento). */
+.st-key-an_nav [data-testid="stButtonGroup"] { gap: 6px; flex-wrap: wrap; }
+.st-key-an_nav button { border: 1px solid var(--line) !important; border-radius: 4px !important;
+  background: transparent !important; padding: 6px 14px !important; min-height: 0 !important; }
+.st-key-an_nav button p { font-size: 1.02rem !important; color: var(--ink-2) !important; font-weight: 500; }
+.st-key-an_nav button:hover { border-color: var(--line-strong) !important; }
+.st-key-an_nav button[kind$="Active"], .st-key-an_nav button[aria-checked="true"] {
+  background: var(--surface) !important; border-color: var(--ink) !important; }
+.st-key-an_nav button[kind$="Active"] p, .st-key-an_nav button[aria-checked="true"] p {
+  color: var(--ink) !important; font-weight: 650; }
+/* Controles secundarios (modo, activo, frecuencia): más pequeños que la navegación. */
+[class*="st-key-an_ctl"] button { padding: 3px 11px !important; min-height: 0 !important; border-radius: 4px !important; }
+[class*="st-key-an_ctl"] button p { font-size: .95rem !important; }
+[class*="st-key-an_ctl"] [data-testid="stWidgetLabel"] p { font-size: .9rem; }
+.cc-scope { color: var(--muted); font-size: .9rem; margin: 2px 0 10px; font-variant-numeric: tabular-nums; }
+.cc-aq { font-family: var(--serif); font-size: 1.85rem; line-height: 1.15; color: var(--ink);
+  font-weight: 450; letter-spacing: -0.01em; margin: 4px 0 2px; }
+.cc-aq-sub { color: var(--muted); font-size: .98rem; margin: 0 0 6px; line-height: 1.4; }
+.cc-concl { font-size: 1.14rem; line-height: 1.5; color: var(--ink); border-left: 2px solid var(--ink-2);
+  padding: 2px 0 2px 14px; margin: 6px 0 14px; }
+.cc-kgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; margin: 0 0 12px; }
+.cc-k .v { font-family: var(--serif); font-size: 2.05rem; line-height: 1.05; color: var(--ink);
+  font-variant-numeric: lining-nums tabular-nums; letter-spacing: -0.01em; }
+.cc-k .v small { font-family: var(--sans); font-size: .9rem; color: var(--muted); margin-left: 4px; }
+.cc-k .l { color: var(--ink-2); font-size: .92rem; margin-top: 3px; line-height: 1.3; }
+.cc-k .s { color: var(--muted); font-size: .86rem; margin-top: 1px; line-height: 1.3; }
+.cc-none { border: 1px dashed var(--line-strong); border-radius: 6px; padding: 14px 16px;
+  color: var(--ink-2); font-size: 1rem; line-height: 1.45; }
+.cc-none b { color: var(--ink); font-weight: 600; }
+.cc-rank { width: 100%; border-collapse: collapse; font-size: .95rem; font-variant-numeric: tabular-nums; }
+.cc-rank td { padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--ink-2); }
+.cc-rank td.n { text-align: right; color: var(--ink); }
+.cc-rank td.m { text-align: right; color: var(--muted); font-size: .88rem; }
+.cc-method { color: var(--ink-2); font-size: .95rem; line-height: 1.5; }
+.cc-method code { font-size: .9rem; }
+</style>"""
+
+
+def key_figures(items: list[tuple[str, str, str]], unit: dict[int, str] | None = None) -> str:
+    """Rejilla de 2–4 cifras clave (valor, rótulo, detalle); todo texto se escapa."""
+    unit = unit or {}
+    cells = "".join(
+        f'<div class="cc-k"><div class="v">{esc(v)}'
+        + (f"<small>{esc(unit[i])}</small>" if i in unit else "")
+        + f'</div><div class="l">{esc(label)}</div>'
+        + (f'<div class="s">{keep_together(esc(sub))}</div>' if sub else "")
+        + "</div>"
+        for i, (v, label, sub) in enumerate(items)
+    )
+    return f'<div class="cc-kgrid">{cells}</div>'
+
+
+def keep_together(markup: str) -> str:
+    """«n = 72» y «ρ = 0.83» no se parten entre renglones (solo formato: espacios duros)."""
+    for joint in (" = ", " &gt; ", " &lt; "):
+        markup = markup.replace(joint, joint.replace(" ", "\u00a0"))
+    return markup
+
+
+def conclusion(text: str) -> str:
+    """La frase de conclusión de una pregunta (texto plano de `claims.py`, se escapa aquí)."""
+    return f'<div class="cc-concl">{keep_together(esc(text))}</div>'
+
+
+def extra_invalid(name: str, reason: str) -> str:
+    """Aviso neutro de un archivo auxiliar presente pero roto: se omite esa parte y el resto de la
+    pregunta (con los datos centrales de Spark) sigue en pie; no es la caja de un panel caído."""
+    return (
+        f'<div class="cc-none"><b>{esc(name)}</b>: archivo inválido; se omite esta parte. '
+        f"{esc(reason)}</div>"
+    )
+
+
+def not_in_run(title: str, reason: str) -> str:
+    """Aviso neutro de un análisis que la grabación no trae (no es un panel caído)."""
+    return (
+        f'<div class="cc-none"><b>{esc(title)}</b>: no disponible para esta grabación. '
+        f"{esc(reason)}</div>"
+    )

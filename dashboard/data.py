@@ -1245,3 +1245,74 @@ def csv_rows(path: Path) -> list[dict[str, str]]:
     """Lectura textual de un CSV (para pruebas de fidelidad sin pasar por pandas)."""
     with _require(path).open(encoding="utf-8") as fh:
         return list(csv.DictReader(fh))
+
+
+# ---------------------------------------------------------------------------------------------
+# Análisis adicionales (`spark_jobs/analytics_extra.py`, salidas x1..x6 en `bundle.extra`)
+# ---------------------------------------------------------------------------------------------
+
+
+class ExtraMissing(SourceMissing):
+    """La grabación no trae los análisis adicionales (o ese archivo en particular).
+
+    Es distinto de un archivo presente pero roto (`InvalidSource`): una corrida sin extras es
+    válida y la vista lo dice en tono neutro, sin la caja de «no disponible» de un panel caído.
+    """
+
+
+# Mismo formato que `CSV_CONTRACT`: columnas que lee el tablero y si sin filas vale. Los nulos son
+# datos (ventana bajo el mínimo, barra vacía): el tablero los deja como huecos, nunca como cero.
+EXTRA_CSV_CONTRACT: dict[str, tuple[tuple[str, ...], bool]] = {
+    "x1_normalized.csv": (
+        ("product_id", "bar_start", "close", "index_100", "base_bar_start", "base_close"), False
+    ),
+    "x2_rolling_corr.csv": (("product_a", "product_b", "bar_start", "n_obs", "corr"), False),
+    "x3_rolling_vol.csv": (("product_id", "bar_start", "n_obs", "std_10s", "rv_window"), False),
+    "x4_corr_by_freq.csv": (("freq_s", "product_a", "product_b", "n_obs", "corr"), False),
+    "x5_activity_vs_vol.csv": (
+        ("product_id", "n_bars_with_return", "mean_ticks_per_bar", "std_10s",
+         "corr_ticks_absret", "n_obs"),
+        False,
+    ),
+    "x6_drawdown.csv": (
+        ("product_id", "n_bars", "peak_bar_start", "peak_close", "trough_bar_start",
+         "trough_close", "max_drawdown_pct"),
+        False,
+    ),
+}  # fmt: skip
+# Las que traen una serie de tiempo en `bar_start` (se lee como UTC).
+EXTRA_SERIES = ("x1_normalized.csv", "x2_rolling_corr.csv", "x3_rolling_vol.csv")
+
+
+def extra_path(name: str, bundle: Any = None) -> Path:
+    """Ruta de un archivo de extras de la corrida; `ExtraMissing` si la corrida no los trae."""
+    directory = resolve(bundle).extra
+    if directory is None:
+        raise ExtraMissing("esta grabación no trae los análisis adicionales (x1–x6)")
+    path = directory / name
+    if not path.is_file():
+        raise ExtraMissing(f"esta grabación no trae {name} ({rel(directory)})")
+    return path
+
+
+def load_extra_csv(name: str, bundle: Any = None) -> pd.DataFrame:
+    """Un CSV de `analytics_extra.py` tal cual, validado contra `EXTRA_CSV_CONTRACT`."""
+    path = extra_path(name, bundle)
+    try:
+        frame = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        raise InvalidSource(f"{rel(path)} está vacío (ni siquiera encabezado)") from None
+    columns, may_be_empty = EXTRA_CSV_CONTRACT.get(name, ((), True))
+    missing = [c for c in columns if c not in frame.columns]
+    if missing:
+        raise InvalidSource(f"{rel(path)}: faltan columnas {', '.join(missing)}")
+    if frame.empty and not may_be_empty:
+        raise InvalidSource(f"{rel(path)}: sin filas")
+    if name in EXTRA_SERIES:
+        frame = _utc_column(frame, "bar_start")
+    return frame
+
+
+def load_extra_json(name: str = "analytics_extra_meta.json", bundle: Any = None) -> dict[str, Any]:
+    """`analytics_extra_meta.json` (parámetros de las ventanas y frecuencias) de la corrida."""
+    return load_json(extra_path(name, bundle))
