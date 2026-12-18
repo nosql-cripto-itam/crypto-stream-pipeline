@@ -3,7 +3,7 @@
 Proyecto final · Bases de Datos No Relacionales (COM-22102-001) · ITAM, otoño 2026
 
 **Equipo:** Tamara Terroba Schnaas, Fernando Villalobos Betancourt
-**Profesor:** Marco Vasquez Bletran
+**Profesor:** Marco Vasquez Beltran
 
 > **Flujo:** Coinbase Exchange WebSocket (`ticker` + `heartbeat`) → colector Python (diario NDJSON primero) → Cassandra 5.0 (3 nodos, RF=3) → Spark 3.5 + Spark Cassandra Connector 3.5.1 → Parquet (bronze / silver / quarantine / gold) → 5 consultas analíticas → CSV en `results/` y gráficas en `docs/img/`.
 
