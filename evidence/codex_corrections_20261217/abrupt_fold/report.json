@@ -1,0 +1,32 @@
+[
+  {
+    "fold": 996,
+    "subs": [
+      {
+        "text": "con z, de 367 observados",
+        "lines": 1
+      },
+      {
+        "text": "sin 20 previos o σ previa 0",
+        "lines": 1
+      }
+    ],
+    "na": 0,
+    "asset": "por omisión"
+  },
+  {
+    "fold": 996,
+    "subs": [
+      {
+        "text": "con z, de 195 observados",
+        "lines": 1
+      },
+      {
+        "text": "sin 20 previos o σ previa 0",
+        "lines": 1
+      }
+    ],
+    "na": 0,
+    "asset": "DOGE"
+  }
+]

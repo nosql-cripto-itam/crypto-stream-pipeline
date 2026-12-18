@@ -1,28 +1,111 @@
-FFFFFFFFF.FFFFFF.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF [ 91%]
-FF..FFF                                                                  [100%]
+FFFFFFFFF.FFFFFF.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE [ 90%]
+EFF..FFF                                                                 [100%]
+==================================== ERRORS ====================================
+___ ERROR at setup of test_strip_allows_recording_with_approved_destination ____
+
+fixturedef = <FixtureDef argname='approved_destination' scope='function' baseid='tests/dashboard'>
+request = <SubRequest 'approved_destination' for <Function test_strip_allows_recording_with_approved_destination>>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_fixture_setup(fixturedef: FixtureDef, request) -> object | None:
+        if (
+            fixturedef.argname == "event_loop_policy"
+            and fixturedef.func.__module__ != __name__
+        ):
+            warnings.warn(
+                PytestDeprecationWarning(_EVENT_LOOP_POLICY_FIXTURE_DEPRECATION_WARNING),
+            )
+        asyncio_mode = _get_asyncio_mode(request.config)
+        if not _is_asyncio_fixture_function(fixturedef.func):
+            if asyncio_mode == Mode.STRICT:
+                # Ignore async fixtures without explicit asyncio mark in strict mode
+                # This applies to pytest_trio fixtures, for example
+                return (yield)
+            if not _is_coroutine_or_asyncgen(fixturedef.func):
+>               return (yield)
+                        ^^^^^
+
+.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:936: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed5c8c0>
+
+    @pytest.fixture
+    def approved_destination(monkeypatch):
+        """La validación de destino de la grabación (F03) da por bueno el clúster del proyecto, SIN
+        cambiar CB_CASSANDRA_HOSTS: el entorno sigue en el puerto cerrado, así que si algo se saliera
+        de los dobles tampoco llegaría a los puertos 19041 a 19043."""
+        from coinbase_pipeline import config
+    
+>       approved = ",".join(config.RECORDING_HOSTS)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'coinbase_pipeline.config' has no attribute 'RECORDING_HOSTS'
+
+tests/dashboard/conftest.py:31: AttributeError
+_______ ERROR at setup of test_strip_disabled_when_not_bound_to_loopback _______
+
+fixturedef = <FixtureDef argname='approved_destination' scope='function' baseid='tests/dashboard'>
+request = <SubRequest 'approved_destination' for <Function test_strip_disabled_when_not_bound_to_loopback>>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_fixture_setup(fixturedef: FixtureDef, request) -> object | None:
+        if (
+            fixturedef.argname == "event_loop_policy"
+            and fixturedef.func.__module__ != __name__
+        ):
+            warnings.warn(
+                PytestDeprecationWarning(_EVENT_LOOP_POLICY_FIXTURE_DEPRECATION_WARNING),
+            )
+        asyncio_mode = _get_asyncio_mode(request.config)
+        if not _is_asyncio_fixture_function(fixturedef.func):
+            if asyncio_mode == Mode.STRICT:
+                # Ignore async fixtures without explicit asyncio mark in strict mode
+                # This applies to pytest_trio fixtures, for example
+                return (yield)
+            if not _is_coroutine_or_asyncgen(fixturedef.func):
+>               return (yield)
+                        ^^^^^
+
+.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:936: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed5d6d0>
+
+    @pytest.fixture
+    def approved_destination(monkeypatch):
+        """La validación de destino de la grabación (F03) da por bueno el clúster del proyecto, SIN
+        cambiar CB_CASSANDRA_HOSTS: el entorno sigue en el puerto cerrado, así que si algo se saliera
+        de los dobles tampoco llegaría a los puertos 19041 a 19043."""
+        from coinbase_pipeline import config
+    
+>       approved = ",".join(config.RECORDING_HOSTS)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'coinbase_pipeline.config' has no attribute 'RECORDING_HOSTS'
+
+tests/dashboard/conftest.py:31: AttributeError
 =================================== FAILURES ===================================
 __________ test_exit_zero_with_zero_valid_tickers_is_a_failed_capture __________
 
 paths = namespace(state=PosixPath('<tmp>/test_exit_zero_with_zero_valid0/data/recordings/colle...sixPath('<tmp>/test_exit_zero_with_zero_valid0/data/journal/collect-20261217T190000Z'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a1cb94770>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c107df50140>
 
     def test_exit_zero_with_zero_valid_tickers_is_a_failed_capture(paths, monkeypatch):
         monkeypatch.setattr(cli, "main", finished_capture(paths, collect_report(0)))
         code = run_wrapper(paths)
         final = state(paths)
 >       assert final["phase"] == "failed", final
-E       AssertionError: {'run_id': 'collect-20261217T190000Z', 'pid': 3380171, 'minutes': 2, 'started_at': '2026-12-17T23:35:05.208730+00:00', ...}
+E       AssertionError: {'run_id': 'collect-20261217T190000Z', 'pid': 3458694, 'minutes': 2, 'started_at': '2026-12-18T00:01:34.431521+00:00', ...}
 E       assert 'done' == 'failed'
 E         
 E         - failed
 E         + done
 
-<copia de ac511ce>/tests/unit/test_empty_recording.py:81: AssertionError
+<copia de ac511ce>/tests/unit/test_empty_recording.py:83: AssertionError
 ____ test_exit_zero_without_a_readable_positive_count_is_failed[sin-stream] ____
 
 report = {'run_id': 'collect-20261217T190000Z'}
 paths = namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada0/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada0/data/journal/collect-20261217T190000Z'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a1cb94680>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ffc7710>
 
     @pytest.mark.parametrize(
         "report",
@@ -36,8 +119,16 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a1cb94680>
             "{no es json",
             "[]",
         ],
-        ids=["sin-stream", "sin-valid", "valid-null", "valid-texto", "valid-bool", "negativo",
-             "json-roto", "no-objeto"],  # fmt: skip
+        ids=[
+            "sin-stream",
+            "sin-valid",
+            "valid-null",
+            "valid-texto",
+            "valid-bool",
+            "negativo",
+            "json-roto",
+            "no-objeto",
+        ],
     )
     def test_exit_zero_without_a_readable_positive_count_is_failed(report, paths, monkeypatch):
         monkeypatch.setattr(cli, "main", finished_capture(paths, report))
@@ -45,12 +136,12 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a1cb94680>
 E       AssertionError: assert 0 != 0
 E        +  where 0 = run_wrapper(namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada0/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada0/data/journal/collect-20261217T190000Z')))
 
-<copia de ac511ce>/tests/unit/test_empty_recording.py:110: AssertionError
+<copia de ac511ce>/tests/unit/test_empty_recording.py:120: AssertionError
 ____ test_exit_zero_without_a_readable_positive_count_is_failed[sin-valid] _____
 
 report = {'run_id': 'collect-20261217T190000Z', 'stream': {'tickers': {}}}
 paths = namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada1/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada1/data/journal/collect-20261217T190000Z'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf7050>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ffc7a10>
 
     @pytest.mark.parametrize(
         "report",
@@ -64,8 +155,16 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf7050>
             "{no es json",
             "[]",
         ],
-        ids=["sin-stream", "sin-valid", "valid-null", "valid-texto", "valid-bool", "negativo",
-             "json-roto", "no-objeto"],  # fmt: skip
+        ids=[
+            "sin-stream",
+            "sin-valid",
+            "valid-null",
+            "valid-texto",
+            "valid-bool",
+            "negativo",
+            "json-roto",
+            "no-objeto",
+        ],
     )
     def test_exit_zero_without_a_readable_positive_count_is_failed(report, paths, monkeypatch):
         monkeypatch.setattr(cli, "main", finished_capture(paths, report))
@@ -73,12 +172,12 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf7050>
 E       AssertionError: assert 0 != 0
 E        +  where 0 = run_wrapper(namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada1/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada1/data/journal/collect-20261217T190000Z')))
 
-<copia de ac511ce>/tests/unit/test_empty_recording.py:110: AssertionError
+<copia de ac511ce>/tests/unit/test_empty_recording.py:120: AssertionError
 ____ test_exit_zero_without_a_readable_positive_count_is_failed[valid-null] ____
 
 report = {'run_id': 'collect-20261217T190000Z', 'observed_duration_s': 120.0, 'connection': {'connections': 1, 'reconnects': 0, 'errors': {}}, 'journal_lines': 7, ...}
 paths = namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada2/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada2/data/journal/collect-20261217T190000Z'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf7260>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ffddd00>
 
     @pytest.mark.parametrize(
         "report",
@@ -92,8 +191,16 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf7260>
             "{no es json",
             "[]",
         ],
-        ids=["sin-stream", "sin-valid", "valid-null", "valid-texto", "valid-bool", "negativo",
-             "json-roto", "no-objeto"],  # fmt: skip
+        ids=[
+            "sin-stream",
+            "sin-valid",
+            "valid-null",
+            "valid-texto",
+            "valid-bool",
+            "negativo",
+            "json-roto",
+            "no-objeto",
+        ],
     )
     def test_exit_zero_without_a_readable_positive_count_is_failed(report, paths, monkeypatch):
         monkeypatch.setattr(cli, "main", finished_capture(paths, report))
@@ -101,12 +208,12 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf7260>
 E       AssertionError: assert 0 != 0
 E        +  where 0 = run_wrapper(namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada2/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada2/data/journal/collect-20261217T190000Z')))
 
-<copia de ac511ce>/tests/unit/test_empty_recording.py:110: AssertionError
+<copia de ac511ce>/tests/unit/test_empty_recording.py:120: AssertionError
 ___ test_exit_zero_without_a_readable_positive_count_is_failed[valid-texto] ____
 
 report = {'run_id': 'collect-20261217T190000Z', 'observed_duration_s': 120.0, 'connection': {'connections': 1, 'reconnects': 0, 'errors': {}}, 'journal_lines': 7, ...}
 paths = namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada3/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada3/data/journal/collect-20261217T190000Z'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf66c0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ffdef30>
 
     @pytest.mark.parametrize(
         "report",
@@ -120,8 +227,16 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf66c0>
             "{no es json",
             "[]",
         ],
-        ids=["sin-stream", "sin-valid", "valid-null", "valid-texto", "valid-bool", "negativo",
-             "json-roto", "no-objeto"],  # fmt: skip
+        ids=[
+            "sin-stream",
+            "sin-valid",
+            "valid-null",
+            "valid-texto",
+            "valid-bool",
+            "negativo",
+            "json-roto",
+            "no-objeto",
+        ],
     )
     def test_exit_zero_without_a_readable_positive_count_is_failed(report, paths, monkeypatch):
         monkeypatch.setattr(cli, "main", finished_capture(paths, report))
@@ -129,12 +244,12 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf66c0>
 E       AssertionError: assert 0 != 0
 E        +  where 0 = run_wrapper(namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada3/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada3/data/journal/collect-20261217T190000Z')))
 
-<copia de ac511ce>/tests/unit/test_empty_recording.py:110: AssertionError
+<copia de ac511ce>/tests/unit/test_empty_recording.py:120: AssertionError
 ____ test_exit_zero_without_a_readable_positive_count_is_failed[valid-bool] ____
 
 report = {'run_id': 'collect-20261217T190000Z', 'observed_duration_s': 120.0, 'connection': {'connections': 1, 'reconnects': 0, 'errors': {}}, 'journal_lines': 7, ...}
 paths = namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada4/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada4/data/journal/collect-20261217T190000Z'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf7ce0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ffde240>
 
     @pytest.mark.parametrize(
         "report",
@@ -148,8 +263,16 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf7ce0>
             "{no es json",
             "[]",
         ],
-        ids=["sin-stream", "sin-valid", "valid-null", "valid-texto", "valid-bool", "negativo",
-             "json-roto", "no-objeto"],  # fmt: skip
+        ids=[
+            "sin-stream",
+            "sin-valid",
+            "valid-null",
+            "valid-texto",
+            "valid-bool",
+            "negativo",
+            "json-roto",
+            "no-objeto",
+        ],
     )
     def test_exit_zero_without_a_readable_positive_count_is_failed(report, paths, monkeypatch):
         monkeypatch.setattr(cli, "main", finished_capture(paths, report))
@@ -157,12 +280,12 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ebf7ce0>
 E       AssertionError: assert 0 != 0
 E        +  where 0 = run_wrapper(namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada4/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada4/data/journal/collect-20261217T190000Z')))
 
-<copia de ac511ce>/tests/unit/test_empty_recording.py:110: AssertionError
+<copia de ac511ce>/tests/unit/test_empty_recording.py:120: AssertionError
 _____ test_exit_zero_without_a_readable_positive_count_is_failed[negativo] _____
 
 report = {'run_id': 'collect-20261217T190000Z', 'observed_duration_s': 120.0, 'connection': {'connections': 1, 'reconnects': 0, 'errors': {}}, 'journal_lines': 7, ...}
 paths = namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada5/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada5/data/journal/collect-20261217T190000Z'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca09e0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106fe00fb0>
 
     @pytest.mark.parametrize(
         "report",
@@ -176,8 +299,16 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca09e0>
             "{no es json",
             "[]",
         ],
-        ids=["sin-stream", "sin-valid", "valid-null", "valid-texto", "valid-bool", "negativo",
-             "json-roto", "no-objeto"],  # fmt: skip
+        ids=[
+            "sin-stream",
+            "sin-valid",
+            "valid-null",
+            "valid-texto",
+            "valid-bool",
+            "negativo",
+            "json-roto",
+            "no-objeto",
+        ],
     )
     def test_exit_zero_without_a_readable_positive_count_is_failed(report, paths, monkeypatch):
         monkeypatch.setattr(cli, "main", finished_capture(paths, report))
@@ -185,12 +316,12 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca09e0>
 E       AssertionError: assert 0 != 0
 E        +  where 0 = run_wrapper(namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada5/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada5/data/journal/collect-20261217T190000Z')))
 
-<copia de ac511ce>/tests/unit/test_empty_recording.py:110: AssertionError
+<copia de ac511ce>/tests/unit/test_empty_recording.py:120: AssertionError
 ____ test_exit_zero_without_a_readable_positive_count_is_failed[json-roto] _____
 
 report = '{no es json'
 paths = namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada6/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada6/data/journal/collect-20261217T190000Z'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca1550>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106fe01850>
 
     @pytest.mark.parametrize(
         "report",
@@ -204,8 +335,16 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca1550>
             "{no es json",
             "[]",
         ],
-        ids=["sin-stream", "sin-valid", "valid-null", "valid-texto", "valid-bool", "negativo",
-             "json-roto", "no-objeto"],  # fmt: skip
+        ids=[
+            "sin-stream",
+            "sin-valid",
+            "valid-null",
+            "valid-texto",
+            "valid-bool",
+            "negativo",
+            "json-roto",
+            "no-objeto",
+        ],
     )
     def test_exit_zero_without_a_readable_positive_count_is_failed(report, paths, monkeypatch):
         monkeypatch.setattr(cli, "main", finished_capture(paths, report))
@@ -213,12 +352,12 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca1550>
 E       AssertionError: assert 0 != 0
 E        +  where 0 = run_wrapper(namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada6/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada6/data/journal/collect-20261217T190000Z')))
 
-<copia de ac511ce>/tests/unit/test_empty_recording.py:110: AssertionError
+<copia de ac511ce>/tests/unit/test_empty_recording.py:120: AssertionError
 ____ test_exit_zero_without_a_readable_positive_count_is_failed[no-objeto] _____
 
 report = '[]'
 paths = namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada7/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada7/data/journal/collect-20261217T190000Z'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca19a0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106fe008f0>
 
     @pytest.mark.parametrize(
         "report",
@@ -232,8 +371,16 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca19a0>
             "{no es json",
             "[]",
         ],
-        ids=["sin-stream", "sin-valid", "valid-null", "valid-texto", "valid-bool", "negativo",
-             "json-roto", "no-objeto"],  # fmt: skip
+        ids=[
+            "sin-stream",
+            "sin-valid",
+            "valid-null",
+            "valid-texto",
+            "valid-bool",
+            "negativo",
+            "json-roto",
+            "no-objeto",
+        ],
     )
     def test_exit_zero_without_a_readable_positive_count_is_failed(report, paths, monkeypatch):
         monkeypatch.setattr(cli, "main", finished_capture(paths, report))
@@ -241,7 +388,7 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca19a0>
 E       AssertionError: assert 0 != 0
 E        +  where 0 = run_wrapper(namespace(state=PosixPath('<tmp>/test_exit_zero_without_a_reada7/data/recordings/colle...sixPath('<tmp>/test_exit_zero_without_a_reada7/data/journal/collect-20261217T190000Z')))
 
-<copia de ac511ce>/tests/unit/test_empty_recording.py:110: AssertionError
+<copia de ac511ce>/tests/unit/test_empty_recording.py:120: AssertionError
 ___________________ test_empty_capture_reason[report0-True] ____________________
 
 report = {'run_id': 'collect-20261217T190000Z', 'observed_duration_s': 120.0, 'connection': {'connections': 1, 'reconnects': 0, 'errors': {}}, 'journal_lines': 7, ...}
@@ -261,7 +408,7 @@ problem = True
                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 E       AttributeError: module 'coinbase_pipeline.recording' has no attribute 'empty_capture_reason'
 
-tests/unit/test_empty_recording.py:137: AttributeError
+tests/unit/test_empty_recording.py:147: AttributeError
 ___________________ test_empty_capture_reason[report1-False] ___________________
 
 report = {'run_id': 'collect-20261217T190000Z', 'observed_duration_s': 120.0, 'connection': {'connections': 1, 'reconnects': 0, 'errors': {}}, 'journal_lines': 7, ...}
@@ -281,7 +428,7 @@ problem = False
                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 E       AttributeError: module 'coinbase_pipeline.recording' has no attribute 'empty_capture_reason'
 
-tests/unit/test_empty_recording.py:137: AttributeError
+tests/unit/test_empty_recording.py:147: AttributeError
 ___________________ test_empty_capture_reason[report2-True] ____________________
 
 report = {'stream': {'tickers': {'valid': 0}}, 'ingestion': {'valid_tickers': 5}}
@@ -301,7 +448,7 @@ problem = True
                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 E       AttributeError: module 'coinbase_pipeline.recording' has no attribute 'empty_capture_reason'
 
-tests/unit/test_empty_recording.py:137: AttributeError
+tests/unit/test_empty_recording.py:147: AttributeError
 _____________________ test_empty_capture_reason[None-True] _____________________
 
 report = None, problem = True
@@ -320,7 +467,7 @@ report = None, problem = True
                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 E       AttributeError: module 'coinbase_pipeline.recording' has no attribute 'empty_capture_reason'
 
-tests/unit/test_empty_recording.py:137: AttributeError
+tests/unit/test_empty_recording.py:147: AttributeError
 __________________ test_process_run_refuses_an_empty_capture ___________________
 
 tmp_path = PosixPath('<tmp>/test_process_run_refuses_an_em0')
@@ -346,14 +493,14 @@ tmp_path = PosixPath('<tmp>/test_process_run_refuses_an_em0')
             )
             assert done.returncode == 1, done.stdout + done.stderr
 >           assert "0 tickers válidos" in done.stderr
-E           AssertionError: assert '0 tickers válidos' in 'Falta jars/spark-cassandra-connector-assembly_2.12-3.5.1.jar (uv run python scripts/fetch_spark_jars.py)\n'
-E            +  where 'Falta jars/spark-cassandra-connector-assembly_2.12-3.5.1.jar (uv run python scripts/fetch_spark_jars.py)\n' = CompletedProcess(args=['bash', 'scripts/process_run.sh', 'collect-20000101T000000Z', '--journal', '/tmp/pytest-of-fvil...', stderr='Falta jars/spark-cassandra-connector-assembly_2.12-3.5.1.jar (uv run python scripts/fetch_spark_jars.py)\n').stderr
+E           AssertionError: assert '0 tickers válidos' in 'No hay diarios *.ndjson en <tmp>/test_process_run_refuses_an_em0/journal\ncb reconcile falló (código 1)\n'
+E            +  where 'No hay diarios *.ndjson en <tmp>/test_process_run_refuses_an_em0/journal\ncb reconcile falló (código 1)\n' = CompletedProcess(args=['bash', 'scripts/process_run.sh', 'collect-20000101T000000Z', '--journal', '/tmp/pytest-of-fvil...son en <tmp>/test_process_run_refuses_an_em0/journal\ncb reconcile falló (código 1)\n').stderr
 
-tests/unit/test_empty_recording.py:166: AssertionError
+tests/unit/test_empty_recording.py:176: AssertionError
 __________________ test_empty_capture_is_classified_as_failed __________________
 
 control = namespace(root=PosixPath('<tmp>/test_empty_capture_is_classifi0'), control=PosixPath('...ssifi0/data/recordings'), proc=PosixPath('<tmp>/test_empty_capture_is_classifi0/proc'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca2a80>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106fe02270>
 
     def test_empty_capture_is_classified_as_failed(control, monkeypatch):
         record_empty_capture(control, monkeypatch)
@@ -361,18 +508,23 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca2a80>
         assert view is not None and view.run_id == RID
 >       assert view.phase is rec.Phase.FAILED
 E       AssertionError: assert <Phase.DONE: 'done'> is <Phase.FAILED: 'failed'>
-E        +  where <Phase.DONE: 'done'> = RecordingView(run_id='collect-20261217T190000Z', phase=<Phase.DONE: 'done'>, detail='La captura terminó y dejó collect...pytest-of-fvillalobos/pytest-107/test_empty_capture_is_classifi0/data/recordings/collect-20261217T190000Z.state.json')).phase
+E        +  where <Phase.DONE: 'done'> = RecordingView(run_id='collect-20261217T190000Z', phase=<Phase.DONE: 'done'>, detail='La captura terminó y dejó collect...pytest-of-fvillalobos/pytest-128/test_empty_capture_is_classifi0/data/recordings/collect-20261217T190000Z.state.json')).phase
 E        +  and   <Phase.FAILED: 'failed'> = <enum 'Phase'>.FAILED
 E        +    where <enum 'Phase'> = rec.Phase
 
-<copia de ac511ce>/tests/dashboard/test_empty_recording_view.py:76: AssertionError
+<copia de ac511ce>/tests/dashboard/test_empty_recording_view.py:82: AssertionError
 ___________ test_strip_shows_failed_capture_without_processing_offer ___________
 
 control = namespace(root=PosixPath('<tmp>/test_strip_shows_failed_captur0'), control=PosixPath('...aptur0/data/recordings'), proc=PosixPath('<tmp>/test_strip_shows_failed_captur0/proc'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca0a10>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106fe02d50>
 
     def test_strip_shows_failed_capture_without_processing_offer(control, monkeypatch):
         record_empty_capture(control, monkeypatch)
+        # Para dibujar, de vuelta al puerto cerrado: nada de la app debe poder llegar al clúster. Y
+        # de vuelta a la raíz: Streamlit lee `.streamlit/config.toml` relativo al directorio de
+        # trabajo la primera vez y lo guarda para todo el proceso.
+        monkeypatch.setenv("CB_CASSANDRA_HOSTS", "127.0.0.1:9")
+        monkeypatch.chdir(ROOT)
         monkeypatch.setenv(rec.ENV_FLAG, "1")
         # Sin foto viva: la franja se dibuja igual (la fase sale de los archivos de control).
         from tests.dashboard.test_market_recording import run_app, strip_text, use_snapshot
@@ -384,11 +536,11 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eca0a10>
 E       AssertionError: <div class="cc-rec"><span class="cc-rec-ph done" role="status"><i aria-hidden="true"></i>Completada</span><code>collect-20261217T190000Z</code><span class="k">0 s</span><span><span class="k">recibidos</span> <span class="v">0</span></span> · <span><span class="k">escritos</span> <span class="v">0</span></span> · <span><span class="k">pendientes</span> <span class="v zero">0</span></span></div> <div class="cc-rec-note">No se puede grabar otra: requiere conexión a Cassandra (sin lectura de collector_status).</div> <div class="cc-rec-note">Para procesarla: <code>bash scripts/process_run.sh collect-20261217T190000Z</code> · aparecerá en el selector de corrida cuando su manifiesto esté listo.</div> <div class="cc-rec-note">El registro aún está vacío.</div> Detalles · registro e informe
 E       assert 'Falló' in '<div class="cc-rec"><span class="cc-rec-ph done" role="status"><i aria-hidden="true"></i>Completada</span><code>colle... manifiesto esté listo.</div> <div class="cc-rec-note">El registro aún está vacío.</div> Detalles · registro e informe'
 
-<copia de ac511ce>/tests/dashboard/test_empty_recording_view.py:97: AssertionError
+tests/dashboard/test_empty_recording_view.py:108: AssertionError
 ----------------------------- Captured stderr call -----------------------------
-2026-12-17 17:35:05.663 WARNING streamlit.runtime.caching.cache_data_api: No runtime found, using MemoryCacheStorageManager
-2026-12-17 17:35:05.663 WARNING streamlit.runtime.scriptrunner_utils.script_run_context: Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:05.663 WARNING streamlit.runtime.scriptrunner_utils.script_run_context: Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:35.912 WARNING streamlit.runtime.caching.cache_data_api: No runtime found, using MemoryCacheStorageManager
+2026-12-17 18:01:35.912 WARNING streamlit.runtime.scriptrunner_utils.script_run_context: Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:35.912 WARNING streamlit.runtime.scriptrunner_utils.script_run_context: Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
 ------------------------------ Captured log call -------------------------------
 WARNING  streamlit.runtime.caching.cache_data_api:cache_data_api.py:445 No runtime found, using MemoryCacheStorageManager
 WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_context.py:522 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
@@ -396,7 +548,7 @@ WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_cont
 ______ test_grabar_rejects_any_address_override_before_starting[espacio] _______
 
 override = ['--server.address', '0.0.0.0']
-launcher = <function launcher.<locals>.run at 0x7f2a0d388720>
+launcher = <function launcher.<locals>.run at 0x7c106ec8d9e0>
 
     @pytest.mark.parametrize(
         "override",
@@ -409,8 +561,15 @@ launcher = <function launcher.<locals>.run at 0x7f2a0d388720>
             ["--corrida", "collect-20261217T170221Z", "--server.address", HOSTILE],
             ["--", "--server.address", HOSTILE],
         ],
-        ids=["espacio", "igual", "ipv6", "mismo-valor", "tras-otra-bandera", "con-corrida",
-             "tras-doble-guion"],  # fmt: skip
+        ids=[
+            "espacio",
+            "igual",
+            "ipv6",
+            "mismo-valor",
+            "tras-otra-bandera",
+            "con-corrida",
+            "tras-doble-guion",
+        ],
     )
     def test_grabar_rejects_any_address_override_before_starting(override, launcher):
         done, launched = launcher("grabar", *override)
@@ -419,11 +578,11 @@ E       AssertionError:
 E       assert 0 == 2
 E        +  where 0 = CompletedProcess(args=['bash', 'scripts/dashboard.sh', 'grabar', '--server.address', '0.0.0.0'], returncode=0, stdout='', stderr='').returncode
 
-tests/dashboard/test_launcher_binding.py:139: AssertionError
+tests/dashboard/test_launcher_binding.py:146: AssertionError
 _______ test_grabar_rejects_any_address_override_before_starting[igual] ________
 
 override = ['--server.address=0.0.0.0']
-launcher = <function launcher.<locals>.run at 0x7f2a0d38e980>
+launcher = <function launcher.<locals>.run at 0x7c106ecb05e0>
 
     @pytest.mark.parametrize(
         "override",
@@ -436,8 +595,15 @@ launcher = <function launcher.<locals>.run at 0x7f2a0d38e980>
             ["--corrida", "collect-20261217T170221Z", "--server.address", HOSTILE],
             ["--", "--server.address", HOSTILE],
         ],
-        ids=["espacio", "igual", "ipv6", "mismo-valor", "tras-otra-bandera", "con-corrida",
-             "tras-doble-guion"],  # fmt: skip
+        ids=[
+            "espacio",
+            "igual",
+            "ipv6",
+            "mismo-valor",
+            "tras-otra-bandera",
+            "con-corrida",
+            "tras-doble-guion",
+        ],
     )
     def test_grabar_rejects_any_address_override_before_starting(override, launcher):
         done, launched = launcher("grabar", *override)
@@ -446,11 +612,11 @@ E       AssertionError:
 E       assert 0 == 2
 E        +  where 0 = CompletedProcess(args=['bash', 'scripts/dashboard.sh', 'grabar', '--server.address=0.0.0.0'], returncode=0, stdout='', stderr='').returncode
 
-tests/dashboard/test_launcher_binding.py:139: AssertionError
+tests/dashboard/test_launcher_binding.py:146: AssertionError
 ________ test_grabar_rejects_any_address_override_before_starting[ipv6] ________
 
 override = ['--server.address', '::']
-launcher = <function launcher.<locals>.run at 0x7f2a0d38fd80>
+launcher = <function launcher.<locals>.run at 0x7c106ecb0220>
 
     @pytest.mark.parametrize(
         "override",
@@ -463,8 +629,15 @@ launcher = <function launcher.<locals>.run at 0x7f2a0d38fd80>
             ["--corrida", "collect-20261217T170221Z", "--server.address", HOSTILE],
             ["--", "--server.address", HOSTILE],
         ],
-        ids=["espacio", "igual", "ipv6", "mismo-valor", "tras-otra-bandera", "con-corrida",
-             "tras-doble-guion"],  # fmt: skip
+        ids=[
+            "espacio",
+            "igual",
+            "ipv6",
+            "mismo-valor",
+            "tras-otra-bandera",
+            "con-corrida",
+            "tras-doble-guion",
+        ],
     )
     def test_grabar_rejects_any_address_override_before_starting(override, launcher):
         done, launched = launcher("grabar", *override)
@@ -473,11 +646,11 @@ E       AssertionError:
 E       assert 0 == 2
 E        +  where 0 = CompletedProcess(args=['bash', 'scripts/dashboard.sh', 'grabar', '--server.address', '::'], returncode=0, stdout='', stderr='').returncode
 
-tests/dashboard/test_launcher_binding.py:139: AssertionError
+tests/dashboard/test_launcher_binding.py:146: AssertionError
 ____ test_grabar_rejects_any_address_override_before_starting[mismo-valor] _____
 
 override = ['--server.address', '127.0.0.1']
-launcher = <function launcher.<locals>.run at 0x7f2a0d38f7e0>
+launcher = <function launcher.<locals>.run at 0x7c106ecb0540>
 
     @pytest.mark.parametrize(
         "override",
@@ -490,8 +663,15 @@ launcher = <function launcher.<locals>.run at 0x7f2a0d38f7e0>
             ["--corrida", "collect-20261217T170221Z", "--server.address", HOSTILE],
             ["--", "--server.address", HOSTILE],
         ],
-        ids=["espacio", "igual", "ipv6", "mismo-valor", "tras-otra-bandera", "con-corrida",
-             "tras-doble-guion"],  # fmt: skip
+        ids=[
+            "espacio",
+            "igual",
+            "ipv6",
+            "mismo-valor",
+            "tras-otra-bandera",
+            "con-corrida",
+            "tras-doble-guion",
+        ],
     )
     def test_grabar_rejects_any_address_override_before_starting(override, launcher):
         done, launched = launcher("grabar", *override)
@@ -500,11 +680,11 @@ E       AssertionError:
 E       assert 0 == 2
 E        +  where 0 = CompletedProcess(args=['bash', 'scripts/dashboard.sh', 'grabar', '--server.address', '127.0.0.1'], returncode=0, stdout='', stderr='').returncode
 
-tests/dashboard/test_launcher_binding.py:139: AssertionError
+tests/dashboard/test_launcher_binding.py:146: AssertionError
 _ test_grabar_rejects_any_address_override_before_starting[tras-otra-bandera] __
 
 override = ['--server.port', '8502', '--server.address', '0.0.0.0']
-launcher = <function launcher.<locals>.run at 0x7f2a0d38f380>
+launcher = <function launcher.<locals>.run at 0x7c106ecb02c0>
 
     @pytest.mark.parametrize(
         "override",
@@ -517,8 +697,15 @@ launcher = <function launcher.<locals>.run at 0x7f2a0d38f380>
             ["--corrida", "collect-20261217T170221Z", "--server.address", HOSTILE],
             ["--", "--server.address", HOSTILE],
         ],
-        ids=["espacio", "igual", "ipv6", "mismo-valor", "tras-otra-bandera", "con-corrida",
-             "tras-doble-guion"],  # fmt: skip
+        ids=[
+            "espacio",
+            "igual",
+            "ipv6",
+            "mismo-valor",
+            "tras-otra-bandera",
+            "con-corrida",
+            "tras-doble-guion",
+        ],
     )
     def test_grabar_rejects_any_address_override_before_starting(override, launcher):
         done, launched = launcher("grabar", *override)
@@ -527,11 +714,11 @@ E       AssertionError:
 E       assert 0 == 2
 E        +  where 0 = CompletedProcess(args=['bash', 'scripts/dashboard.sh', 'grabar', '--server.port', '8502', '--server.address', '0.0.0.0'], returncode=0, stdout='', stderr='').returncode
 
-tests/dashboard/test_launcher_binding.py:139: AssertionError
+tests/dashboard/test_launcher_binding.py:146: AssertionError
 ____ test_grabar_rejects_any_address_override_before_starting[con-corrida] _____
 
 override = ['--corrida', 'collect-20261217T170221Z', '--server.address', '0.0.0.0']
-launcher = <function launcher.<locals>.run at 0x7f2a0d38eac0>
+launcher = <function launcher.<locals>.run at 0x7c106ecb1440>
 
     @pytest.mark.parametrize(
         "override",
@@ -544,8 +731,15 @@ launcher = <function launcher.<locals>.run at 0x7f2a0d38eac0>
             ["--corrida", "collect-20261217T170221Z", "--server.address", HOSTILE],
             ["--", "--server.address", HOSTILE],
         ],
-        ids=["espacio", "igual", "ipv6", "mismo-valor", "tras-otra-bandera", "con-corrida",
-             "tras-doble-guion"],  # fmt: skip
+        ids=[
+            "espacio",
+            "igual",
+            "ipv6",
+            "mismo-valor",
+            "tras-otra-bandera",
+            "con-corrida",
+            "tras-doble-guion",
+        ],
     )
     def test_grabar_rejects_any_address_override_before_starting(override, launcher):
         done, launched = launcher("grabar", *override)
@@ -554,11 +748,11 @@ E       AssertionError:
 E       assert 0 == 2
 E        +  where 0 = CompletedProcess(args=['bash', 'scripts/dashboard.sh', 'grabar', '--corrida', 'collect-20261217T170221Z', '--server.address', '0.0.0.0'], returncode=0, stdout='', stderr='').returncode
 
-tests/dashboard/test_launcher_binding.py:139: AssertionError
+tests/dashboard/test_launcher_binding.py:146: AssertionError
 __ test_grabar_rejects_any_address_override_before_starting[tras-doble-guion] __
 
 override = ['--', '--server.address', '0.0.0.0']
-launcher = <function launcher.<locals>.run at 0x7f2a0d3bf240>
+launcher = <function launcher.<locals>.run at 0x7c106ecb3100>
 
     @pytest.mark.parametrize(
         "override",
@@ -571,8 +765,15 @@ launcher = <function launcher.<locals>.run at 0x7f2a0d3bf240>
             ["--corrida", "collect-20261217T170221Z", "--server.address", HOSTILE],
             ["--", "--server.address", HOSTILE],
         ],
-        ids=["espacio", "igual", "ipv6", "mismo-valor", "tras-otra-bandera", "con-corrida",
-             "tras-doble-guion"],  # fmt: skip
+        ids=[
+            "espacio",
+            "igual",
+            "ipv6",
+            "mismo-valor",
+            "tras-otra-bandera",
+            "con-corrida",
+            "tras-doble-guion",
+        ],
     )
     def test_grabar_rejects_any_address_override_before_starting(override, launcher):
         done, launched = launcher("grabar", *override)
@@ -581,10 +782,10 @@ E       AssertionError:
 E       assert 0 == 2
 E        +  where 0 = CompletedProcess(args=['bash', 'scripts/dashboard.sh', 'grabar', '--', '--server.address', '0.0.0.0'], returncode=0, stdout='', stderr='').returncode
 
-tests/dashboard/test_launcher_binding.py:139: AssertionError
+tests/dashboard/test_launcher_binding.py:146: AssertionError
 __________ test_grabar_binds_loopback_despite_inherited_configuration __________
 
-launcher = <function launcher.<locals>.run at 0x7f2a0d3bc180>
+launcher = <function launcher.<locals>.run at 0x7c106ecb2f20>
 
     def test_grabar_binds_loopback_despite_inherited_configuration(launcher):
         done, launched = launcher(
@@ -597,10 +798,10 @@ launcher = <function launcher.<locals>.run at 0x7f2a0d3bc180>
 >       assert launched["env_address"] is None
 E       AssertionError: assert '0.0.0.0' is None
 
-tests/dashboard/test_launcher_binding.py:152: AssertionError
+tests/dashboard/test_launcher_binding.py:159: AssertionError
 _____ test_grabar_refuses_unapproved_cassandra_destination_before_starting _____
 
-launcher = <function launcher.<locals>.run at 0x7f2a0d3bc5e0>
+launcher = <function launcher.<locals>.run at 0x7c106ecb2840>
 
     def test_grabar_refuses_unapproved_cassandra_destination_before_starting(launcher):
         done, launched = launcher("grabar", CB_CASSANDRA_HOSTS=CLOSED)
@@ -609,10 +810,10 @@ E       AssertionError:
 E       assert 0 == 2
 E        +  where 0 = CompletedProcess(args=['bash', 'scripts/dashboard.sh', 'grabar'], returncode=0, stdout='', stderr='').returncode
 
-tests/dashboard/test_launcher_binding.py:163: AssertionError
+tests/dashboard/test_launcher_binding.py:170: AssertionError
 _____________________ test_check_accepts_the_fixed_binding _____________________
 
-launcher = <function launcher.<locals>.run at 0x7f2a0d38ea20>
+launcher = <function launcher.<locals>.run at 0x7c106ecb2660>
 
     def test_check_accepts_the_fixed_binding(launcher):
         env = {k: v for k, v in launcher.env.items() if k != "STREAMLIT_SERVER_ADDRESS"}
@@ -623,11 +824,11 @@ E
 E       assert 1 == 0
 E        +  where 1 = CompletedProcess(args=['<copia de ac511ce>/.venv/bin/python', '-m', 'dashboard....'<copia de ac511ce>/.venv/bin/python: No module named dashboard.launch_check\n').returncode
 
-tests/dashboard/test_launcher_binding.py:188: AssertionError
+tests/dashboard/test_launcher_binding.py:195: AssertionError
 _________________ test_check_rejects_unsafe_binding[override] __________________
 
 args = ['dashboard/app.py', '--server.address', '127.0.0.1', '--client.showErrorDetails', 'none', '--server.address', ...]
-drop_env = True, launcher = <function launcher.<locals>.run at 0x7f2a0d38f7e0>
+drop_env = True, launcher = <function launcher.<locals>.run at 0x7c106ecb3ba0>
 
     @pytest.mark.parametrize(
         ("args", "drop_env"),
@@ -652,11 +853,11 @@ E
 E       assert 1 == 2
 E        +  where 1 = CompletedProcess(args=['<copia de ac511ce>/.venv/bin/python', '-m', 'dashboard....'<copia de ac511ce>/.venv/bin/python: No module named dashboard.launch_check\n').returncode
 
-tests/dashboard/test_launcher_binding.py:209: AssertionError
+tests/dashboard/test_launcher_binding.py:216: AssertionError
 ______________ test_check_rejects_unsafe_binding[override-igual] _______________
 
 args = ['dashboard/app.py', '--server.address', '127.0.0.1', '--client.showErrorDetails', 'none', '--server.address=0.0.0.0']
-drop_env = True, launcher = <function launcher.<locals>.run at 0x7f2a0d38f380>
+drop_env = True, launcher = <function launcher.<locals>.run at 0x7c106ecb3ec0>
 
     @pytest.mark.parametrize(
         ("args", "drop_env"),
@@ -681,11 +882,11 @@ E
 E       assert 1 == 2
 E        +  where 1 = CompletedProcess(args=['<copia de ac511ce>/.venv/bin/python', '-m', 'dashboard....'<copia de ac511ce>/.venv/bin/python: No module named dashboard.launch_check\n').returncode
 
-tests/dashboard/test_launcher_binding.py:209: AssertionError
+tests/dashboard/test_launcher_binding.py:216: AssertionError
 _________________ test_check_rejects_unsafe_binding[sin-fija] __________________
 
 args = ['dashboard/app.py', '--client.showErrorDetails', 'none']
-drop_env = True, launcher = <function launcher.<locals>.run at 0x7f2a0d3bc680>
+drop_env = True, launcher = <function launcher.<locals>.run at 0x7c106ecb3560>
 
     @pytest.mark.parametrize(
         ("args", "drop_env"),
@@ -710,11 +911,11 @@ E
 E       assert 1 == 2
 E        +  where 1 = CompletedProcess(args=['<copia de ac511ce>/.venv/bin/python', '-m', 'dashboard....'<copia de ac511ce>/.venv/bin/python: No module named dashboard.launch_check\n').returncode
 
-tests/dashboard/test_launcher_binding.py:209: AssertionError
+tests/dashboard/test_launcher_binding.py:216: AssertionError
 ________________ test_check_rejects_unsafe_binding[fija-hostil] ________________
 
 args = ['dashboard/app.py', '--server.address', '0.0.0.0'], drop_env = True
-launcher = <function launcher.<locals>.run at 0x7f2a0d3bc4a0>
+launcher = <function launcher.<locals>.run at 0x7c106ecb2fc0>
 
     @pytest.mark.parametrize(
         ("args", "drop_env"),
@@ -739,11 +940,11 @@ E
 E       assert 1 == 2
 E        +  where 1 = CompletedProcess(args=['<copia de ac511ce>/.venv/bin/python', '-m', 'dashboard....'<copia de ac511ce>/.venv/bin/python: No module named dashboard.launch_check\n').returncode
 
-tests/dashboard/test_launcher_binding.py:209: AssertionError
+tests/dashboard/test_launcher_binding.py:216: AssertionError
 _______________ test_check_rejects_unsafe_binding[env-heredada] ________________
 
 args = ['dashboard/app.py', '--server.address', '127.0.0.1', '--client.showErrorDetails', 'none']
-drop_env = False, launcher = <function launcher.<locals>.run at 0x7f2a0d3bc180>
+drop_env = False, launcher = <function launcher.<locals>.run at 0x7c106ecb3a60>
 
     @pytest.mark.parametrize(
         ("args", "drop_env"),
@@ -768,11 +969,11 @@ E
 E       assert 1 == 2
 E        +  where 1 = CompletedProcess(args=['<copia de ac511ce>/.venv/bin/python', '-m', 'dashboard....'<copia de ac511ce>/.venv/bin/python: No module named dashboard.launch_check\n').returncode
 
-tests/dashboard/test_launcher_binding.py:209: AssertionError
+tests/dashboard/test_launcher_binding.py:216: AssertionError
 ________________ test_check_rejects_unsafe_binding[desconocida] ________________
 
 args = ['dashboard/app.py', '--server.address', '127.0.0.1', '--client.showErrorDetails', 'none', '--server.addres', ...]
-drop_env = True, launcher = <function launcher.<locals>.run at 0x7f2a0d3bfa60>
+drop_env = True, launcher = <function launcher.<locals>.run at 0x7c106ecb11c0>
 
     @pytest.mark.parametrize(
         ("args", "drop_env"),
@@ -797,11 +998,11 @@ E
 E       assert 1 == 2
 E        +  where 1 = CompletedProcess(args=['<copia de ac511ce>/.venv/bin/python', '-m', 'dashboard....'<copia de ac511ce>/.venv/bin/python: No module named dashboard.launch_check\n').returncode
 
-tests/dashboard/test_launcher_binding.py:209: AssertionError
+tests/dashboard/test_launcher_binding.py:216: AssertionError
 _____________________ test_check_reads_dotenv_destinations _____________________
 
 tmp_path = PosixPath('<tmp>/test_check_reads_dotenv_destin0')
-launcher = <function launcher.<locals>.run at 0x7f2a0d3bca40>
+launcher = <function launcher.<locals>.run at 0x7c106ecb31a0>
 
     def test_check_reads_dotenv_destinations(tmp_path, launcher):
         env = {k: v for k, v in launcher.env.items() if k != "STREAMLIT_SERVER_ADDRESS"}
@@ -812,11 +1013,11 @@ launcher = <function launcher.<locals>.run at 0x7f2a0d3bca40>
 E       AssertionError: assert 1 == 2
 E        +  where 1 = CompletedProcess(args=['<copia de ac511ce>/.venv/bin/python', '-m', 'dashboard....'<copia de ac511ce>/.venv/bin/python: No module named dashboard.launch_check\n').returncode
 
-tests/dashboard/test_launcher_binding.py:217: AssertionError
+tests/dashboard/test_launcher_binding.py:224: AssertionError
 _ test_recording_hosts_rejects_unapproved[127.0.0.1:9041,127.0.0.1:9042,127.0.0.1:9043] _
 
 value = '127.0.0.1:9041,127.0.0.1:9042,127.0.0.1:9043'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea16000>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed20dd0>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -830,7 +1031,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ___________ test_recording_hosts_rejects_unapproved[127.0.0.1:9042] ____________
 
 value = '127.0.0.1:9042'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea15700>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed40dd0>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -844,7 +1045,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ________ test_recording_hosts_rejects_unapproved[cassandra-node-1:9042] ________
 
 value = 'cassandra-node-1:9042'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea178c0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed42cc0>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -858,7 +1059,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ___________ test_recording_hosts_rejects_unapproved[10.0.0.5:19041] ____________
 
 value = '10.0.0.5:19041'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0de22cf0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed42e70>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -872,7 +1073,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 _________ test_recording_hosts_rejects_unapproved[192.168.1.20:19042] __________
 
 value = '192.168.1.20:19042'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea15cd0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed41b50>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -886,7 +1087,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ________ test_recording_hosts_rejects_unapproved[db.example.com:19041] _________
 
 value = 'db.example.com:19041'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0dda1610>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed40890>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -900,7 +1101,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ___________ test_recording_hosts_rejects_unapproved[127.0.0.1:19044] ___________
 
 value = '127.0.0.1:19044'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e9bfb60>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106f24b710>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -914,7 +1115,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 _____________ test_recording_hosts_rejects_unapproved[127.0.0.1:9] _____________
 
 value = '127.0.0.1:9'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eaceae0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ecde840>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -928,7 +1129,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ___________ test_recording_hosts_rejects_unapproved[localhost:19041] ___________
 
 value = 'localhost:19041'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e894470>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ecde6f0>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -942,7 +1143,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ____________ test_recording_hosts_rejects_unapproved[0.0.0.0:19041] ____________
 
 value = '0.0.0.0:19041'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a1cbc9730>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ecde8d0>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -956,7 +1157,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 _____________ test_recording_hosts_rejects_unapproved[[::1]:19041] _____________
 
 value = '[::1]:19041'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e794e60>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ecdde80>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -970,7 +1171,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ___ test_recording_hosts_rejects_unapproved[127.0.0.1:19041,10.0.0.5:19042] ____
 
 value = '127.0.0.1:19041,10.0.0.5:19042'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e797cb0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ecdfe60>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -984,7 +1185,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ______________ test_recording_hosts_rejects_unapproved[127.0.0.1] ______________
 
 value = '127.0.0.1'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e7962d0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed40b60>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -998,7 +1199,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 ____________ test_recording_hosts_rejects_unapproved[127.0.0.1:abc] ____________
 
 value = '127.0.0.1:abc'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e6a54c0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed400e0>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -1012,7 +1213,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 __________________ test_recording_hosts_rejects_unapproved[] ___________________
 
 value = ''
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea16900>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed42de0>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -1026,7 +1227,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 _________________ test_recording_hosts_rejects_unapproved[ , ] _________________
 
 value = ' , '
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea152e0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed40e30>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -1040,7 +1241,7 @@ tests/unit/test_recording_destinations.py:47: AttributeError
 __________ test_recording_hosts_rejects_unapproved[127.0.0.1:19041,] ___________
 
 value = '127.0.0.1:19041,'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea171a0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed23c20>
 
     @pytest.mark.parametrize("value", PROHIBITED)
     def test_recording_hosts_rejects_unapproved(value, monkeypatch):
@@ -1055,7 +1256,7 @@ _ test_recording_hosts_accepts_the_project_nodes[127.0.0.1:19041,127.0.0.1:19042
 
 value = '127.0.0.1:19041,127.0.0.1:19042,127.0.0.1:19043'
 canonical = '127.0.0.1:19041,127.0.0.1:19042,127.0.0.1:19043'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eab7ce0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed20e30>
 
     @pytest.mark.parametrize(
         ("value", "canonical"),
@@ -1077,7 +1278,7 @@ _ test_recording_hosts_accepts_the_project_nodes[ 127.0.0.1:19041 , 127.0.0.1:19
 
 value = ' 127.0.0.1:19041 , 127.0.0.1:19042,127.0.0.1:19043 '
 canonical = '127.0.0.1:19041,127.0.0.1:19042,127.0.0.1:19043'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e7953d0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed22930>
 
     @pytest.mark.parametrize(
         ("value", "canonical"),
@@ -1098,7 +1299,7 @@ tests/unit/test_recording_destinations.py:61: AttributeError
 _ test_recording_hosts_accepts_the_project_nodes[127.0.0.1:19042-127.0.0.1:19042] _
 
 value = '127.0.0.1:19042', canonical = '127.0.0.1:19042'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e794200>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed21ca0>
 
     @pytest.mark.parametrize(
         ("value", "canonical"),
@@ -1120,7 +1321,7 @@ _ test_recording_hosts_accepts_the_project_nodes[127.0.0.1:19043,127.0.0.1:19041
 
 value = '127.0.0.1:19043,127.0.0.1:19041'
 canonical = '127.0.0.1:19043,127.0.0.1:19041'
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a1cbc9520>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ec9fb30>
 
     @pytest.mark.parametrize(
         ("value", "canonical"),
@@ -1140,7 +1341,7 @@ E       AttributeError: module 'coinbase_pipeline.config' has no attribute 'reco
 tests/unit/test_recording_destinations.py:61: AttributeError
 _____________ test_recording_hosts_default_is_the_project_cluster ______________
 
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e76ea20>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed5eb40>
 
     def test_recording_hosts_default_is_the_project_cluster(monkeypatch):
         monkeypatch.delenv("CB_CASSANDRA_HOSTS", raising=False)
@@ -1153,7 +1354,7 @@ _ test_wrapper_refuses_inherited_destination[127.0.0.1:9041,127.0.0.1:9042,127.0
 
 value = '127.0.0.1:9041,127.0.0.1:9042,127.0.0.1:9043'
 paths = namespace(root=PosixPath('<tmp>/test_wrapper_refuses_inherited0'), state=PosixPath('/t...), lock=PosixPath('<tmp>/test_wrapper_refuses_inherited0/data/recordings/active.lock'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e9bfd40>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed23e00>
 
     @pytest.mark.parametrize(
         "value", ["127.0.0.1:9041,127.0.0.1:9042,127.0.0.1:9043", "10.0.0.5:19041", "127.0.0.1:19044"]
@@ -1167,13 +1368,13 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e9bfd40>
 >       assert "CB_CASSANDRA_HOSTS" in final["error"]
 E       AssertionError: assert 'CB_CASSANDRA_HOSTS' in 'Failed: cli.main no debía correr con un destino no aprobado'
 
-<copia de ac511ce>/tests/unit/test_recording_destinations.py:102: AssertionError
+<copia de ac511ce>/tests/unit/test_recording_destinations.py:104: AssertionError
 ----------------------------- Captured stderr call -----------------------------
 Traceback (most recent call last):
   File "<copia de ac511ce>/src/coinbase_pipeline/recording.py", line 174, in main
     code = cli.main(["collect", "--seconds", str(args.minutes * 60), "--run-id", args.run_id])
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "<copia de ac511ce>/tests/unit/test_recording_destinations.py", line 90, in never_called
+  File "<copia de ac511ce>/tests/unit/test_recording_destinations.py", line 92, in never_called
     pytest.fail("cli.main no debía correr con un destino no aprobado")
   File "<copia de ac511ce>/.venv/lib/python3.12/site-packages/_pytest/outcomes.py", line 162, in __call__
     raise Failed(msg=reason, pytrace=pytrace)
@@ -1182,7 +1383,7 @@ __________ test_wrapper_refuses_inherited_destination[10.0.0.5:19041] __________
 
 value = '10.0.0.5:19041'
 paths = namespace(root=PosixPath('<tmp>/test_wrapper_refuses_inherited1'), state=PosixPath('/t...), lock=PosixPath('<tmp>/test_wrapper_refuses_inherited1/data/recordings/active.lock'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0dda1640>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106f12e750>
 
     @pytest.mark.parametrize(
         "value", ["127.0.0.1:9041,127.0.0.1:9042,127.0.0.1:9043", "10.0.0.5:19041", "127.0.0.1:19044"]
@@ -1196,13 +1397,13 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0dda1640>
 >       assert "CB_CASSANDRA_HOSTS" in final["error"]
 E       AssertionError: assert 'CB_CASSANDRA_HOSTS' in 'Failed: cli.main no debía correr con un destino no aprobado'
 
-<copia de ac511ce>/tests/unit/test_recording_destinations.py:102: AssertionError
+<copia de ac511ce>/tests/unit/test_recording_destinations.py:104: AssertionError
 ----------------------------- Captured stderr call -----------------------------
 Traceback (most recent call last):
   File "<copia de ac511ce>/src/coinbase_pipeline/recording.py", line 174, in main
     code = cli.main(["collect", "--seconds", str(args.minutes * 60), "--run-id", args.run_id])
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "<copia de ac511ce>/tests/unit/test_recording_destinations.py", line 90, in never_called
+  File "<copia de ac511ce>/tests/unit/test_recording_destinations.py", line 92, in never_called
     pytest.fail("cli.main no debía correr con un destino no aprobado")
   File "<copia de ac511ce>/.venv/lib/python3.12/site-packages/_pytest/outcomes.py", line 162, in __call__
     raise Failed(msg=reason, pytrace=pytrace)
@@ -1211,7 +1412,7 @@ _________ test_wrapper_refuses_inherited_destination[127.0.0.1:19044] __________
 
 value = '127.0.0.1:19044'
 paths = namespace(root=PosixPath('<tmp>/test_wrapper_refuses_inherited2'), state=PosixPath('/t...), lock=PosixPath('<tmp>/test_wrapper_refuses_inherited2/data/recordings/active.lock'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ed6fb90>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ffde030>
 
     @pytest.mark.parametrize(
         "value", ["127.0.0.1:9041,127.0.0.1:9042,127.0.0.1:9043", "10.0.0.5:19041", "127.0.0.1:19044"]
@@ -1225,13 +1426,13 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ed6fb90>
 >       assert "CB_CASSANDRA_HOSTS" in final["error"]
 E       AssertionError: assert 'CB_CASSANDRA_HOSTS' in 'Failed: cli.main no debía correr con un destino no aprobado'
 
-<copia de ac511ce>/tests/unit/test_recording_destinations.py:102: AssertionError
+<copia de ac511ce>/tests/unit/test_recording_destinations.py:104: AssertionError
 ----------------------------- Captured stderr call -----------------------------
 Traceback (most recent call last):
   File "<copia de ac511ce>/src/coinbase_pipeline/recording.py", line 174, in main
     code = cli.main(["collect", "--seconds", str(args.minutes * 60), "--run-id", args.run_id])
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "<copia de ac511ce>/tests/unit/test_recording_destinations.py", line 90, in never_called
+  File "<copia de ac511ce>/tests/unit/test_recording_destinations.py", line 92, in never_called
     pytest.fail("cli.main no debía correr con un destino no aprobado")
   File "<copia de ac511ce>/.venv/lib/python3.12/site-packages/_pytest/outcomes.py", line 162, in __call__
     raise Failed(msg=reason, pytrace=pytrace)
@@ -1239,7 +1440,7 @@ Failed: cli.main no debía correr con un destino no aprobado
 ___________________ test_wrapper_refuses_dotenv_destination ____________________
 
 paths = namespace(root=PosixPath('<tmp>/test_wrapper_refuses_dotenv_de0'), state=PosixPath('/t...), lock=PosixPath('<tmp>/test_wrapper_refuses_dotenv_de0/data/recordings/active.lock'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea17f50>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106f3ad6d0>
 
     def test_wrapper_refuses_dotenv_destination(paths, monkeypatch):
         monkeypatch.delenv("CB_CASSANDRA_HOSTS", raising=False)
@@ -1253,13 +1454,13 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea17f50>
 >       assert "CB_CASSANDRA_HOSTS" in final["error"]
 E       AssertionError: assert 'CB_CASSANDRA_HOSTS' in 'Failed: cli.main no debía correr con un destino no aprobado'
 
-<copia de ac511ce>/tests/unit/test_recording_destinations.py:115: AssertionError
+<copia de ac511ce>/tests/unit/test_recording_destinations.py:117: AssertionError
 ----------------------------- Captured stderr call -----------------------------
 Traceback (most recent call last):
   File "<copia de ac511ce>/src/coinbase_pipeline/recording.py", line 174, in main
     code = cli.main(["collect", "--seconds", str(args.minutes * 60), "--run-id", args.run_id])
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "<copia de ac511ce>/tests/unit/test_recording_destinations.py", line 90, in never_called
+  File "<copia de ac511ce>/tests/unit/test_recording_destinations.py", line 92, in never_called
     pytest.fail("cli.main no debía correr con un destino no aprobado")
   File "<copia de ac511ce>/.venv/lib/python3.12/site-packages/_pytest/outcomes.py", line 162, in __call__
     raise Failed(msg=reason, pytrace=pytrace)
@@ -1267,7 +1468,7 @@ Failed: cli.main no debía correr con un destino no aprobado
 _________________ test_wrapper_pins_the_validated_destination __________________
 
 paths = namespace(root=PosixPath('<tmp>/test_wrapper_pins_the_validate0'), state=PosixPath('/t...), lock=PosixPath('<tmp>/test_wrapper_pins_the_validate0/data/recordings/active.lock'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea16ba0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106f3cfec0>
 
     def test_wrapper_pins_the_validated_destination(paths, monkeypatch):
         """Lo validado es lo que usa la CLI: un .env que cambia después no lo mueve."""
@@ -1289,12 +1490,12 @@ E         At index 0 diff: ('10.0.0.5', 19041) != ('127.0.0.1', 19041)
 E         Right contains 2 more items, first extra item: ('127.0.0.1', 19042)
 E         Use -v to get more diff
 
-<copia de ac511ce>/tests/unit/test_recording_destinations.py:131: AssertionError
+<copia de ac511ce>/tests/unit/test_recording_destinations.py:133: AssertionError
 _ test_start_refuses_unapproved_destination_before_anything[127.0.0.1:9041,127.0.0.1:9042,127.0.0.1:9043] _
 
 value = '127.0.0.1:9041,127.0.0.1:9042,127.0.0.1:9043'
-env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_0/proc'), control=PosixP...bject at 0x7f2a0ea15520>, root=PosixPath('<tmp>/test_start_refuses_unapproved_0/repo'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea176e0>
+env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_0/proc'), control=PosixP...bject at 0x7c106ffde8d0>, root=PosixPath('<tmp>/test_start_refuses_unapproved_0/repo'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106f3cd370>
 
     @pytest.mark.parametrize(
         "value",
@@ -1318,8 +1519,8 @@ tests/dashboard/test_start_destinations.py:61: AssertionError
 __ test_start_refuses_unapproved_destination_before_anything[10.0.0.5:19041] ___
 
 value = '10.0.0.5:19041'
-env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_1/proc'), control=PosixP...bject at 0x7f2a0ddab500>, root=PosixPath('<tmp>/test_start_refuses_unapproved_1/repo'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e99e450>
+env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_1/proc'), control=PosixP...bject at 0x7c106ec9cb60>, root=PosixPath('<tmp>/test_start_refuses_unapproved_1/repo'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106f3461e0>
 
     @pytest.mark.parametrize(
         "value",
@@ -1343,8 +1544,8 @@ tests/dashboard/test_start_destinations.py:61: AssertionError
 __ test_start_refuses_unapproved_destination_before_anything[127.0.0.1:19044] __
 
 value = '127.0.0.1:19044'
-env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_2/proc'), control=PosixP...bject at 0x7f2a0dda9e20>, root=PosixPath('<tmp>/test_start_refuses_unapproved_2/repo'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0dda9670>
+env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_2/proc'), control=PosixP...bject at 0x7c106ec9d460>, root=PosixPath('<tmp>/test_start_refuses_unapproved_2/repo'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106f27a990>
 
     @pytest.mark.parametrize(
         "value",
@@ -1368,8 +1569,8 @@ tests/dashboard/test_start_destinations.py:61: AssertionError
 __ test_start_refuses_unapproved_destination_before_anything[localhost:19041] __
 
 value = 'localhost:19041'
-env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_3/proc'), control=PosixP...bject at 0x7f2a0eca0560>, root=PosixPath('<tmp>/test_start_refuses_unapproved_3/repo'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e99ecf0>
+env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_3/proc'), control=PosixP...bject at 0x7c106f27bbc0>, root=PosixPath('<tmp>/test_start_refuses_unapproved_3/repo'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106f27b170>
 
     @pytest.mark.parametrize(
         "value",
@@ -1393,8 +1594,8 @@ tests/dashboard/test_start_destinations.py:61: AssertionError
 _ test_start_refuses_unapproved_destination_before_anything[127.0.0.1:19041,10.0.0.5:19042] _
 
 value = '127.0.0.1:19041,10.0.0.5:19042'
-env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_4/proc'), control=PosixP...bject at 0x7f2a0dda8680>, root=PosixPath('<tmp>/test_start_refuses_unapproved_4/repo'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0eb00980>
+env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_4/proc'), control=PosixP...bject at 0x7c106ed22810>, root=PosixPath('<tmp>/test_start_refuses_unapproved_4/repo'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c107413c9e0>
 
     @pytest.mark.parametrize(
         "value",
@@ -1418,8 +1619,8 @@ tests/dashboard/test_start_destinations.py:61: AssertionError
 _________ test_start_refuses_unapproved_destination_before_anything[] __________
 
 value = ''
-env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_5/proc'), control=PosixP...bject at 0x7f2a0ea17770>, root=PosixPath('<tmp>/test_start_refuses_unapproved_5/repo'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e8e7ce0>
+env = namespace(proc=PosixPath('<tmp>/test_start_refuses_unapproved_5/proc'), control=PosixP...bject at 0x7c106ed211c0>, root=PosixPath('<tmp>/test_start_refuses_unapproved_5/repo'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed23b00>
 
     @pytest.mark.parametrize(
         "value",
@@ -1442,14 +1643,14 @@ E        +  where True = StartResult(ok=True, reason='Grabación collect-2026121
 tests/dashboard/test_start_destinations.py:61: AssertionError
 ___________ test_start_pins_the_validated_destination_for_the_child ____________
 
-env = namespace(proc=PosixPath('<tmp>/test_start_pins_the_validated_0/proc'), control=PosixP...bject at 0x7f2a0ea15b80>, root=PosixPath('<tmp>/test_start_pins_the_validated_0/repo'))
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea14bf0>
+env = namespace(proc=PosixPath('<tmp>/test_start_pins_the_validated_0/proc'), control=PosixP...bject at 0x7c106f2490d0>, root=PosixPath('<tmp>/test_start_pins_the_validated_0/repo'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed21d60>
 
     def test_start_pins_the_validated_destination_for_the_child(env, monkeypatch):
         monkeypatch.setenv("CB_CASSANDRA_HOSTS", " 127.0.0.1:19041 ,127.0.0.1:19042,127.0.0.1:19043")
         result = start(env)
         assert result.ok, result.reason
-        ((argv, kwargs),) = env.popen.calls
+        ((_argv, kwargs),) = env.popen.calls
 >       child_env = kwargs["env"]
                     ^^^^^^^^^^^^^
 E       KeyError: 'env'
@@ -1457,7 +1658,7 @@ E       KeyError: 'env'
 tests/dashboard/test_start_destinations.py:72: KeyError
 ___________________ test_destination_problem_reports_reason ____________________
 
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0ea172c0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106f24be90>
 
     def test_destination_problem_reports_reason(monkeypatch):
         monkeypatch.setenv("CB_CASSANDRA_HOSTS", "127.0.0.1:9")
@@ -1469,16 +1670,17 @@ tests/dashboard/test_start_destinations.py:81: AttributeError
 __________________ test_strip_explains_unapproved_destination __________________
 
 tmp_path = PosixPath('<tmp>/test_strip_explains_unapproved0')
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e795d90>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c106ed21520>
+loopback = None
 
-    def test_strip_explains_unapproved_destination(tmp_path, monkeypatch):
+    def test_strip_explains_unapproved_destination(tmp_path, monkeypatch, loopback):
         """`tests/dashboard/conftest.py` deja CB_CASSANDRA_HOSTS en un puerto cerrado: la franja lo
         dice y el botón no se puede usar."""
         pytest.importorskip("streamlit")
         import pandas as pd
+        from tests.dashboard.test_market_recording import GO, run_app, strip_text, use_snapshot
     
         from dashboard import runtime
-        from tests.dashboard.test_market_recording import GO, run_app, strip_text, use_snapshot
     
         monkeypatch.setattr(rec, "CONTROL_DIR", tmp_path / "recordings")
         (tmp_path / "proc").mkdir()
@@ -1491,55 +1693,13 @@ monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0e795d90>
         at = run_app(forced=False)
 >       assert "CB_CASSANDRA_HOSTS" in strip_text(at)
 E       assert 'CB_CASSANDRA_HOSTS' in '<div class="cc-rec"><span class="cc-rec-ph idle" role="status"><i aria-hidden="true"></i>Grabación</span><span class="why">Captura nueva de los 5 activos, escrita en Cassandra</span></div>'
-E        +  where '<div class="cc-rec"><span class="cc-rec-ph idle" role="status"><i aria-hidden="true"></i>Grabación</span><span class="why">Captura nueva de los 5 activos, escrita en Cassandra</span></div>' = <function strip_text at 0x7f2a0ec99b20>(AppTest(\n    _script_path='<copia de ac511ce>/dashboard/app.py',\n    default_ti...ldren={\n                0: Html(),\n                1: Html(),\n                2: Html()\n            }\n        )\n    }\n))
+E        +  where '<div class="cc-rec"><span class="cc-rec-ph idle" role="status"><i aria-hidden="true"></i>Grabación</span><span class="why">Captura nueva de los 5 activos, escrita en Cassandra</span></div>' = <function strip_text at 0x7c106fe06d40>(AppTest(\n    _script_path='<copia de ac511ce>/dashboard/app.py',\n    default_ti...ldren={\n                0: Html(),\n                1: Html(),\n                2: Html()\n            }\n        )\n    }\n))
 
-tests/dashboard/test_start_destinations.py:104: AssertionError
+tests/dashboard/test_start_destinations.py:116: AssertionError
 ----------------------------- Captured stderr call -----------------------------
-2026-12-17 17:35:07.936 No runtime found, using MemoryCacheStorageManager
-2026-12-17 17:35:07.937 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:07.937 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
------------------------------- Captured log call -------------------------------
-WARNING  streamlit.runtime.caching.cache_data_api:cache_data_api.py:445 No runtime found, using MemoryCacheStorageManager
-WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_context.py:522 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_context.py:522 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-________________ test_strip_disabled_when_not_bound_to_loopback ________________
-
-tmp_path = PosixPath('<tmp>/test_strip_disabled_when_not_b0')
-monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f2a0de22270>
-
-    def test_strip_disabled_when_not_bound_to_loopback(tmp_path, monkeypatch):
-        """F02 dentro de la app: si la dirección efectiva no es 127.0.0.1, no hay grabación."""
-        pytest.importorskip("streamlit")
-        import pandas as pd
-        from streamlit import config as st_config
-    
-        from dashboard import runtime
-        from tests.dashboard.test_market_recording import GO, run_app, use_snapshot
-    
-        monkeypatch.setattr(rec, "CONTROL_DIR", tmp_path / "recordings")
-        (tmp_path / "proc").mkdir()
-        monkeypatch.setattr(rec, "PROC", tmp_path / "proc")
-        monkeypatch.setattr(rec, "launch", lambda *a, **k: pytest.fail("no debía lanzar"))
-        monkeypatch.setattr(runtime, "recent_ticks", lambda product: (pd.DataFrame(), False))
-        monkeypatch.setenv(rec.ENV_FLAG, "1")
-        monkeypatch.setenv("CB_CASSANDRA_HOSTS", APPROVED)
-        use_snapshot(monkeypatch)
-        before = st_config.get_option("server.address")
-        st_config.set_option("server.address", "0.0.0.0")
-        try:
-            at = run_app(forced=False)
-        finally:
-            st_config.set_option("server.address", before)
-        go = [b for b in at.button if b.key == GO]
->       assert not go or all(b.disabled for b in go)
-E       AssertionError: assert (not [Button(key='cb_rec_go', label='Iniciar')] or False)
-E        +  where False = all(<generator object test_strip_disabled_when_not_bound_to_loopback.<locals>.<genexpr> at 0x7f2a0d3ddcc0>)
-
-tests/dashboard/test_start_destinations.py:133: AssertionError
------------------------------ Captured stderr call -----------------------------
-2026-12-17 17:35:08.259 No runtime found, using MemoryCacheStorageManager
-2026-12-17 17:35:08.259 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:08.259 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:39.165 No runtime found, using MemoryCacheStorageManager
+2026-12-17 18:01:39.166 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:39.167 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
 ------------------------------ Captured log call -------------------------------
 WARNING  streamlit.runtime.caching.cache_data_api:cache_data_api.py:445 No runtime found, using MemoryCacheStorageManager
 WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_context.py:522 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
@@ -1555,12 +1715,10 @@ ________________________ test_launch_passes_env_through ________________________
             seen.update(kwargs)
             return SimpleNamespace(pid=1)
     
->       recording.launch(
-            ["x"], cwd=Path("."), log_path=Path("/dev/null"), popen=popen, env={"A": "1"}
-        )
+>       recording.launch(["x"], cwd=Path("."), log_path=Path("/dev/null"), popen=popen, env={"A": "1"})
 E       TypeError: launch() got an unexpected keyword argument 'env'
 
-tests/dashboard/test_start_destinations.py:146: TypeError
+tests/dashboard/test_start_destinations.py:179: TypeError
 ____________ test_counts_keep_observed_evaluated_unevaluated_apart _____________
 
 self = Index(['BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD'], dtype='str',
@@ -1632,7 +1790,7 @@ pandas/_libs/hashtable_class_helper.pxi:7734: KeyError
 
 The above exception was the direct cause of the following exception:
 
-mixed = RunBundle(run_id='collect-20260102T000000Z', label='Corrida mixta (DOGE sin z)', results=PosixPath('/tmp/pytest-of-fvi...rnal_lines': 160180, 'valid_tickers': 141828, 'silver_rows': 141827, 'gold_bars': 1842}, default=False, digest='mixta')
+mixed = RunBundle(run_id='collect-20261217T170221Z', label='Corrida mixta (DOGE sin z)', results=PosixPath('/tmp/pytest-of-fvi...rnal_lines': 160180, 'valid_tickers': 141828, 'silver_rows': 141827, 'gold_bars': 1842}, default=False, digest='mixta')
 
     def test_counts_keep_observed_evaluated_unevaluated_apart(mixed):
         by, q1, z = frames(mixed)
@@ -1642,7 +1800,7 @@ mixed = RunBundle(run_id='collect-20260102T000000Z', label='Corrida mixta (DOGE 
 >       k = claims.abrupt_asset_counts(by, q1, THIN)
             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/dashboard/test_abrupt_mixed_coverage.py:68: 
+tests/dashboard/test_abrupt_mixed_coverage.py:67: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 dashboard/claims.py:911: in abrupt_asset_counts
     row = by.set_index("product_id").loc[product]
@@ -1723,25 +1881,26 @@ E           KeyError: 'DOGE-USD'
 .venv/lib/python3.12/site-packages/pandas/core/indexes/base.py:3823: KeyError
 ___________________ test_selector_lists_the_asset_without_z ____________________
 
-mixed = RunBundle(run_id='collect-20260102T000000Z', label='Corrida mixta (DOGE sin z)', results=PosixPath('/tmp/pytest-of-fvi...rnal_lines': 160180, 'valid_tickers': 141828, 'silver_rows': 141827, 'gold_bars': 1842}, default=False, digest='mixta')
+mixed = RunBundle(run_id='collect-20261217T170221Z', label='Corrida mixta (DOGE sin z)', results=PosixPath('/tmp/pytest-of-fvi...rnal_lines': 160180, 'valid_tickers': 141828, 'silver_rows': 141827, 'gold_bars': 1842}, default=False, digest='mixta')
 
     def test_selector_lists_the_asset_without_z(mixed):
         at = _app({})
         (control,) = [c for c in at.get("button_group") if c.key == "an_z_asset"]
->       assert THIN in control.options or "DOGE" in [str(o) for o in control.options] or any(
-            "DOGE" in str(o) for o in control.options
-        )
-E       AssertionError: assert ('DOGE-USD' in ['BTC', 'ETH', 'SOL', 'XRP'] or 'DOGE' in ['BTC', 'ETH', 'SOL', 'XRP'] or False)
-E        +  where ['BTC', 'ETH', 'SOL', 'XRP'] = ButtonGroup(key='an_z_asset', _value=InitialValue(), options=['BTC', 'ETH', 'SOL', 'XRP']).options
-E        +  and   False = any(<generator object test_selector_lists_the_asset_without_z.<locals>.<genexpr> at 0x7f2a0e89fd80>)
+        # AppTest expone las opciones ya formateadas (nombre corto del activo).
+>       assert sorted(control.options) == ["BTC", "DOGE", "ETH", "SOL", "XRP"]
+E       AssertionError: assert ['BTC', 'ETH', 'SOL', 'XRP'] == ['BTC', 'DOGE... 'SOL', 'XRP']
+E         
+E         At index 1 diff: 'ETH' != 'DOGE'
+E         Right contains one more item: 'XRP'
+E         Use -v to get more diff
 
 tests/dashboard/test_abrupt_mixed_coverage.py:116: AssertionError
 ----------------------------- Captured stderr call -----------------------------
-2026-12-17 17:35:08.992 No runtime found, using MemoryCacheStorageManager
-2026-12-17 17:35:08.992 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:08.992 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:08.992 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:08.993 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:41.399 No runtime found, using MemoryCacheStorageManager
+2026-12-17 18:01:41.400 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:41.400 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:41.400 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:41.400 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
 ------------------------------ Captured log call -------------------------------
 WARNING  streamlit.runtime.caching.cache_data_api:cache_data_api.py:445 No runtime found, using MemoryCacheStorageManager
 WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_context.py:522 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
@@ -1750,30 +1909,29 @@ WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_cont
 WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_context.py:522 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
 _____________ test_asset_without_z_shows_observed_and_unevaluated ______________
 
-mixed = RunBundle(run_id='collect-20260102T000000Z', label='Corrida mixta (DOGE sin z)', results=PosixPath('/tmp/pytest-of-fvi...rnal_lines': 160180, 'valid_tickers': 141828, 'silver_rows': 141827, 'gold_bars': 1842}, default=False, digest='mixta')
+mixed = RunBundle(run_id='collect-20261217T170221Z', label='Corrida mixta (DOGE sin z)', results=PosixPath('/tmp/pytest-of-fvi...rnal_lines': 160180, 'valid_tickers': 141828, 'silver_rows': 141827, 'gold_bars': 1842}, default=False, digest='mixta')
 
     def test_asset_without_z_shows_observed_and_unevaluated(mixed):
         at = _app({"an_z_asset": THIN})
         text = " ".join(m.value for m in at.markdown)
-        by, q1, _ = frames(mixed)
+        _, q1, _ = frames(mixed)
         observed = int(q1.set_index("product_id").loc[THIN, "n_returns"])
 >       assert "no disponible" not in text and "Traceback" not in text
-E       assert ('no disponible' not in '<div class=...0.0.1.</div>'
+E       AssertionError: assert ('no disponible' not in '<div class=...0.0.1.</div>'
 E         
 E         'no disponible' is contained here:
-E           ">Captura no disponible</div>
-E         ?                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           ...
+E         ?                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          ...
 E         
 E         ...Full output truncated, use '-vv' to show)
 
-tests/dashboard/test_abrupt_mixed_coverage.py:127: AssertionError
+tests/dashboard/test_abrupt_mixed_coverage.py:124: AssertionError
 ----------------------------- Captured stderr call -----------------------------
-2026-12-17 17:35:09.286 No runtime found, using MemoryCacheStorageManager
-2026-12-17 17:35:09.286 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:09.286 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:09.286 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:09.287 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-2026-12-17 17:35:09.287 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:43.147 No runtime found, using MemoryCacheStorageManager
+2026-12-17 18:01:43.148 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:43.148 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:43.148 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:43.148 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-12-17 18:01:43.149 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
 ------------------------------ Captured log call -------------------------------
 WARNING  streamlit.runtime.caching.cache_data_api:cache_data_api.py:445 No runtime found, using MemoryCacheStorageManager
 WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_context.py:522 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
@@ -1783,7 +1941,7 @@ WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_cont
 WARNING  streamlit.runtime.scriptrunner_utils.script_run_context:script_run_context.py:522 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
 _________________ test_preflight_claims_pass_on_mixed_coverage _________________
 
-mixed = RunBundle(run_id='collect-20260102T000000Z', label='Corrida mixta (DOGE sin z)', results=PosixPath('/tmp/pytest-of-fvi...rnal_lines': 160180, 'valid_tickers': 141828, 'silver_rows': 141827, 'gold_bars': 1842}, default=False, digest='mixta')
+mixed = RunBundle(run_id='collect-20261217T170221Z', label='Corrida mixta (DOGE sin z)', results=PosixPath('/tmp/pytest-of-fvi...rnal_lines': 160180, 'valid_tickers': 141828, 'silver_rows': 141827, 'gold_bars': 1842}, default=False, digest='mixta')
 
     def test_preflight_claims_pass_on_mixed_coverage(mixed):
         n, failures = preflight.spark_claims(mixed)
@@ -1794,7 +1952,7 @@ E
 E         Left contains 2 more items, first extra item: "abrupt_answer (Q3 y Q1 no cuadran por activo (evaluados > retornos o activo faltante): ['DOGE-USD'])"
 E         Use -v to get more diff
 
-tests/dashboard/test_abrupt_mixed_coverage.py:137: AssertionError
+tests/dashboard/test_abrupt_mixed_coverage.py:134: AssertionError
 =========================== short test summary info ============================
 FAILED tests/unit/test_empty_recording.py::test_exit_zero_with_zero_valid_tickers_is_a_failed_capture
 FAILED tests/unit/test_empty_recording.py::test_exit_zero_without_a_readable_positive_count_is_failed[sin-stream]
@@ -1865,10 +2023,11 @@ FAILED tests/dashboard/test_start_destinations.py::test_start_refuses_unapproved
 FAILED tests/dashboard/test_start_destinations.py::test_start_pins_the_validated_destination_for_the_child
 FAILED tests/dashboard/test_start_destinations.py::test_destination_problem_reports_reason
 FAILED tests/dashboard/test_start_destinations.py::test_strip_explains_unapproved_destination
-FAILED tests/dashboard/test_start_destinations.py::test_strip_disabled_when_not_bound_to_loopback
 FAILED tests/dashboard/test_start_destinations.py::test_launch_passes_env_through
 FAILED tests/dashboard/test_abrupt_mixed_coverage.py::test_counts_keep_observed_evaluated_unevaluated_apart
 FAILED tests/dashboard/test_abrupt_mixed_coverage.py::test_selector_lists_the_asset_without_z
 FAILED tests/dashboard/test_abrupt_mixed_coverage.py::test_asset_without_z_shows_observed_and_unevaluated
 FAILED tests/dashboard/test_abrupt_mixed_coverage.py::test_preflight_claims_pass_on_mixed_coverage
-75 failed, 4 passed in 5.49s
+ERROR tests/dashboard/test_start_destinations.py::test_strip_allows_recording_with_approved_destination
+ERROR tests/dashboard/test_start_destinations.py::test_strip_disabled_when_not_bound_to_loopback
+74 failed, 4 passed, 2 errors in 11.22s
