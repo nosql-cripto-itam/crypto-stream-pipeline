@@ -1,0 +1,3 @@
+$ uv run python scripts/disposable_cluster.py config
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
+exit=0

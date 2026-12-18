@@ -1,0 +1,46 @@
+{
+  "generated_at": "2026-12-17T21:22:54+00:00",
+  "source_mode": "cassandra",
+  "source_path": null,
+  "ingest_run_id": "collect-20261217T211945Z",
+  "rows_by_ingest_run_in_source": {
+    "collect-20261217T170221Z": 141827,
+    "collect-20261217T211945Z": 2912,
+    "collect-20261123T184440Z": 237,
+    "collect-20261217T192618Z": 4208,
+    "collect-20261124T000432Z": 1944,
+    "test": 9,
+    "collect-20261123T184518Z": 16266,
+    "collect-20261123T231049Z": 593
+  },
+  "lake": "data/runs/collect-20261217T211945Z/lake",
+  "spark_version": "3.5.8",
+  "scc_version": "3.5.1",
+  "counts": {
+    "bronze_all_runs": 167996,
+    "bronze": 2912,
+    "silver": 2912,
+    "quarantine": 0,
+    "duplicates_removed": 0,
+    "silver_by_product": {
+      "BTC-USD": 1928,
+      "DOGE-USD": 9,
+      "ETH-USD": 557,
+      "SOL-USD": 220,
+      "XRP-USD": 198
+    },
+    "quarantine_by_reason": {},
+    "quality_flags": {
+      "flag_crossed_quote": 0,
+      "flag_price_outside_24h": 0,
+      "flag_nonpositive_quote": 0
+    },
+    "gold_bars": 69,
+    "gold_empty_bars": 8
+  },
+  "event_time_window_utc": {
+    "min": "2026-12-17T21:19:23.643704",
+    "max": "2026-12-17T21:21:50.115201"
+  },
+  "bar_seconds": 10
+}

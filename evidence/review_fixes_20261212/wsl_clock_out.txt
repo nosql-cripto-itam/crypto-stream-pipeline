@@ -1,0 +1,12 @@
+# python3 evidence/review_fixes_20261212/wsl_clock.py  (2026-12-12; las horas impresas son locales, UTC-6)
+00:33:40 salto del reloj de pared respecto al monotónico: +3.57 s (acumulado +3.57 s)
+00:34:16 salto del reloj de pared respecto al monotónico: +3.59 s (acumulado +7.17 s)
+00:34:52 salto del reloj de pared respecto al monotónico: +3.58 s (acumulado +10.74 s)
+00:35:28 salto del reloj de pared respecto al monotónico: +3.58 s (acumulado +14.33 s)
+fin: desviación acumulada +14.33 s en 150 s
+
+# Instrumentación temporal (copia desechable de HEAD, no versionada) de shell.page_top, mismo minuto:
+# el fragmento tarda ≤0.25 s en observar y ≤0.005 s en dibujar; el navegador recibe un ciclo cada
+# 5.0 s monotónicos (PerformanceObserver/MutationObserver), sin tareas largas >1 s. El servidor
+# registró start=06:32:20.497 y luego start=06:32:29.089 (+8.6 s de pared) entre dos ciclos que el
+# navegador recibió a 5.00 s monotónicos: es el salto de +3.58 s del reloj de pared.

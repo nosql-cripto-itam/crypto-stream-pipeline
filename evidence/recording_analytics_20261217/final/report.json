@@ -1,0 +1,298 @@
+[
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1091,
+    "fold": 989,
+    "name": "collect-20261123T184518Z_mercado"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1284,
+    "fold": 1007,
+    "name": "collect-20261123T184518Z_resiliencia"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261123T184518Z_analitica"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1255,
+    "fold": 739,
+    "name": "collect-20261123T184518Z_traza"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261123T184518Z_spark_1_corr"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1134,
+    "fold": 1032,
+    "name": "collect-20261123T184518Z_spark_2_vol"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1149,
+    "fold": 1047,
+    "name": "collect-20261123T184518Z_spark_3_perf"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261123T184518Z_spark_4_liq"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261123T184518Z_spark_5_abrupt"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261123T184518Z_spark_6_trend"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1080,
+    "fold": 821,
+    "name": "collect-20261123T184518Z_spark_7_layers"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1113,
+    "fold": 1011,
+    "name": "collect-20261217T170221Z_mercado"
+  },
+  {
+    "run_in_header": false,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1284,
+    "fold": 1007,
+    "name": "collect-20261217T170221Z_resiliencia"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T170221Z_analitica"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1306,
+    "fold": 790,
+    "name": "collect-20261217T170221Z_traza"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T170221Z_spark_1_corr"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1134,
+    "fold": 1032,
+    "name": "collect-20261217T170221Z_spark_2_vol"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1149,
+    "fold": 1047,
+    "name": "collect-20261217T170221Z_spark_3_perf"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T170221Z_spark_4_liq"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T170221Z_spark_5_abrupt"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T170221Z_spark_6_trend"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1080,
+    "fold": 843,
+    "name": "collect-20261217T170221Z_spark_7_layers"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T170221Z_corr_q2"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T170221Z_corr_freq"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T170221Z_corr_roll"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1080,
+    "fold": 790,
+    "name": "collect-20261217T170221Z_traza_diario"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1113,
+    "fold": 1011,
+    "name": "collect-20261217T192618Z_mercado"
+  },
+  {
+    "run_in_header": false,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1284,
+    "fold": 1007,
+    "name": "collect-20261217T192618Z_resiliencia"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T192618Z_analitica"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1080,
+    "fold": null,
+    "name": "collect-20261217T192618Z_traza"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T192618Z_spark_1_corr"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1128,
+    "fold": 1026,
+    "name": "collect-20261217T192618Z_spark_2_vol"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1149,
+    "fold": 1047,
+    "name": "collect-20261217T192618Z_spark_3_perf"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T192618Z_spark_4_liq"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T192618Z_spark_5_abrupt"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1098,
+    "fold": 996,
+    "name": "collect-20261217T192618Z_spark_6_trend"
+  },
+  {
+    "run_in_header": true,
+    "na_box": 0,
+    "traceback": false,
+    "scroll": 1080,
+    "fold": 843,
+    "name": "collect-20261217T192618Z_spark_7_layers"
+  }
+]

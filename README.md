@@ -305,8 +305,8 @@ Hallazgo de la prueba de dos nodos: el error final fue `Unauthorized … Cannot 
 
 - `cb setup-db` es idempotente: replica `system_auth` a NTS `dc1:3` (con `nodetool repair --full system_auth` en los 3 nodos), crea `cb_admin`, elimina el rol `cassandra`, aplica el esquema y otorga los permisos.
 - `cb_ingest` también tiene `MODIFY` sobre `crypto_load`, un keyspace con el mismo esquema reservado para pruebas de carga, para no mezclarlas con la captura real.
-- **Verificado:** [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json) es una re-ejecución idempotente como `cb_admin` y muestra `system_auth` en NTS `dc1:3` y los permisos otorgados. Que el rol por defecto `cassandra` se eliminó, y que su inicio de sesión es **rechazado**, lo verifican las pruebas de integración (`uv run pytest -m integration`).
-- **Pruebas negativas** (`uv run pytest -m integration`: 5 pasan, 4 negativas de permisos y 1 de ida y vuelta con idempotencia; detalle en [`docs/VERIFICATION.md`](docs/VERIFICATION.md)): `cb_analytics` no puede hacer `INSERT` ni `DROP`; `cb_monitor` y `cb_ingest` no pueden leer los ticks; `cassandra/cassandra` y una contraseña incorrecta son rechazados.
+- **Verificado:** [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json) es una re-ejecución idempotente como `cb_admin` y muestra `system_auth` en NTS `dc1:3` y los permisos otorgados. Que el rol por defecto `cassandra` se eliminó, y que su inicio de sesión es **rechazado**, lo verificaron las pruebas de integración contra el clúster académico el 2026-11-23. Desde el 2026-12-12 esas pruebas corren en un clúster desechable (`compose.test.yaml`) con el mismo `cb setup-db`, para que nada que escriba toque los datos académicos.
+- **Pruebas negativas** (`uv run python scripts/disposable_cluster.py test`, en el clúster desechable: 5 pasan, 4 negativas de permisos y 1 de ida y vuelta con idempotencia; detalle en [`docs/VERIFICATION.md`](docs/VERIFICATION.md)): `cb_analytics` no puede hacer `INSERT` ni `DROP`; `cb_monitor` y `cb_ingest` no pueden leer los ticks; `cassandra/cassandra` y una contraseña incorrecta son rechazados.
 - Sin TLS de cliente (limitación documentada); mitigación: puertos solo en `127.0.0.1`.
 
 ---
@@ -336,7 +336,7 @@ Conteos de la corrida analizada `collect-20261123T184518Z` ([`results/etl_summar
 |---|---|---|---|---|
 | 1 | Volatilidad realizada | desviación estándar de retornos logarítmicos de 10 s por producto | [`results/q1_volatility.csv`](results/q1_volatility.csv) · [gráfica](docs/img/q1_volatility.png) | BTC-USD el menos volátil (2.31 pb por barra de 10 s; 41 % anualizada ilustrativa) y DOGE-USD el más (4.88 pb; 87 %, con solo 29 retornos); orden: DOGE > SOL (3.91) > XRP (3.62) > ETH (3.01) > BTC; n = 72 retornos salvo DOGE |
 | 2 | Correlación de retornos | correlación por pares: cada par usa las barras en que ambos tienen retorno (*inner join* por par, sin *forward fill*) | [`results/q2_correlation.csv`](results/q2_correlation.csv) · [gráfica](docs/img/q2_correlation.png) | co-movimiento alto: BTC–ETH 0.83, ETH–XRP 0.74, BTC–SOL 0.72, ETH–SOL 0.72, BTC–XRP 0.71, XRP–SOL 0.68 (n = 72 por par); pares con DOGE 0.47–0.60 (n = 29). Descriptivo; a 10 s el efecto Epps tiende a subestimar la correlación |
-| 3 | Movimientos abruptos | z-score de cada retorno contra la ventana previa (funciones de ventana), ranking | [`results/q3_abrupt_moves.csv`](results/q3_abrupt_moves.csv) · [gráfica](docs/img/q3_abrupt_moves.png) | **0 movimientos abruptos** con el umbral \|z\| > 3 en esta ventana (30 retornos previos, mínimo 20). Los mayores: XRP-USD \|z\| 2.58 (18:52:40Z) y BTC-USD 2.55 (18:56:00Z); el CSV lista los 10 mayores como contexto |
+| 3 | Movimientos abruptos | z-score de cada retorno contra la ventana previa (funciones de ventana), ranking | [`results/q3_abrupt_moves.csv`](results/q3_abrupt_moves.csv) · [gráfica](docs/img/q3_abrupt_moves.png) | **0 movimientos abruptos** con el umbral \|z\| > 3 entre los 217 retornos evaluados (de 317: los primeros 20 retornos de cada activo, 100 en total, no tenían historia mínima y no se evaluaron; ventana de hasta 30 previos). Los mayores: XRP-USD \|z\| 2.58 (18:52:40Z) y BTC-USD 2.55 (18:56:00Z); el CSV lista los 10 mayores como contexto |
 | 4 | Spread relativo bid-ask | `(best_ask − best_bid) / mid` en puntos base, contra volatilidad | [`results/q4_spread_vs_vol.csv`](results/q4_spread_vs_vol.csv) · [gráfica](docs/img/q4_spread_vs_vol.png) | media / mediana / p95 en pb: BTC 0.168 / 0.003 / 0.68, ETH 0.79 / 0.69 / 1.84, XRP 1.69 / 1.05 / 3.16, SOL 1.92 / 1.37 / 4.09, DOGE 3.87 / 3.50 / 5.26. Spread medio y volatilidad correlacionan 0.984 entre los 5 activos (n = 5, descriptivo). La mediana de BTC es casi 0 porque 5,415 de 10,915 cotizaciones tenían un spread de un tick (0.01 USD) |
 | 5 | Tendencia SMA/EMA | cruces de media móvil simple y exponencial; regímenes alcista/bajista | [`results/q5_crossovers.csv`](results/q5_crossovers.csv) · [gráfica](docs/img/q5_sma_crossover.png) | cruces SMA 6 vs 18 barras: BTC 7 (3 al alza, 4 a la baja), ETH 5, SOL 3, DOGE 3, XRP 2. XRP-USD estuvo en régimen alcista 42 de 56 barras y SOL-USD bajista 38 de 56; BTC-USD, sin tendencia clara |
 
@@ -360,16 +360,16 @@ Un evento real se sigue de punta a punta: línea del diario NDJSON (payload exac
 
 ## Tablero de demostración
 
-`bash scripts/dashboard.sh` abre un tablero local de **solo lectura** en http://localhost:8501. Tiene cuatro vistas:
+`bash scripts/dashboard.sh` abre un tablero local (de **solo lectura** salvo en el modo opt-in `grabar`, que puede lanzar una grabación real de 2–60 min) en http://localhost:8501, en **modo grabado** por omisión (no usa la red; funciona desde un clon limpio). `bash scripts/dashboard.sh vivo` intenta Cassandra y `bash scripts/dashboard.sh revisar` hace la revisión previa. Cuatro páginas, una pregunta cada una, con lo principal en una pantalla de 1920 × 1080 y lo técnico en expansores:
 
-- **Mercado:** precios de la captura y, si hay conexión, el último dato almacenado.
-- **Infraestructura y resiliencia:** el anillo de 3 nodos, el flujo diario → Cassandra y los dos experimentos de falla paso a paso, con su evidencia.
-- **Analítica Spark:** las capas y Q1–Q5.
-- **Traza de un evento:** la traza verificada y un explorador para otros eventos de la captura.
+- **01 Mercado** («¿Qué datos estamos capturando?»): los 5 activos indexados a su primer cierre, los ticks por barra y un riel con eventos, ventana y parte de cada activo; si Cassandra responde, el estado vivo primero.
+- **02 Resiliencia** («¿Qué pasa cuando falla Cassandra?»): tres escenarios registrados (3, 2 y 1 nodos arriba), `960 → 0` tras replay y la línea de tiempo de los dos experimentos; el paso a paso y la reconciliación por producto, bajo demanda.
+- **03 Spark** («¿Cómo convertimos datos crudos en información?»): las capas bronze → silver → gold, dos hallazgos (spread contra volatilidad; Q3 con su alcance) y Q1–Q5 en pestañas.
+- **04 Trazabilidad** («¿Podemos seguir un evento de punta a punta?»): el recorrido de la operación verificada, de Coinbase a dos métricas de Spark, y un explorador para otros eventos.
 
-La cabecera distingue **EN VIVO**, **CONECTADO · COLECTOR DETENIDO** y **GRABADO**. Sin Cassandra o sin `.env`, todo se muestra desde la evidencia versionada, rotulada como histórica. Detalles, fuentes por vista y límites: [`docs/DASHBOARD.md`](docs/DASHBOARD.md). Guion de 2–3 min: [`docs/DEMO_DASHBOARD.md`](docs/DEMO_DASHBOARD.md).
+La cabecera distingue **EN VIVO**, **CONECTADO · <señal que falta>** y **GRABADO**. Sin `.env`, todo es histórico salvo el sondeo TCP de los nodos; en modo grabado no se toca la red. Cada frase con cifras se deriva de `results/` y `evidence/` (`dashboard/claims.py`). Detalles, fuentes, presupuestos de latencia y límites: [`docs/DASHBOARD.md`](docs/DASHBOARD.md). Narrativa de 3–5 min, respaldo y lista de ensayo: [`docs/DEMO_DASHBOARD.md`](docs/DEMO_DASHBOARD.md). Desde el 2026-12-17 hay un selector de corrida: la captura de 12 min del 23 nov, una captura de 1 h del 17 dic (`collect-20261217T170221Z`, 141 828 tickers, reconcile 141 827/141 827) y dos grabaciones de 2 min hechas desde el tablero; cada una con su bundle de Spark en `runs/` (ver `docs/VERIFICATION.md` §11h).
 
-![Tablero: vista de resiliencia](docs/img/dashboard_resiliencia.png)
+![Tablero en modo grabado, página 02 Resiliencia (captura del 2026-12-15)](docs/img/dashboard_v3_resiliencia.png)
 
 ---
 
@@ -380,8 +380,8 @@ Requisitos: Docker con Compose v2, [`uv`](https://docs.astral.sh/uv/) y memoria 
 | Paso | Comando | Estado |
 |---|---|---|
 | Entorno Python reproducible | `uv sync` | verificado |
-| Pruebas sin infraestructura | `uv run pytest -m "not integration and not spark"` | verificado (153 pasan) |
-| Pruebas de integración (clúster arriba) | `uv run pytest -m integration` | verificado (5 pasan) |
+| Pruebas sin infraestructura | `uv run pytest` (por omisión excluye `integration`, `live_readonly` y `spark`) | verificado el 2026-12-13: 466 pasan con `--group dashboard`, sin necesitar daemon Docker (ver `docs/VERIFICATION.md`) |
+| Pruebas de integración (escriben) | `uv run python scripts/disposable_cluster.py up`, luego `uv run python scripts/disposable_cluster.py test` y al final `… down` (nunca `docker compose -f compose.test.yaml` a mano: sin el proyecto fijo, un `COMPOSE_PROJECT_NAME` heredado lo apuntaría al clúster académico) | verificado el 2026-12-12: 5 pasan en el clúster desechable `cb-test-cassandra` (127.0.0.1:19141, datos en tmpfs). Antes del 2026-12-12 corrían contra el clúster académico |
 | Medir el stream | `uv run cb probe --seconds 600` | verificado |
 | Contraseñas | `cp .env.example .env` y editar (o generar valores aleatorios) | verificado: en esta entrega se usaron contraseñas aleatorias, en un `.env` no versionado |
 | Clúster Cassandra | `docker compose up -d --wait` | verificado |
@@ -411,7 +411,7 @@ El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`
 | 1 | Stream real, ≥10 atributos, ≥1 ev/s | [`evidence/probe_20261123T163130Z.json`](evidence/probe_20261123T163130Z.json): 16 atributos + `type`, 42.1 ev/s | passed |
 | 2 | NoSQL distribuida con replicación y sharding | [`evidence/cassandra_distribution.txt`](evidence/cassandra_distribution.txt): 3 nodos UN, NTS `dc1:3`, réplicas en 3 nodos; [`evidence/cassandra_node_down.txt`](evidence/cassandra_node_down.txt): escrituras a QUORUM sin pendientes con un nodo DN | passed |
 | 3 | Procesamiento OLAP | [`results/etl_summary.json`](results/etl_summary.json): Spark 3.5.8 + SCC 3.5.1 leyó Cassandra y escribió Parquet bronze/silver/gold | passed |
-| 4 | Controles de acceso | [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json): roles y permisos; login de `cassandra` rechazado; `uv run pytest -m integration`: 5 pruebas pasan (4 negativas de permisos) | passed |
+| 4 | Controles de acceso | [`evidence/cassandra_setup_db.json`](evidence/cassandra_setup_db.json): roles y permisos; login de `cassandra` rechazado; `uv run python scripts/disposable_cluster.py test`: 5 pruebas pasan (4 negativas de permisos) | passed |
 | 5 | Ingesta directa del stream | [`evidence/collect_20261123T184518Z.json`](evidence/collect_20261123T184518Z.json): 12 min del WebSocket en vivo, 16,266 tickers válidos escritos a `LOCAL_QUORUM` (tras *replay*, [`evidence/reconcile_capture.json`](evidence/reconcile_capture.json)) | passed |
 | 6 | Consultas operativas | [`evidence/cassandra_latest_latency.json`](evidence/cassandra_latest_latency.json): último precio p50 7.1 ms / p99 19.9 ms a `LOCAL_QUORUM` (n = 1,000) | passed |
 | 7 | Rendimiento medido y resiliencia | sonda 42.1 ev/s; captura de 12 min 22.6 ev/s con escritura p50 7.1 ms; carga 1,096.6 escrituras/s ([`evidence/cassandra_load_replay.json`](evidence/cassandra_load_replay.json)); un nodo caído sin pendientes; dos nodos caídos → 960 pendientes recuperados por `cb replay`; `cb reconcile` 0 faltantes | passed |

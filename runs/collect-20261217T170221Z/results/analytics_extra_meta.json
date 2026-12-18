@@ -1,0 +1,17 @@
+{
+  "lake": "data/runs/collect-20261217T170221Z/lake",
+  "bar_seconds": 10,
+  "roll_bars": 30,
+  "roll_min_obs": 20,
+  "freqs": [
+    10,
+    30,
+    60
+  ],
+  "gold_window": {
+    "min": "2026-12-17T17:02:10",
+    "max": "2026-12-17T18:03:30"
+  },
+  "spark_version": "3.5.8",
+  "ingest_run_id": "collect-20261217T170221Z"
+}

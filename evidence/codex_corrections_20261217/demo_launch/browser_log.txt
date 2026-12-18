@@ -1,0 +1,7 @@
+23:54:37Z franja: GRABACIÓN Captura nueva de los 5 activos, escrita en Cassandra
+23:54:38Z botón «Grabar» visible=True habilitado=True
+23:54:38Z en la página «EN VIVO»: True
+23:54:38Z en la página «CONECTADO»: True
+23:54:38Z en la página «GRABADO»: True
+23:54:38Z en la página «collect-20261217T170221Z»: True
+23:54:38Z peticiones bloqueadas fuera de 127.0.0.1: 0

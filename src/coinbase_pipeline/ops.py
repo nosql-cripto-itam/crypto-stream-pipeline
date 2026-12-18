@@ -18,7 +18,13 @@ from typing import Any
 from cassandra import AuthenticationFailed
 from cassandra.cluster import NoHostAvailable
 
-from coinbase_pipeline.config import KEYSPACE, LOAD_KEYSPACE, credentials
+from coinbase_pipeline.config import (
+    KEYSPACE,
+    LOAD_KEYSPACE,
+    credentials,
+    node_containers,
+    replication_factor,
+)
 from coinbase_pipeline.journal import iter_journal
 from coinbase_pipeline.store import (
     connect,
@@ -31,15 +37,16 @@ from coinbase_pipeline.ticker import InvalidMessage, load_message, parse_ticker
 
 log = logging.getLogger(__name__)
 SCHEMA = Path(__file__).resolve().parents[2] / "cql" / "schema.cql"
-NODES = ("cb-cassandra-1", "cb-cassandra-2", "cb-cassandra-3")
 
 
-def schema_statements(keyspace: str = KEYSPACE) -> list[str]:
+def schema_statements(keyspace: str = KEYSPACE, rf: int = 3) -> list[str]:
     text = re.sub(r"--[^\n]*", "", SCHEMA.read_text(encoding="utf-8"))
     if keyspace != KEYSPACE:
         text = text.replace(f"{KEYSPACE}.", f"{keyspace}.").replace(
             f"KEYSPACE IF NOT EXISTS {KEYSPACE}", f"KEYSPACE IF NOT EXISTS {keyspace}"
         )
+    if rf != 3:  # solo el clúster de pruebas de un nodo (compose.test.yaml)
+        text = text.replace("'dc1': 3}", f"'dc1': {rf}}}")
     return [s.strip() for s in text.split(";") if s.strip()]
 
 
@@ -61,12 +68,13 @@ def _connect_admin(retries: int = 30):
 def setup_db() -> dict[str, Any]:
     """Idempotente: replica system_auth, crea roles, borra `cassandra`, aplica esquema y grants."""
     steps: list[str] = []
+    rf, nodes = replication_factor(), node_containers()
     cluster, session, user = _connect_admin()
     session.execute(
         "ALTER KEYSPACE system_auth WITH replication = "
-        "{'class': 'NetworkTopologyStrategy', 'dc1': 3}"
+        f"{{'class': 'NetworkTopologyStrategy', 'dc1': {rf}}}"
     )
-    steps.append(f"system_auth -> NTS dc1:3 (conectado como {user})")
+    steps.append(f"system_auth -> NTS dc1:{rf} (conectado como {user})")
     if user == "cassandra":
         _, admin_password = credentials("admin")
         session.execute(
@@ -75,14 +83,14 @@ def setup_db() -> dict[str, Any]:
             (admin_password,),
         )
         cluster.shutdown()
-        for node in NODES:  # la réplica del rol nuevo debe estar en los 3 nodos antes de usarlo
+        for node in nodes:  # la réplica del rol nuevo debe estar en todos los nodos antes de usarlo
             _nodetool(node, "repair", "--full", "system_auth")
-        steps.append("repair --full system_auth en los 3 nodos")
+        steps.append(f"repair --full system_auth en {', '.join(nodes)}")
         cluster, session, user = _connect_admin()
         session.execute("DROP ROLE IF EXISTS cassandra")
         steps.append("cb_admin creado; rol por defecto `cassandra` eliminado")
     for keyspace in (KEYSPACE, LOAD_KEYSPACE):
-        for statement in schema_statements(keyspace):
+        for statement in schema_statements(keyspace, rf):
             session.execute(statement)
     steps.append("esquema aplicado en crypto y crypto_load")
     grants = {

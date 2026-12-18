@@ -1,0 +1,17 @@
+# stress_disposable.py 200 (evidence/review_fixes_20261212/, sin cambios) sobre ec9d9fa, con seed_disposable.py escribiendo
+## corrida 1
+ciclos: 200 (reset cada 10)
+observe s: p50 0.018 · p95 0.190 · máx 0.270
+recent_ticks s: p50 0.009 · p95 0.015 · máx 0.040
+hilos: base 2 · máx durante 11 · mediana 11 · tras close 2
+close(wait_s=5) → True
+   200 × ok / filas
+ciclos sin observación correcta: ninguno
+## corrida 2
+ciclos: 200 (reset cada 10)
+observe s: p50 0.014 · p95 0.177 · máx 0.275
+recent_ticks s: p50 0.008 · p95 0.015 · máx 0.031
+hilos: base 2 · máx durante 11 · mediana 11 · tras close 2
+close(wait_s=5) → True
+   200 × ok / filas
+ciclos sin observación correcta: ninguno

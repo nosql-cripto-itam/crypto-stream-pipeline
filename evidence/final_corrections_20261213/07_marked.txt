@@ -1,0 +1,11 @@
+$ uv run --locked --group dashboard pytest -q -p no:cacheprovider -m live_readonly   # solo lectura del clúster académico
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+1 passed, 1 skipped, 443 deselected in 3.67s
+$ uv run --locked --group dashboard pytest -q -p no:cacheprovider -m docker_daemon
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+1 passed, 1 skipped, 443 deselected in 2.05s
+$ uv run --locked --group dashboard pytest -q -p no:cacheprovider -m ""   # mezcla: se aborta
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+1 skipped in 1.07s
+! _pytest.outcomes.Exit: esta sesión mezcla 6 prueba(s) con conexión real (integration/live_readonly) con 438 simulada(s): la barrera de conexiones (tests/conftest.py, R08) no puede cubrir ambas. Córrelas por separado: la suite por omisión sin -m, `pytest -m live_readonly`, o `scripts/disposable_cluster.py test`. !
+exit=4

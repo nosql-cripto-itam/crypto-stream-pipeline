@@ -1,0 +1,48 @@
+código anterior: f12cde7 · pruebas nuevas: árbol de trabajo 412dafc
+
+=== C01: tests/unit/test_disposable_cluster.py (nuevo) contra scripts/disposable_cluster.py de f12cde7 ===
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[declara una falla y los casos aprueban-junit0]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[declara un error y los casos aprueban-junit1]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[declara un salto y los casos aprueban-junit2]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[declara 0 saltos y hay uno-junit3]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[declara 6 pruebas y hay 5-junit4]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[declara 4 pruebas y hay 5-junit5]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[total que no es un n\xfamero-junit6]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[total negativo-junit7]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[total con otra notaci\xf3n de d\xedgito-junit8]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[total con d\xedgitos de otro sistema-junit9]
+FAILED tests/unit/test_c01.py::test_contradictory_suite_totals_are_rejected[total con ceros a la izquierda-junit10]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[otra ra\xedz con los cinco casos-junit0-ra\xedz <report]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[testsuite como ra\xedz-junit1-ra\xedz <testsuite]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[testsuites sin el nombre de pytest-junit2-ra\xedz <testsuites> con {}]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[dos testsuites-junit3-un \xfanico]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[testsuite con otro nombre-junit4-un \xfanico]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[casos anidados en otro elemento-junit5-elemento ajeno en el testsuite: <grupo]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[elemento ajeno junto a los casos-junit6-elemento ajeno en el testsuite: <properties]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[hijo ajeno en un caso-junit7-['system-out']]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[totales tambi\xe9n en la ra\xedz-junit8-ra\xedz <testsuites>]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[atributo ajeno en la ra\xedz-junit9-ra\xedz <testsuites>]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[atributo ajeno en el testsuite-junit10-atributos del testsuite]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[atributo ajeno en un caso-junit11-elemento ajeno en el testsuite: <testcase]
+FAILED tests/unit/test_c01.py::test_unexpected_report_structure_is_rejected[caso sin su atributo time-junit12-elemento ajeno en el testsuite: <testcase]
+24 failed, 3 passed, 81 deselected in 1.72s
+
+=== C02: tests/unit/test_connection_guard.py (nuevo) contra tests/conftest.py de f12cde7 ===
+E       AssertionError: assert {'dentro-de-l...: 'PERMITIDA'} == {'dentro-de-l...ctionBlocked'}
+E         
+E         Omitting 1 identical items, use -vv to show
+E         Differing items:
+E         {'ventana-cerrada': 'PERMITIDA'} != {'ventana-cerrada': 'RealConnectionBlocked'}
+E         Use -v to get more diff
+============================== 1 passed in 0.02s ===============================
+FAILED test_c02.py::test_connect_resumed_after_its_window_closed_never_reaches_the_driver
+1 failed, 5 deselected in 0.88s
+
+=== C03: tests/dashboard/test_live.py (nuevo) contra dashboard/live.py de f12cde7 ===
+E           assert <Future at 0x7fdea73a0d10 state=finished raised _OverBudget> is <SlowDone at 0x7fdea73a0b60 state=finished returned tuple>
+E            +  where <Future at 0x7fdea73a0d10 state=finished raised _OverBudget> = <dashboard.live.LiveClient object at 0x7fdea73a2c90>._chart_job
+FAILED tests/dashboard/test_live.py::test_chart_request_that_expired_inspecting_the_previous_chart_sends_no_cql
+1 failed, 55 deselected in 0.96s
+
+=== Las mismas pruebas contra el árbol de trabajo ===
+29 passed, 141 deselected in 2.32s

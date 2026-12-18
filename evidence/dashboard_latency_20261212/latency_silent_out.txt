@@ -1,0 +1,6 @@
+refresco 0: anterior 12.01 s · nuevo 1.00 s (conectando)
+refresco 1: anterior 12.01 s · nuevo 0.01 s (conectando)
+refresco 2: anterior 12.01 s · nuevo 0.00 s (conectando)
+refresco 3: anterior 12.01 s · nuevo 0.00 s (conectando)
+refresco 4: anterior 12.01 s · nuevo 0.01 s (conectando)
+refresco 5: anterior 12.01 s · nuevo 0.00 s (conectando)

@@ -1,0 +1,18 @@
+# Código final 7dbfbfe. Envoltorio contra el clúster desechable (2026-12-12)
+## argumentos que podrían cambiar el objetivo: rechazados antes de tocar Docker
+test no acepta estos argumentos de pytest: ['-m', 'live_readonly']  → exit=2  (test -m live_readonly)
+test no acepta estos argumentos de pytest: ['--noconftest']  → exit=2  (test --noconftest)
+test no acepta estos argumentos de pytest: ['tests/dashboard']  → exit=2  (test tests/dashboard)
+## test (las líneas ERROR del driver son inicios de sesión rechazados a propósito: la barrera de identidad de tests/integration/conftest.py:81 prueba cb_admin primero y en un clúster recién creado aún no existe; las de store.py son las pruebas negativas)
+proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
+ERROR    cassandra.cluster:conftest.py:81 Control connection failed to connect, shutting down Cluster:
+ERROR    cassandra.cluster:store.py:70 Control connection failed to connect, shutting down Cluster:
+ERROR    cassandra.cluster:store.py:70 Control connection failed to connect, shutting down Cluster:
+ERROR    cassandra.cluster:store.py:70 Control connection failed to connect, shutting down Cluster:
+PASSED tests/integration/test_cassandra.py::test_roundtrip_preserva_decimales_y_es_idempotente
+PASSED tests/integration/test_cassandra.py::test_analytics_no_puede_escribir_ni_borrar
+PASSED tests/integration/test_cassandra.py::test_monitor_solo_lee_collector_status
+PASSED tests/integration/test_cassandra.py::test_ingest_no_puede_leer_ticks
+PASSED tests/integration/test_cassandra.py::test_sin_credenciales_o_superusuario_por_defecto_rechazado
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+5 passed, 1 skipped, 353 deselected in 6.80s

@@ -1,0 +1,42 @@
+# Clúster DESECHABLE para las pruebas de integración.
+# Aislado del clúster académico por completo: otro proyecto, contenedor, red, nombre de clúster y
+# puerto, y datos en tmpfs (nada persiste; `down` sin -v basta y no deja volúmenes).
+# Así una prueba de autorización negativa (p. ej. DROP TABLE) no puede dañar la captura aunque un
+# permiso esté mal concedido. Un solo nodo: RF=1 (CB_REPLICATION_FACTOR=1 en las pruebas).
+# Usar SIEMPRE el envoltorio, no `docker compose -f compose.test.yaml` a mano: `COMPOSE_PROJECT_NAME`
+# (del entorno o de un `.env`) tiene precedencia sobre `name:` y podía resolver al proyecto académico.
+#   uv run python scripts/disposable_cluster.py up     (≈1 min; misma imagen que compose.yaml)
+#   uv run python scripts/disposable_cluster.py test   (pytest -m integration)
+#   uv run python scripts/disposable_cluster.py down   (nunca -v ni --remove-orphans)
+name: coinbase-pipeline-test
+
+services:
+  cassandra-test:
+    image: coinbase-pipeline/cassandra:5.0.9-auth
+    build: docker/cassandra
+    container_name: cb-test-cassandra
+    hostname: cb-test-cassandra
+    environment:
+      CASSANDRA_CLUSTER_NAME: cb-test-cluster  # las pruebas verifican este nombre antes de escribir
+      CASSANDRA_DC: dc1
+      CASSANDRA_RACK: rack1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      CASSANDRA_NUM_TOKENS: "16"
+      CASSANDRA_RPC_ADDRESS: 0.0.0.0
+      CASSANDRA_BROADCAST_RPC_ADDRESS: 127.0.0.1
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+      CB_NATIVE_PORT: "19141"
+    ports: ["127.0.0.1:19141:19141"]
+    tmpfs: ["/var/lib/cassandra"]
+    healthcheck:
+      test: ["CMD-SHELL", "env JVM_OPTS= nodetool statusbinary | grep -qx running"]
+      interval: 5s
+      timeout: 10s
+      retries: 40
+      start_period: 30s
+    restart: "no"
+    networks: [cbtest]
+
+networks:
+  cbtest: {}

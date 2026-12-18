@@ -5,22 +5,20 @@ Dos fuentes, y nunca se mezclan sin etiqueta:
 - **Grabada:** archivos versionados (`results/`, `evidence/`, `docs/TRACE.md`) y, si existen en
   el disco local, el diario y el lago (`data/`, no versionado). Siempre se presentan como
   históricos.
-- **En vivo:** lecturas de solo lectura contra el clúster propio con los roles `cb_monitor`
-  (estado del colector) y `cb_analytics` (último precio, partición actual). Nunca con
-  `cb_admin`, nunca un escaneo completo de la tabla y nunca escrituras.
+- **En vivo:** ver `dashboard/live.py` (roles `cb_monitor` y `cb_analytics`, solo lectura).
 
 Este módulo no importa Streamlit, así que se prueba sin servidor. La caché vive en las vistas.
 """
 
 from __future__ import annotations
 
-import contextlib
 import csv
 import json
 import logging
 import math
+import os
 import re
-import socket
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -30,22 +28,70 @@ from typing import Any
 import pandas as pd
 
 from coinbase_pipeline import config
-from coinbase_pipeline.store import bucket_start
 
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
-# `.env` se carga una vez y sin pisar el entorno: CB_CASSANDRA_HOSTS debe valer también para el
-# sondeo TCP, no solo para las sesiones.
-try:
-    config.load_dotenv(ROOT / ".env")
-except OSError:
-    log.warning("no se pudo leer .env; se usan las variables del entorno")
+RECORDING_FLAG = "CB_DASHBOARD_RECORDING"  # = recording.ENV_FLAG (recording importa este módulo)
+
+
+def recording_destination_block() -> str | None:
+    """Con la grabación habilitada, por qué no se toca Cassandra; None si se puede (o si no se graba).
+
+    En modo grabación el tablero solo habla con el clúster del proyecto (127.0.0.1:19041–19043):
+    `live.probe_nodes`, `live.LiveClient._connect` y `runtime._live_snapshot` lo preguntan antes
+    de abrir cualquier socket o sesión, así que un destino no aprobado no se contacta nunca, ni
+    siquiera con un `streamlit run` directo que no pase por `scripts/dashboard.sh`. Los destinos se
+    siguen leyendo de `config.hosts()`; aquí solo se valida.
+    """
+    if os.environ.get(RECORDING_FLAG) != "1":
+        return None
+    try:
+        config.recording_hosts()
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def load_env(path: Path | None = None) -> None:
+    """Carga `.env` sin pisar el entorno y, al grabar, fija el destino de Cassandra ya validado.
+
+    CB_CASSANDRA_HOSTS debe valer también para el sondeo TCP, no solo para las sesiones. Al grabar
+    se escribe explícitamente (también el de por omisión): así una carga posterior de `.env` (la de
+    `LiveClient`, o un `.env` que cambió después de arrancar) ya no puede cambiarlo, porque
+    `config.load_dotenv` solo rellena variables ausentes. Si no está aprobado no se fija nada y
+    `recording_destination_block` lo bloquea.
+    """
+    try:
+        config.load_dotenv(ROOT / ".env" if path is None else path)
+    except OSError:
+        log.warning("no se pudo leer .env; se usan las variables del entorno")
+    if os.environ.get(RECORDING_FLAG) == "1" and recording_destination_block() is None:
+        os.environ["CB_CASSANDRA_HOSTS"] = config.recording_hosts()
+
+
+load_env()
 RESULTS = ROOT / "results"
 EVIDENCE = ROOT / "evidence"
 TRACE_MD = ROOT / "docs" / "TRACE.md"
 LAKE = ROOT / "data" / "lake"
 CAPTURE_REPORT = EVIDENCE / "collect_20261123T184518Z.json"
+HISTORIC_RECONCILE = EVIDENCE / "reconcile_capture.json"
+# El diario de la captura original. Su ruta real sale de la evidencia de reconcile
+# (`journal_dir()`); esta constante solo identifica la ruta histórica dentro de un bundle.
+HISTORIC_JOURNAL = ROOT / "data" / "journal" / "capture-20261123T184518Z"
+# Rutas históricas tal como quedaron al importar. Un bundle (`dashboard/runs.py`) cuyo campo es
+# una de estas rutas se resuelve contra el atributo VIGENTE del módulo (`RESULTS`, `TRACE_MD`, ...):
+# así la corrida original con manifiesto se lee exactamente igual que sin él, y las pruebas que
+# sustituyen esos atributos siguen gobernando lo que se lee.
+HISTORIC = {
+    "results": RESULTS,
+    "trace_md": TRACE_MD,
+    "capture_report": CAPTURE_REPORT,
+    "reconcile": HISTORIC_RECONCILE,
+    "journal": HISTORIC_JOURNAL,
+    "lake": LAKE,
+}
 
 PRODUCTS = ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "DOGE-USD")
 NODES = ("cb-cassandra-1", "cb-cassandra-2", "cb-cassandra-3")
@@ -64,6 +110,10 @@ class SourceMissing(Exception):
     """Falta una fuente (archivo, credencial o servicio). El mensaje se muestra tal cual."""
 
 
+class InvalidSource(SourceMissing):
+    """El archivo existe pero no cumple su contrato (columnas, filas, pasos o claves)."""
+
+
 # ---------------------------------------------------------------------------------------------
 # Frescura y modo
 # ---------------------------------------------------------------------------------------------
@@ -71,7 +121,7 @@ class SourceMissing(Exception):
 
 class Freshness(StrEnum):
     LIVE = "EN VIVO"
-    STALE = "DETENIDO"
+    STALE = "NO RECIENTE"  # más viejo que el umbral: no prueba que algo se haya detenido
     NONE = "SIN DATOS"
 
 
@@ -112,36 +162,86 @@ def overall_mode(
     collector: Freshness,
     newest_tick: Freshness,
     prices_failed: bool = False,
+    observation_failed: str | None = None,
+    reused_age_s: float | None = None,
+    provenance_ok: bool = True,
+    collector_age_s: float | None = None,
+    tick_age_s: float | None = None,
+    unavailable_reason: str = "",
+    connecting: bool = False,
 ) -> Mode:
-    """Modo global: el más conservador. «En vivo» exige colector fresco Y ticks frescos.
+    """Modo global: el más conservador. Regla única de lo que puede llamarse «EN VIVO».
 
-    Fuera de «en vivo», la etiqueta nombra la señal que falló; no se afirma que el colector se
-    detuvo si lo que falta son los ticks o la lectura de precios.
+    «EN VIVO» exige, a la vez: que la observación ACTUAL haya leído estado y precios con éxito,
+    estado del colector reciente (≤15 s) y un tick reciente (≤30 s) que declare una corrida con
+    estado reciente (`live.snapshot_mode`). Datos reutilizados de una lectura anterior nunca bastan.
+
+    Fuera de «en vivo», la etiqueta nombra la señal que falló. Del colector solo se observa cuándo
+    publicó estado: se dice «sin estado reciente», nunca que el proceso se detuvo.
     """
     if forced_recorded:
-        return Mode(ModeKind.RECORDED, "GRABADO", "Modo grabado forzado desde la barra lateral")
+        return Mode(
+            ModeKind.RECORDED,
+            "GRABADO",
+            "Modo grabado forzado (barra lateral o scripts/dashboard.sh): no se consulta la red",
+        )
     if not cassandra_ok:
-        return Mode(ModeKind.RECORDED, "GRABADO", "Cassandra no disponible: evidencia histórica")
+        if connecting:
+            return Mode(
+                ModeKind.RECORDED,
+                "GRABADO · CONECTANDO",
+                "Abriendo sesión con Cassandra en segundo plano; mientras, evidencia histórica",
+            )
+        reason = unavailable_reason or "evidencia histórica"
+        return Mode(ModeKind.RECORDED, "GRABADO", f"Cassandra no disponible: {reason}")
+    if observation_failed:
+        shown = f"; se muestra la última lectura válida ({human_age(reused_age_s)})"
+        return Mode(
+            ModeKind.CONNECTED,
+            "CONECTADO · LECTURA ACTUAL FALLÓ",
+            f"La lectura de este ciclo falló ({observation_failed})"
+            + (shown if reused_age_s is not None else ""),
+        )
     if collector is Freshness.LIVE and newest_tick is Freshness.LIVE:
-        return Mode(ModeKind.LIVE, "EN VIVO", "Colector activo y ticks recientes en Cassandra")
+        if not provenance_ok:
+            return Mode(
+                ModeKind.CONNECTED,
+                "CONECTADO · TICKS DE OTRA CORRIDA",
+                "Ningún tick reciente declara una corrida con estado reciente del colector "
+                "(¿replay, prueba o corrida anterior?)",
+            )
+        return Mode(
+            ModeKind.LIVE,
+            "EN VIVO",
+            "Estado reciente del colector y ticks recientes de esa corrida en Cassandra",
+        )
     if collector is Freshness.NONE:
         return Mode(ModeKind.CONNECTED, "CONECTADO · SIN COLECTOR", "collector_status está vacío")
     if collector is not Freshness.LIVE:
         return Mode(
             ModeKind.CONNECTED,
-            "CONECTADO · COLECTOR DETENIDO",
-            "Cassandra responde; el colector no publica estado desde hace >15 s",
+            "CONECTADO · SIN ESTADO RECIENTE DEL COLECTOR",
+            "Cassandra responde; el último estado que publicó el colector es de "
+            f"{human_age(collector_age_s)} (en vivo exige ≤{LIVE_MAX_AGE_S:.0f} s). Eso no prueba "
+            "que el proceso se haya detenido",
         )
     if prices_failed:
         return Mode(
             ModeKind.CONNECTED,
             "CONECTADO · LECTURA DE PRECIOS FALLÓ",
-            "El colector publica estado, pero no se pudo leer el último tick",
+            "Hay estado reciente del colector, pero no se pudo leer el último tick",
+        )
+    if newest_tick is Freshness.NONE:
+        return Mode(
+            ModeKind.CONNECTED,
+            "CONECTADO · SIN TICKS RECIENTES",
+            "Hay estado reciente del colector, pero no hay ticks en las dos últimas cubetas de 15 min",
         )
     return Mode(
         ModeKind.CONNECTED,
         "CONECTADO · SIN TICKS RECIENTES",
-        "El colector publica estado, pero el tick más reciente tiene >30 s",
+        f"Hay estado reciente del colector, pero el tick más reciente es de {human_age(tick_age_s)} "
+        f"(en vivo exige ≤{TICK_MAX_AGE_S:.0f} s)",
     )
 
 
@@ -159,6 +259,58 @@ def human_age(seconds: float | None) -> str:
     if seconds < 172800:
         return f"hace {seconds / 3600:.1f} h"
     return f"hace {seconds / 86400:.0f} d"
+
+
+# ---------------------------------------------------------------------------------------------
+# Rutas de una corrida (bundle)
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RunPaths:
+    """Rutas efectivas de una corrida. `trace_md` y `extra` pueden faltar (None)."""
+
+    run_id: str | None
+    results: Path
+    trace_md: Path | None
+    capture_report: Path
+    reconcile: Path
+    lake: Path
+    extra: Path | None
+    journal: Path | None  # None = la ruta histórica, que se lee de la evidencia de reconcile
+
+
+def resolve(bundle: Any = None) -> RunPaths:
+    """Rutas efectivas de `bundle` (un `runs.RunBundle`); None = las rutas históricas.
+
+    Se resuelve al llamar, nunca al importar: una ruta histórica del bundle sigue al atributo
+    vigente del módulo (`HISTORIC`).
+    """
+    current = {
+        "results": RESULTS,
+        "trace_md": TRACE_MD,
+        "capture_report": CAPTURE_REPORT,
+        "reconcile": EVIDENCE / HISTORIC_RECONCILE.name,
+        "journal": None,
+        "lake": LAKE,
+    }
+    if bundle is None:
+        return RunPaths(None, extra=None, **current)
+
+    def pick(name: str) -> Any:
+        value = getattr(bundle, name)
+        return current[name] if value is not None and value == HISTORIC[name] else value
+
+    return RunPaths(
+        bundle.run_id,
+        results=pick("results"),
+        trace_md=pick("trace_md"),
+        capture_report=pick("capture_report"),
+        reconcile=pick("reconcile"),
+        lake=pick("lake"),
+        extra=bundle.extra,
+        journal=pick("journal"),
+    )
 
 
 # ---------------------------------------------------------------------------------------------
@@ -181,12 +333,136 @@ def rel(path: Path) -> str:
 
 
 def load_json(path: Path) -> dict[str, Any]:
-    return json.loads(_require(path).read_text(encoding="utf-8"))
+    try:
+        return json.loads(_require(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise InvalidSource(f"{rel(path)}: JSON inválido (línea {exc.lineno})") from None
 
 
-def load_csv(name: str) -> pd.DataFrame:
-    """Un CSV de `results/` tal cual lo escribió Spark (sin recalcular nada)."""
-    return pd.read_csv(_require(RESULTS / name))
+# Campos anidados de los JSON de `results/` que leen las vistas (ruta con puntos → tipo), y solo
+# esos. Lo aplica la revisión previa; las vistas siguen leyendo cada campo en su panel, así que un
+# campo roto tumba solo el panel que lo usa.
+INT, NUMBER, TEXT, MAPPING = "entero", "número", "texto", "objeto"
+JSON_CONTRACT: dict[str, dict[str, str]] = {
+    "analytics_meta.json": {
+        "bar_seconds": INT,          # Q1 (nota anualizada) y Q5 (regímenes)
+        "q3.window_rows": INT, "q3.min_obs": INT, "q3.threshold": NUMBER,
+        "q5.fast": INT, "q5.slow": INT,
+    },
+    "etl_summary.json": {
+        "generated_at": TEXT, "ingest_run_id": TEXT, "spark_version": TEXT, "scc_version": TEXT,
+        "bar_seconds": INT, "rows_by_ingest_run_in_source": MAPPING,
+        "event_time_window_utc.min": TEXT, "event_time_window_utc.max": TEXT,
+        "counts.bronze_all_runs": INT, "counts.bronze": INT, "counts.silver": INT,
+        "counts.quarantine": INT, "counts.duplicates_removed": INT,
+        "counts.gold_bars": INT, "counts.gold_empty_bars": INT,
+        "counts.quality_flags": MAPPING, "counts.silver_by_product": MAPPING,
+    },
+}  # fmt: skip
+
+
+def _has_type(value: Any, kind: str) -> bool:
+    if isinstance(value, bool):  # en Python un bool es un int: nunca vale como cifra
+        return False
+    return {
+        INT: isinstance(value, int),
+        NUMBER: isinstance(value, int | float),
+        TEXT: isinstance(value, str) and bool(value),
+        MAPPING: isinstance(value, dict),
+    }[kind]
+
+
+def check_json(name: str, doc: dict[str, Any], label: str | None = None) -> dict[str, Any]:
+    """`doc` si trae cada campo de `JSON_CONTRACT[name]` con su tipo; si no, `InvalidSource`."""
+    problems = []
+    for path, kind in JSON_CONTRACT[name].items():
+        value: Any = doc
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        if value is None:
+            problems.append(f"falta {path}")
+        elif not _has_type(value, kind):
+            problems.append(f"{path} = {value!r} no es {kind}")
+    if problems:
+        raise InvalidSource(f"{label or 'results/' + name}: {'; '.join(problems)}")
+    return doc
+
+
+def load_checked_json(name: str, bundle: Any = None) -> dict[str, Any]:
+    """Un JSON de los resultados de la corrida validado contra su contrato (revisión previa)."""
+    path = resolve(bundle).results / name
+    return check_json(name, load_json(path), None if bundle is None else rel(path))
+
+
+def result_json(name: str, bundle: Any = None) -> dict[str, Any]:
+    """Un JSON de los resultados de la corrida, sin validar (p. ej. `analytics_meta.json`)."""
+    return load_json(resolve(bundle).results / name)
+
+
+# Contrato de cada resultado: columnas que el tablero lee y si un archivo sin filas es un
+# resultado válido. Lo comparten las vistas y la revisión previa (`preflight`): un CSV que se lee
+# pero no trae lo que la vista necesita es evidencia inválida, no un panel vacío.
+CSV_CONTRACT: dict[str, tuple[tuple[str, ...], bool]] = {
+    "bars_10s.csv": (
+        ("product_id", "bar_start", "open", "high_sampled", "low_sampled", "close", "n_ticks",
+         "first_trade_id", "last_trade_id", "coverage", "mean_rel_spread_bps", "log_return"),
+        False,
+    ),
+    "q1_volatility.csv": (
+        ("product_id", "n_returns", "std_10s", "annualized_illustrative"), False
+    ),
+    "q2_correlation.csv": (("product_id", *PRODUCTS), False),
+    "q2_pair_n.csv": (("product_id", *PRODUCTS), False),
+    "q3_abrupt_by_product.csv": (("product_id", "n_scored", "n_abs_z_gt_3", "max_abs_z"), False),
+    # Los |z| más altos; sin filas solo si no hubo retornos evaluados. No es una lista de alertas.
+    # Que no esté vacío cuando sí hubo evaluados lo comprueba la revisión previa (preflight).
+    "q3_abrupt_moves.csv": (("product_id", "bar_start", "z"), True),
+    "q3_zscore_series.csv": (("product_id", "bar_start", "log_return", "z"), False),
+    "q4_spread_vs_vol.csv": (("product_id", "n_quotes", "median_bps", "p95_bps", "std_10s"), False),
+    "q5_crossovers.csv": (
+        ("product_id", "n_bars", "n_regime_bars", "sma_crossovers", "sma_up", "sma_down",
+         "ema_crossovers", "bull_bars", "bear_bars"),
+        False,
+    ),
+    "q5_ma_series.csv": (
+        ("product_id", "bar_start", "close", "sma_fast", "sma_slow", "regime_sma"),
+        False,
+    ),
+}  # fmt: skip
+
+
+def load_csv(name: str, bundle: Any = None) -> pd.DataFrame:
+    """Un CSV de `results/` tal cual lo escribió Spark (sin recalcular nada), validado contra su contrato."""
+    path = _require(resolve(bundle).results / name)
+    try:
+        frame = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        raise InvalidSource(f"{rel(path)} está vacío (ni siquiera encabezado)") from None
+    columns, may_be_empty = CSV_CONTRACT.get(name, ((), True))
+    missing = [c for c in columns if c not in frame.columns]
+    if missing:
+        raise InvalidSource(f"{rel(path)}: faltan columnas {', '.join(missing)}")
+    if frame.empty and not may_be_empty and not _empty_is_a_result(name, path.parent):
+        raise InvalidSource(f"{rel(path)}: sin filas")
+    return frame
+
+
+def nothing_scored(results: Path) -> bool:
+    """¿Q3 no evaluó ningún retorno? (la serie de z tiene filas y ninguna trae z).
+
+    Pasa en una captura corta (2 min = 12 barras, menos que el mínimo de retornos previos): Spark
+    deja `q3_abrupt_by_product.csv` solo con encabezado. Eso es un resultado («insuficiente»), no
+    un archivo roto; con algún z en la serie, el mismo archivo vacío sí es inválido.
+    """
+    try:
+        z = pd.read_csv(results / "q3_zscore_series.csv", usecols=["z"])
+    except (OSError, ValueError):
+        return False
+    return not z.empty and not z["z"].notna().any()
+
+
+def _empty_is_a_result(name: str, results: Path) -> bool:
+    return name == "q3_abrupt_by_product.csv" and nothing_scored(results)
 
 
 def _utc_column(frame: pd.DataFrame, column: str) -> pd.DataFrame:
@@ -194,15 +470,15 @@ def _utc_column(frame: pd.DataFrame, column: str) -> pd.DataFrame:
     return frame
 
 
-def load_bars() -> pd.DataFrame:
+def load_bars(bundle: Any = None) -> pd.DataFrame:
     """Barras gold de 10 s (`results/bars_10s.csv`). Las vacías conservan `close` nulo."""
-    return _utc_column(load_csv("bars_10s.csv"), "bar_start").sort_values(
+    return _utc_column(load_csv("bars_10s.csv", bundle), "bar_start").sort_values(
         ["product_id", "bar_start"]
     )
 
 
-def load_series(name: str) -> pd.DataFrame:
-    return _utc_column(load_csv(name), "bar_start")
+def load_series(name: str, bundle: Any = None) -> pd.DataFrame:
+    return _utc_column(load_csv(name, bundle), "bar_start")
 
 
 @dataclass(frozen=True)
@@ -216,6 +492,7 @@ class Capture:
     events_per_second: float
     by_product: dict[str, int]
     trade_id_range: dict[str, tuple[int, int]]
+    gaps_by_product: dict[str, int]
     gaps: int
     duplicates: int
     reconnects: int
@@ -225,10 +502,53 @@ class Capture:
     pending_for_replay: int
 
 
-def load_capture() -> Capture:
-    """Resumen de la captura real de 12 min (colector + ETL), desde la evidencia versionada."""
-    report = load_json(CAPTURE_REPORT)
-    etl = load_json(RESULTS / "etl_summary.json")
+def load_capture(bundle: Any = None) -> Capture:
+    """Resumen de una captura real (colector + ETL), desde su evidencia versionada.
+
+    La duración y la ventana salen de los datos (reporte del colector y ventana de eventos del
+    ETL), nunca de un literal: sirve igual para la captura de 12 min que para una de 1 h.
+    """
+    paths = resolve(bundle)
+    report = load_json(paths.capture_report)
+    etl = load_json(paths.results / "etl_summary.json")
+    # El resumen junta dos fuentes: solo tiene sentido si ambas hablan de la misma corrida.
+    if report.get("run_id") != etl.get("ingest_run_id"):
+        raise InvalidSource(
+            f"{rel(paths.capture_report)} es de {report.get('run_id')!r} pero etl_summary.json "
+            f"analizó {etl.get('ingest_run_id')!r}"
+        )
+    if paths.run_id is not None and report.get("run_id") != paths.run_id:
+        raise InvalidSource(
+            f"{rel(paths.capture_report)} es de {report.get('run_id')!r}, no de {paths.run_id}"
+        )
+    try:
+        return _capture(report, etl)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise InvalidSource(
+            f"{rel(paths.capture_report)} o etl_summary.json sin la forma esperada: {exc!r}"
+        ) from None
+
+
+def load_run_reconcile(bundle: Any = None) -> dict[str, Any]:
+    """Reconciliación diario contra Cassandra de la captura de la corrida (no la del experimento).
+
+    Para la corrida original es `evidence/reconcile_capture.json` (después del replay); para una
+    corrida nueva, `runs/<id>/reconcile.json`.
+    """
+    path = resolve(bundle).reconcile
+    doc = load_json(path)
+    try:
+        return {
+            "matches": doc["matches"] is True,
+            "missing": int(doc["missing"]),
+            "found_in_cassandra": int(doc["found_in_cassandra"]),
+            "source": rel(path),
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        raise InvalidSource(f"{rel(path)}: estructura inválida ({type(exc).__name__})") from None
+
+
+def _capture(report: dict, etl: dict) -> Capture:
     window = etl["event_time_window_utc"]
     continuity = report["stream"]["continuity_by_product"]
     ingestion = report["ingestion"]
@@ -244,6 +564,7 @@ def load_capture() -> Capture:
         trade_id_range={
             p: (c["first_trade_id"], c["last_trade_id"]) for p, c in continuity.items()
         },
+        gaps_by_product={p: c["gaps"] for p, c in continuity.items()},
         gaps=sum(c["gaps"] for c in continuity.values()),
         duplicates=sum(c["duplicates"] for c in continuity.values()),
         reconnects=report["connection"]["reconnects"],
@@ -255,7 +576,7 @@ def load_capture() -> Capture:
 
 
 def market_summary(bars: pd.DataFrame) -> pd.DataFrame:
-    """Por activo: último cierre, cambio en la ventana, spread mediano por barra y n de ticks.
+    """Por activo: primer y último cierre, cambio en la ventana, tramo cubierto y n de ticks.
 
     Es lectura directa de las barras gold: primer y último `close` no nulo, sin rellenar.
     """
@@ -270,6 +591,7 @@ def market_summary(bars: pd.DataFrame) -> pd.DataFrame:
                 "product_id": product,
                 "last_close": float(last["close"]),
                 "last_bar": last["bar_start"],
+                "first_bar": first["bar_start"],
                 "first_close": float(first["close"]),
                 "change_pct": (float(last["close"]) / float(first["close"]) - 1) * 100,
                 "n_ticks": int(sub["n_ticks"].sum()),
@@ -277,6 +599,41 @@ def market_summary(bars: pd.DataFrame) -> pd.DataFrame:
             }
         )
     return pd.DataFrame(rows)
+
+
+def indexed_bps(bars: pd.DataFrame) -> pd.DataFrame:
+    """Cambio de cada cierre frente al primer cierre no nulo de su activo, en puntos base.
+
+    Pone a los cinco activos en una misma base (0 = su primer cierre de la captura) para poder
+    compararlos en un solo eje. Una barra vacía queda vacía: no se rellena ni se interpola.
+    """
+    parts = []
+    for product in PRODUCTS:
+        sub = bars[bars["product_id"] == product][["bar_start", "close"]].copy()
+        closes = sub["close"].dropna()
+        if closes.empty:
+            continue
+        sub["bps"] = (sub["close"].astype(float) / float(closes.iloc[0]) - 1) * 1e4
+        sub["product_id"] = product
+        parts.append(sub[["product_id", "bar_start", "bps"]])
+    if not parts:
+        return pd.DataFrame(columns=["product_id", "bar_start", "bps"])
+    return pd.concat(parts, ignore_index=True)
+
+
+def ticks_per_bar(bars: pd.DataFrame) -> pd.DataFrame:
+    """Ticks por barra de 10 s (filas = `bar_start`, columnas = activo), por hora del evento.
+
+    Una barra sin ticks conserva el nulo que trae gold: es «sin dato», no un cero dibujado.
+    """
+    table = bars.pivot_table(
+        index="bar_start", columns="product_id", values="n_ticks", aggfunc="sum", dropna=False
+    )
+    # pivot_table suma nulos como 0: se restituye el nulo donde gold no tenía ticks.
+    empty = bars[bars["n_ticks"].isna()]
+    for _, row in empty.iterrows():
+        table.loc[row["bar_start"], row["product_id"]] = float("nan")
+    return table.reindex(columns=[p for p in PRODUCTS if p in table.columns]).sort_index()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -417,34 +774,58 @@ def _derive_node_states(steps: list[FaultStep]) -> None:
         step.node_state = dict(state)
 
 
+def validate_experiment(exp: FaultExperiment) -> FaultExperiment:
+    """Lo mínimo que la vista y el guion afirman de un experimento: falla, regreso y contadores."""
+    problems = []
+    if not exp.steps:
+        problems.append("sin pasos reconocibles")
+    else:
+        for kind, text in (("stop", "docker stop"), ("start", "docker start")):
+            if not any(s.kind == kind and s.at for s in exp.steps):
+                problems.append(f"sin paso «{text}» con marca de tiempo")
+        if not any(s.counters for s in exp.steps):
+            problems.append("sin contadores del colector")
+    if problems:
+        raise InvalidSource(f"{exp.source}: {'; '.join(problems)}")
+    return exp
+
+
 def load_experiments() -> dict[str, FaultExperiment]:
     return {
-        "Experimento 1 · un nodo caído": parse_fault_log(EVIDENCE / "cassandra_node_down.txt"),
-        "Experimento 2 · dos nodos caídos": parse_fault_log(
-            EVIDENCE / "cassandra_two_nodes_down.txt"
+        "Experimento 1 · un nodo caído": validate_experiment(
+            parse_fault_log(EVIDENCE / "cassandra_node_down.txt")
+        ),
+        "Experimento 2 · dos nodos caídos": validate_experiment(
+            parse_fault_log(EVIDENCE / "cassandra_two_nodes_down.txt")
         ),
     }
 
 
 def load_reconcile() -> pd.DataFrame:
     """Diario vs Cassandra por producto, antes y después del replay (evidencia de `cb reconcile`)."""
-    before = load_json(EVIDENCE / "reconcile_capture_before_replay.json")
-    after = load_json(EVIDENCE / "reconcile_capture.json")
+    paths = (EVIDENCE / "reconcile_capture_before_replay.json", EVIDENCE / "reconcile_capture.json")
+    before, after = (load_json(p) for p in paths)
     rows = []
-    for product in PRODUCTS:
-        b, a = before["by_product"].get(product), after["by_product"].get(product)
-        if not b or not a:
-            continue
-        rows.append(
-            {
-                "product_id": product,
-                "journal": b["journal"],
-                "cassandra_before": b["cassandra"],
-                "missing_before": b["journal"] - b["cassandra"],
-                "cassandra_after": a["cassandra"],
-                "missing_after": a["journal"] - a["cassandra"],
-            }
-        )
+    try:
+        for product in PRODUCTS:
+            b, a = before["by_product"].get(product), after["by_product"].get(product)
+            if not b or not a:
+                continue
+            rows.append(
+                {
+                    "product_id": product,
+                    "journal": int(b["journal"]),
+                    "cassandra_before": int(b["cassandra"]),
+                    "missing_before": int(b["journal"]) - int(b["cassandra"]),
+                    "cassandra_after": int(a["cassandra"]),
+                    "missing_after": int(a["journal"]) - int(a["cassandra"]),
+                }
+            )
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        names = " / ".join(rel(p) for p in paths)
+        raise InvalidSource(f"{names}: estructura inválida ({type(exc).__name__}: {exc})") from None
+    if not rows:
+        raise InvalidSource(f"{rel(paths[0])}: ningún producto con diario y Cassandra")
     return pd.DataFrame(rows)
 
 
@@ -465,8 +846,17 @@ class TraceSection:
     table: dict[str, str] = field(default_factory=dict)
 
 
-def parse_trace_md(path: Path = TRACE_MD) -> dict[int, TraceSection]:
-    """Secciones de `docs/TRACE.md`: texto, bloque JSON y tabla `columna | valor`, sin reinterpretar."""
+def parse_trace_md(path: Path | None = None, *, bundle: Any = None) -> dict[int, TraceSection]:
+    """Secciones de `docs/TRACE.md`: texto, bloque JSON y tabla `columna | valor`, sin reinterpretar.
+
+    Con `bundle`, la traza de esa corrida; una corrida sin traza es `SourceMissing` (nunca cae a la
+    traza histórica, que es de otra corrida).
+    """
+    if path is None and bundle is not None:
+        path = resolve(bundle).trace_md
+        if path is None:
+            raise SourceMissing(f"La corrida {bundle.run_id} no tiene traza verificada (TRACE.md)")
+    path = TRACE_MD if path is None else path  # se resuelve al llamar (las pruebas lo sustituyen)
     sections: dict[int, TraceSection] = {}
     current: TraceSection | None = None
     in_code = False
@@ -530,9 +920,13 @@ class TraceStage:
     note: str = ""
 
 
-def journal_dir() -> Path:
-    """Directorio del diario de la captura, según la evidencia de reconcile."""
-    return ROOT / load_json(EVIDENCE / "reconcile_capture.json")["journal_dir"]
+def journal_dir(bundle: Any = None) -> Path:
+    """Directorio del diario de la captura: el del manifiesto o, en la corrida histórica, el que
+    declara la evidencia de reconcile."""
+    paths = resolve(bundle)
+    if paths.journal is not None:
+        return paths.journal
+    return ROOT / load_json(paths.reconcile)["journal_dir"]
 
 
 @dataclass(frozen=True)
@@ -544,44 +938,129 @@ class JournalHit:
     raw: str
 
 
-def build_journal_index(directory: Path) -> dict[tuple[str, int], JournalHit]:
-    """Índice `(product_id, trade_id)` → línea del diario. Se arma una vez (≈16 k entradas).
+# El diario guarda el mensaje de Coinbase como texto JSON dentro de `raw`, así que en la línea sus
+# comillas van escapadas (`\"`). Basta mirar los bytes para saber si es un ticker y cuál es su
+# identidad; el JSON completo se lee solo de la línea que se consulta.
+_J_TICKER = re.compile(rb'\\"type\\"\s*:\s*\\"ticker\\"')
+_J_PRODUCT = re.compile(rb'\\"product_id\\"\s*:\s*\\"([^"\\]+)\\"')
+_J_TRADE = re.compile(rb'\\"trade_id\\"\s*:\s*(?:\\")?(\d+)')
+# Inicio de cada línea que escribe `coinbase_pipeline.journal.Journal.append` (las claves van en
+# orden fijo: received_at, connection, raw).
+_J_ENVELOPE = b'{"received_at"'
+# Fin de una línea de ticker completa: el `}` del mensaje, la comilla que cierra `raw` y el `}` del
+# sobre. Dentro de `raw` toda comilla va escapada, así que un prefijo roto no puede terminar así.
+_J_END = b'}"}\n'
+
+
+def _parse_journal_line(line: bytes | str) -> tuple[tuple[str, int], dict[str, Any]] | None:
+    """(identidad, registro) de una línea del diario si es un ticker con trade_id; si no, None."""
+    try:
+        record = json.loads(line)
+        message = json.loads(record["raw"])
+    except (ValueError, KeyError, TypeError):
+        return None  # línea parcial o corrupta: el diario la tolera, el índice también
+    if not isinstance(message, dict) or message.get("type") != "ticker":
+        return None
+    if "trade_id" not in message:
+        return None
+    try:
+        return (message.get("product_id"), int(message["trade_id"])), record
+    except (TypeError, ValueError):
+        return None
+
+
+class JournalIndex(Mapping):
+    """Índice `(product_id, trade_id)` → línea del diario, guardando solo (archivo, offset, línea).
+
+    Con ~180 k tickers, decodificar dos veces el JSON de cada línea tardaba 16 s; aquí se recorren
+    los bytes con tres expresiones regulares y el JSON se lee solo al consultar (`__getitem__`),
+    verificando que la línea sea de verdad ese ticker. Si un ticker se repitió (reconexión), queda
+    la primera aparición VÁLIDA, como antes.
+
+    El atajo de bytes solo se usa en líneas con la forma de UN sobre del diario completo (empiezan
+    con `{"received_at"`, terminan con `}"}` y salto, y tienen una sola clave `received_at` y una
+    sola `raw`; dentro de `raw` las comillas van escapadas, así que no cuentan). Un colector que muere a media línea y otro que
+    sigue escribiendo en la misma carpeta dejan un prefijo roto pegado a un registro completo: esa
+    línea no es JSON válido y el constructor anterior la descartaba entera. Con el atajo, las
+    expresiones regulares tomarían la identidad del prefijo (o del registro pegado) y bloquearían
+    una copia válida posterior, o dejarían una clave que `__getitem__` no puede resolver. Por eso
+    esas líneas pasan por la lectura completa, que las descarta igual que antes.
+    """
+
+    def __init__(self, files: list[Path]) -> None:
+        self._files = files
+        self._where: dict[tuple[str, int], tuple[int, int, int]] = {}
+        for number, path in enumerate(files):
+            self._scan(number, path)
+
+    def _scan(self, file_no: int, path: Path) -> None:
+        where = self._where
+        offset = 0
+        with path.open("rb") as fh:
+            for line_no, line in enumerate(fh, start=1):
+                start, offset = offset, offset + len(line)
+                if b"ticker" not in line:
+                    continue
+                key = None
+                if (
+                    line.endswith(_J_END)
+                    and line.startswith(_J_ENVELOPE)
+                    and line.count(b'"received_at"') == 1
+                    and line.count(b'"raw"') == 1
+                    and _J_TICKER.search(line)
+                ):
+                    product, trade = _J_PRODUCT.search(line), _J_TRADE.search(line)
+                    if product and trade:
+                        key = (product.group(1).decode("utf-8"), int(trade.group(1)))
+                if key is None:  # forma inesperada o última línea sin salto: lectura completa
+                    parsed = _parse_journal_line(line)
+                    if parsed is None:
+                        continue
+                    key = parsed[0]
+                if key not in where:
+                    where[key] = (file_no, start, line_no)
+
+    def __getitem__(self, key: tuple[str, int]) -> JournalHit:
+        file_no, offset, line_no = self._where[key]
+        path = self._files[file_no]
+        with path.open("rb") as fh:
+            fh.seek(offset)
+            parsed = _parse_journal_line(fh.readline())
+        if parsed is None or parsed[0] != key:
+            raise KeyError(key)  # el archivo cambió o la línea no era ese ticker: no se inventa
+        record = parsed[1]
+        return JournalHit(
+            rel(path), line_no, record.get("received_at", ""), record.get("connection", 0),
+            record["raw"],
+        )  # fmt: skip
+
+    def __iter__(self):
+        return iter(self._where)
+
+    def __len__(self) -> int:
+        return len(self._where)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._where
+
+
+def build_journal_index(directory: Path) -> JournalIndex:
+    """Índice `(product_id, trade_id)` → línea del diario (ver `JournalIndex`).
 
     Solo mira el `type` y la identidad del ticker; la validación completa ya la hizo el colector.
-    Si un ticker se repitió (reconexión), queda la primera aparición.
+    Medido en un diario sintético de 180 000 tickers (2 archivos, 102 MB): ver
+    `tests/dashboard/test_runs.py::test_journal_index_scales`.
     """
     if not directory.is_dir():
         raise SourceMissing(f"No existe {rel(directory)} (data/ no se versiona)")
-    index: dict[tuple[str, int], JournalHit] = {}
-    for path in sorted(directory.glob("*.ndjson")):
-        with path.open(encoding="utf-8") as fh:
-            for number, line in enumerate(fh, start=1):
-                try:
-                    record = json.loads(line)
-                    message = json.loads(record["raw"])
-                except (ValueError, KeyError, TypeError):
-                    continue  # línea parcial o corrupta: el diario la tolera, el índice también
-                if message.get("type") != "ticker" or "trade_id" not in message:
-                    continue
-                key = (message.get("product_id"), int(message["trade_id"]))
-                index.setdefault(
-                    key,
-                    JournalHit(
-                        rel(path),
-                        number,
-                        record.get("received_at", ""),
-                        record.get("connection", 0),
-                        record["raw"],
-                    ),
-                )
-    return index
+    return JournalIndex(sorted(directory.glob("*.ndjson")))
 
 
-def read_silver(product: str, trade_id: int, lake: Path = LAKE) -> dict[str, Any] | None:
+def read_silver(product: str, trade_id: int, lake: Path | None = None) -> dict[str, Any] | None:
     """Fila silver del evento (Parquet particionado por producto). None si no está."""
     import pyarrow.dataset as ds  # viene con Streamlit; solo hace falta si existe el lago
 
-    base = lake / "silver" / "ticks"
+    base = (LAKE if lake is None else lake) / "silver" / "ticks"  # se resuelve al llamar
     if not base.is_dir():
         raise SourceMissing(f"No existe {rel(base)} (data/ no se versiona)")
     dataset = ds.dataset(base, format="parquet", partitioning="hive")
@@ -598,6 +1077,18 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
+# Un received_at anterior al `time` del evento no es una medición: es el reloj del host desfasado
+# respecto al de Coinbase (en WSL2 el reloj de pared salta, LESSONS L15).
+NEGATIVE_LATENCY = "no fiable: received_at anterior al time del evento (reloj del host, L15)"
+
+
+def _latency_text(latency_ms: float | None) -> float | str | None:
+    """Latencia de recepción en ms (1 decimal), o el aviso si sale negativa; nunca un negativo."""
+    if latency_ms is None:
+        return None
+    return NEGATIVE_LATENCY if latency_ms < 0 else round(latency_ms, 1)
+
+
 def trace_event(
     product: str,
     trade_id: int,
@@ -611,13 +1102,24 @@ def trace_event(
     journal_error: str | None = None,
     cassandra_row: dict[str, Any] | None = None,
     cassandra_error: str | None = None,
-    silver_reader=read_silver,
+    silver_reader=None,
+    bundle: Any = None,
 ) -> list[TraceStage]:
     """Recorre las capas con lo que haya disponible. Cada etapa dice de dónde sale o por qué falta.
 
-    Gold y métricas salen de `results/` (versionado) y funcionan siempre. Las fórmulas de la
-    contribución a Q1 son las mismas de `spark_jobs/trace.py`.
+    Gold y métricas salen de los resultados de la corrida (versionados) y funcionan siempre. Las
+    fórmulas de la contribución a Q1 son las mismas de `spark_jobs/trace.py`. `bundle` fija el lago
+    y las rutas que se citan; None = las rutas históricas.
     """
+    paths = resolve(bundle)
+    if silver_reader is None:
+
+        def silver_reader(product: str, trade_id: int) -> dict[str, Any] | None:
+            return read_silver(product, trade_id, paths.lake)
+
+    res = rel(paths.results)
+    silver_src = f"{rel(paths.lake)}/silver"
+    journal_src = rel(paths.journal) if paths.journal is not None else "data/journal"
     low, high = capture.trade_id_range.get(product, (None, None))
     if low is None or not (low <= trade_id <= high):
         raise SourceMissing(
@@ -644,14 +1146,14 @@ def trace_event(
                 {
                     "received_at": hit.received_at,
                     "connection": hit.connection,
-                    "latencia_recepcion_ms": None if latency_ms is None else round(latency_ms, 1),
+                    "latencia_recepcion_ms": _latency_text(latency_ms),
                 },
                 raw=hit.raw,
             )
         )
     else:
         reason = journal_error or "el evento no aparece en el diario"
-        stages.append(TraceStage("journal", "Diario durable", False, "data/journal", note=reason))
+        stages.append(TraceStage("journal", "Diario durable", False, journal_src, note=reason))
 
     # 2. Cassandra (lectura puntual con la clave primaria completa)
     if cassandra_row:
@@ -686,7 +1188,7 @@ def trace_event(
         silver = silver_reader(product, trade_id)
         if silver is None:
             stages.append(
-                TraceStage("silver", "Silver", False, "data/lake/silver", note="evento no hallado")
+                TraceStage("silver", "Silver", False, silver_src, note="evento no hallado")
             )
         else:
             keep = (
@@ -699,12 +1201,12 @@ def trace_event(
                     "silver",
                     "Silver",
                     True,
-                    "data/lake/silver/ticks (Parquet)",
+                    f"{silver_src}/ticks (Parquet)",
                     {k: _fmt(silver[k]) for k in keep if k in silver},
                 )
             )
     except SourceMissing as exc:
-        stages.append(TraceStage("silver", "Silver", False, "data/lake/silver", note=str(exc)))
+        stages.append(TraceStage("silver", "Silver", False, silver_src, note=str(exc)))
 
     # 4. Gold: la barra cuyo rango de trade_id contiene al evento
     prod_bars = bars[bars["product_id"] == product]
@@ -713,7 +1215,7 @@ def trace_event(
     ]
     if bar.empty:
         stages.append(
-            TraceStage("gold", "Gold · barra 10 s", False, "results/bars_10s.csv", note="sin barra")
+            TraceStage("gold", "Gold · barra 10 s", False, f"{res}/bars_10s.csv", note="sin barra")
         )
         return stages
     b = bar.iloc[0]
@@ -723,7 +1225,7 @@ def trace_event(
             "gold",
             "Gold · barra 10 s",
             True,
-            "results/bars_10s.csv",
+            f"{res}/bars_10s.csv",
             {
                 "bar_start": b["bar_start"].isoformat(),
                 "open": b["open"],
@@ -774,7 +1276,7 @@ def trace_event(
             "metrics",
             "Métricas Q1 · Q3 · Q5",
             bool(metrics),
-            "results/q1_volatility.csv · q3_zscore_series.csv · q5_ma_series.csv",
+            f"{res}/q1_volatility.csv · q3_zscore_series.csv · q5_ma_series.csv",
             metrics,
             note=(
                 ""
@@ -785,45 +1287,6 @@ def trace_event(
         )
     )
     return stages
-
-
-# ---------------------------------------------------------------------------------------------
-# Fuentes en vivo (solo lectura)
-# ---------------------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class NodeProbe:
-    name: str
-    host: str
-    port: int
-    reachable: bool
-    latency_ms: float | None
-
-
-def probe_nodes(timeout: float = 0.5) -> list[NodeProbe]:
-    """¿Acepta conexiones el puerto CQL de cada nodo? Sin credenciales, sin Docker.
-
-    Es la señal más barata y honesta disponible: un puerto abierto no garantiza que el nodo esté
-    `UN` en el anillo, y así se rotula en la interfaz.
-    """
-    import time
-
-    try:
-        targets = config.hosts()
-    except ValueError:  # CB_CASSANDRA_HOSTS mal formado: se trata como inalcanzable
-        return [NodeProbe(name, "?", 0, False, None) for name in NODES]
-    out = []
-    for name, (host, port) in zip(NODES, targets, strict=False):
-        started = time.perf_counter()
-        try:
-            with socket.create_connection((host, port), timeout=timeout):
-                out.append(
-                    NodeProbe(name, host, port, True, (time.perf_counter() - started) * 1000)
-                )
-        except OSError:
-            out.append(NodeProbe(name, host, port, False, None))
-    return out
 
 
 def describe_error(exc: BaseException) -> str:
@@ -842,217 +1305,78 @@ def describe_error(exc: BaseException) -> str:
     return known.get(name, f"error del cliente ({name})")
 
 
-class LiveClient:
-    """Sesiones de solo lectura reutilizables (una por rol). Nunca usa `cb_admin`."""
-
-    ROLES = ("monitor", "analytics")
-
-    def __init__(self, timeout: float = 4.0) -> None:
-        self.timeout = timeout
-        self._clusters: dict[str, Any] = {}
-        self._sessions: dict[str, Any] = {}
-        self._statements: dict[tuple[int, str], Any] = {}
-        config.load_dotenv(ROOT / ".env")
-
-    def session(self, role: str):
-        if role not in self.ROLES:
-            raise ValueError(f"rol no permitido en el dashboard: {role}")
-        if role not in self._sessions:
-            try:
-                user, password = config.credentials(role)
-            except SystemExit as exc:  # config.credentials avisa con SystemExit
-                raise SourceMissing(str(exc)) from None
-            cluster, session = self._connect(user, password)
-            self._clusters[role], self._sessions[role] = cluster, session
-        return self._sessions[role]
-
-    def _connect(self, user: str, password: str):
-        """Como `store.connect`, pero pensado para lecturas de un tablero, no para ingesta.
-
-        Sin token-aware y con ejecución especulativa: si una réplica tarda >300 ms (p. ej. un
-        nodo recién reiniciado que acepta TCP pero no responde), la misma lectura idempotente se
-        envía al siguiente nodo en lugar de esperar al timeout. La consistencia no cambia.
-        """
-        from cassandra import ConsistencyLevel
-        from cassandra.auth import PlainTextAuthProvider
-        from cassandra.cluster import EXEC_PROFILE_DEFAULT, Cluster, ExecutionProfile
-        from cassandra.connection import DefaultEndPoint
-        from cassandra.policies import ConstantSpeculativeExecutionPolicy, DCAwareRoundRobinPolicy
-
-        profile = ExecutionProfile(
-            load_balancing_policy=DCAwareRoundRobinPolicy(local_dc="dc1"),
-            speculative_execution_policy=ConstantSpeculativeExecutionPolicy(0.3, 2),
-            consistency_level=ConsistencyLevel.LOCAL_QUORUM,
-            request_timeout=self.timeout,
-        )
-        cluster = Cluster(
-            contact_points=[DefaultEndPoint(h, p) for h, p in config.hosts()],
-            auth_provider=PlainTextAuthProvider(user, password),
-            execution_profiles={EXEC_PROFILE_DEFAULT: profile},
-            # Abrir conexión con un nodo sano tarda <0.5 s; esperar más solo retrasa la
-            # primera carga cuando un nodo acepta TCP pero no completa el saludo CQL.
-            connect_timeout=2.0,
-            protocol_version=5,
-        )
-        return cluster, cluster.connect()
-
-    def _prepared(self, session, cql: str):
-        """Sentencia preparada una vez por sesión y marcada idempotente (solo SELECT)."""
-        key = (id(session), cql)
-        if key not in self._statements:
-            statement = session.prepare(cql)
-            statement.is_idempotent = True  # habilita la ejecución especulativa
-            self._statements[key] = statement
-        return self._statements[key]
-
-    def reset(self, role: str | None = None) -> None:
-        for name in [role] if role else list(self._clusters):
-            cluster = self._clusters.pop(name, None)
-            session = self._sessions.pop(name, None)
-            self._statements = {k: v for k, v in self._statements.items() if k[0] != id(session)}
-            if cluster is not None:
-                with contextlib.suppress(Exception):  # cerrar una sesión rota no debe fallar
-                    cluster.shutdown()
-
-    # Errores de conexión: la sesión se descarta. Un timeout aislado no la invalida (otras vistas
-    # la están usando en paralelo) y merece un reintento: con el host local cargado, el driver ha
-    # agotado 3 s esporádicamente aunque el nodo responda en milisegundos.
-    _RESET_ON = frozenset({"NoHostAvailable", "AuthenticationFailed", "ConnectionShutdown"})
-    _RETRY_ON = frozenset({"OperationTimedOut", "ReadTimeout"})
-
-    def _run(self, role: str, fn, attempts: int = 2):
-        for attempt in range(attempts):
-            try:
-                return fn(self.session(role))
-            except SourceMissing:
-                raise
-            except Exception as exc:
-                name = type(exc).__name__
-                # El detalle va al registro del servidor (terminal local), nunca a la interfaz.
-                log.warning(
-                    "lectura en vivo como cb_%s falló (intento %d): %r", role, attempt + 1, exc
-                )
-                if name in self._RESET_ON:
-                    self.reset(role)
-                if name not in self._RETRY_ON or attempt + 1 == attempts:
-                    raise SourceMissing(describe_error(exc)) from None
-        raise AssertionError("inalcanzable")
-
-    def status(self) -> dict[str, Any]:
-        """Estado del colector y del clúster, como `cb_monitor`."""
-
-        def read(session) -> dict[str, Any]:
-            rows = [
-                r._asdict()
-                for r in session.execute(
-                    self._prepared(session, "SELECT * FROM crypto.collector_status")
-                )
-            ]
-            local = session.execute(
-                self._prepared(
-                    session, "SELECT release_version, data_center, cluster_name FROM system.local"
-                )
-            ).one()
-            peers = list(
-                session.execute(self._prepared(session, "SELECT peer FROM system.peers_v2"))
-            )
-            pools = session.get_pool_state()
-            hosts = [
-                (str(h.endpoint), bool(h.is_up), int((pools.get(h) or {}).get("open_count", 0)))
-                for h in session.cluster.metadata.all_hosts()
-            ]
-            return {
-                "collectors": rows,
-                "release_version": local.release_version,
-                "data_center": local.data_center,
-                "cluster_name": local.cluster_name,
-                "peers": len(peers),
-                "driver_hosts": hosts,
-            }
-
-        return self._run("monitor", read)
-
-    def latest(self) -> dict[str, dict[str, Any] | None]:
-        """Último tick por producto con ≤2 lecturas puntuales (el patrón de `store.latest_price`).
-
-        Misma consulta que `cb latest`; se prepara aquí para marcarla idempotente.
-        """
-        cql = (
-            "SELECT product_id, event_time, trade_id, price, best_bid, best_ask, received_at "
-            f"FROM {config.KEYSPACE}.ticks_by_product_bucket "
-            "WHERE product_id = ? AND bucket_start = ? LIMIT 1"
-        )
-
-        def read(session) -> dict[str, dict[str, Any] | None]:
-            statement = self._prepared(session, cql)
-            current = bucket_start(datetime.now(UTC))
-            out: dict[str, dict[str, Any] | None] = {}
-            for product in PRODUCTS:
-                out[product] = None
-                for bucket in (current, current - timedelta(minutes=15)):
-                    row = session.execute(statement, (product, bucket)).one()
-                    if row is not None:
-                        out[product] = dict(row._asdict(), bucket_start=bucket)
-                        break
-            return out
-
-        return self._run("analytics", read)
-
-    def recent_ticks(
-        self, product: str, minutes: int = 15, limit: int = 30000
-    ) -> tuple[pd.DataFrame, bool]:
-        """Ticks de UN producto en los últimos `minutes`: rango por `event_time` en ≤2 particiones.
-
-        El rango se acota por tiempo (no por número de filas), así la ventana es completa. `limit`
-        es solo un tope de seguridad (~30 min de BTC a 15 ev/s); devuelve si se alcanzó.
-        """
-        now = datetime.now(UTC)
-        since = now - timedelta(minutes=minutes)
-        current = bucket_start(now)
-
-        def read(session) -> tuple[pd.DataFrame, bool]:
-            statement = self._prepared(
-                session,
-                "SELECT event_time, trade_id, price, best_bid, best_ask "
-                f"FROM {config.KEYSPACE}.ticks_by_product_bucket "
-                "WHERE product_id = ? AND bucket_start = ? AND event_time >= ? LIMIT ?",
-            )
-            rows, capped = [], False
-            for bucket in (current, current - timedelta(minutes=15)):
-                part = [
-                    r._asdict() for r in session.execute(statement, (product, bucket, since, limit))
-                ]
-                capped |= len(part) >= limit
-                rows += part
-            return pd.DataFrame(rows), capped
-
-        frame, capped = self._run("analytics", read)
-        if frame.empty:
-            return frame, capped
-        frame["event_time"] = pd.to_datetime(frame["event_time"]).dt.tz_localize("UTC")
-        return frame.sort_values("event_time"), capped
-
-    def tick(self, product: str, trade_id: int, event_time_iso: str) -> dict[str, Any] | None:
-        """Lectura puntual con la clave primaria completa (requiere conocer `event_time`)."""
-        event_time = datetime.fromisoformat(event_time_iso.replace("Z", "+00:00"))
-
-        def read(session) -> dict[str, Any] | None:
-            statement = self._prepared(
-                session,
-                "SELECT product_id, bucket_start, event_time, trade_id, event_time_us, price, "
-                "received_at, connection, ingest_run_id, raw_json "
-                f"FROM {config.KEYSPACE}.ticks_by_product_bucket "
-                "WHERE product_id = ? AND bucket_start = ? AND event_time = ? AND trade_id = ?",
-            )
-            row = session.execute(
-                statement, (product, bucket_start(event_time), event_time, trade_id)
-            ).one()
-            return row._asdict() if row else None
-
-        return self._run("analytics", read)
-
-
 def csv_rows(path: Path) -> list[dict[str, str]]:
     """Lectura textual de un CSV (para pruebas de fidelidad sin pasar por pandas)."""
     with _require(path).open(encoding="utf-8") as fh:
         return list(csv.DictReader(fh))
+
+
+# ---------------------------------------------------------------------------------------------
+# Análisis adicionales (`spark_jobs/analytics_extra.py`, salidas x1..x6 en `bundle.extra`)
+# ---------------------------------------------------------------------------------------------
+
+
+class ExtraMissing(SourceMissing):
+    """La grabación no trae los análisis adicionales (o ese archivo en particular).
+
+    Es distinto de un archivo presente pero roto (`InvalidSource`): una corrida sin extras es
+    válida y la vista lo dice en tono neutro, sin la caja de «no disponible» de un panel caído.
+    """
+
+
+# Mismo formato que `CSV_CONTRACT`: columnas que lee el tablero y si sin filas vale. Los nulos son
+# datos (ventana bajo el mínimo, barra vacía): el tablero los deja como huecos, nunca como cero.
+EXTRA_CSV_CONTRACT: dict[str, tuple[tuple[str, ...], bool]] = {
+    "x1_normalized.csv": (
+        ("product_id", "bar_start", "close", "index_100", "base_bar_start", "base_close"), False
+    ),
+    "x2_rolling_corr.csv": (("product_a", "product_b", "bar_start", "n_obs", "corr"), False),
+    "x3_rolling_vol.csv": (("product_id", "bar_start", "n_obs", "std_10s", "rv_window"), False),
+    "x4_corr_by_freq.csv": (("freq_s", "product_a", "product_b", "n_obs", "corr"), False),
+    "x5_activity_vs_vol.csv": (
+        ("product_id", "n_bars_with_return", "mean_ticks_per_bar", "std_10s",
+         "corr_ticks_absret", "n_obs"),
+        False,
+    ),
+    "x6_drawdown.csv": (
+        ("product_id", "n_bars", "peak_bar_start", "peak_close", "trough_bar_start",
+         "trough_close", "max_drawdown_pct"),
+        False,
+    ),
+}  # fmt: skip
+# Las que traen una serie de tiempo en `bar_start` (se lee como UTC).
+EXTRA_SERIES = ("x1_normalized.csv", "x2_rolling_corr.csv", "x3_rolling_vol.csv")
+
+
+def extra_path(name: str, bundle: Any = None) -> Path:
+    """Ruta de un archivo de extras de la corrida; `ExtraMissing` si la corrida no los trae."""
+    directory = resolve(bundle).extra
+    if directory is None:
+        raise ExtraMissing("esta grabación no trae los análisis adicionales (x1–x6)")
+    path = directory / name
+    if not path.is_file():
+        raise ExtraMissing(f"esta grabación no trae {name} ({rel(directory)})")
+    return path
+
+
+def load_extra_csv(name: str, bundle: Any = None) -> pd.DataFrame:
+    """Un CSV de `analytics_extra.py` tal cual, validado contra `EXTRA_CSV_CONTRACT`."""
+    path = extra_path(name, bundle)
+    try:
+        frame = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        raise InvalidSource(f"{rel(path)} está vacío (ni siquiera encabezado)") from None
+    columns, may_be_empty = EXTRA_CSV_CONTRACT.get(name, ((), True))
+    missing = [c for c in columns if c not in frame.columns]
+    if missing:
+        raise InvalidSource(f"{rel(path)}: faltan columnas {', '.join(missing)}")
+    if frame.empty and not may_be_empty:
+        raise InvalidSource(f"{rel(path)}: sin filas")
+    if name in EXTRA_SERIES:
+        frame = _utc_column(frame, "bar_start")
+    return frame
+
+
+def load_extra_json(name: str = "analytics_extra_meta.json", bundle: Any = None) -> dict[str, Any]:
+    """`analytics_extra_meta.json` (parámetros de las ventanas y frecuencias) de la corrida."""
+    return load_json(extra_path(name, bundle))

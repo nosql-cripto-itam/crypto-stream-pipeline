@@ -1,0 +1,6 @@
+........................................................................ [ 94%]
+......................................................                   [100%]
+=========================== short test summary info ============================
+SKIPPED [1] tests/spark/test_analytics_extra.py:26: could not import 'pyspark': No module named 'pyspark'
+SKIPPED [1] tests/spark/test_etl.py:21: could not import 'pyspark': No module named 'pyspark'
+990 passed, 2 skipped, 7 deselected in 288.90s (0:04:48)

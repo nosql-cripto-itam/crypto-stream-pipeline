@@ -1,0 +1,9 @@
+grabar: el tablero escuchará en 127.0.0.1; Cassandra: 127.0.0.1:19041,127.0.0.1:19042,127.0.0.1:19043
+2026-12-17 18:43:07.621 Uvicorn server started on 127.0.0.1:8501
+
+  You can now view your Streamlit app in your browser.
+
+  URL: http://localhost:8501
+
+  Stopping...
+  Stopping...

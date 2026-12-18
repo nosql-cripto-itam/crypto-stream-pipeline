@@ -26,12 +26,13 @@ El enunciado vigente está en `Proyecto Final.pdf` (5 etapas; repositorio 40 %, 
 ```bash
 uv sync                                         # entorno reproducible (uv.lock)
 uv run ruff check . && uv run ruff format --check .
-uv run pytest -m "not integration and not spark"   # pruebas unitarias, de propiedades y de contrato
-docker compose up -d --wait                     # clúster Cassandra propio (a partir del paso 4)
-uv run pytest -m integration                    # requiere el clúster
+uv run --group dashboard pytest                 # sin infraestructura ni daemon Docker (excluye integration, live_readonly, spark y docker_daemon)
+docker compose up -d --wait                     # clúster Cassandra académico (datos de la entrega)
+uv run python scripts/disposable_cluster.py up && uv run python scripts/disposable_cluster.py test   # escriben: solo clúster desechable (nunca `docker compose -f compose.test.yaml` a mano)
+uv run --group dashboard pytest -m live_readonly   # lee el clúster académico, nunca escribe
 uv run cb --help                                # probe, setup-db, collect, replay, reconcile, ...
-bash scripts/dashboard.sh                       # tablero de demo en 127.0.0.1:8501 (grupo uv `dashboard`, solo lectura)
-uv run --group dashboard pytest tests/dashboard # pruebas del tablero (sin el grupo se omiten)
+bash scripts/dashboard.sh [vivo|grabar|revisar] [--corrida <run_id>]   # tablero en 127.0.0.1:8501; grabado por omisión; `grabar` lanza cb collect real (docs/DASHBOARD.md)
+bash scripts/process_run.sh <run_id>             # reconcile → Spark (--ingest-run-id) → runs/<run_id>/ con manifiesto; sin colector vivo
 ```
 
 ## Documentación detallada

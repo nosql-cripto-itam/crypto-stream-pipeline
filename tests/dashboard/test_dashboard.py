@@ -17,7 +17,7 @@ import pytest
 pd = pytest.importorskip("pandas")
 pytest.importorskip("streamlit")
 
-from dashboard import data  # noqa: E402
+from dashboard import data, live  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = str(ROOT / "dashboard" / "app.py")
@@ -237,19 +237,23 @@ def test_trace_engine_with_local_journal_and_lake():
 
 def test_probe_unreachable(monkeypatch):
     monkeypatch.setenv("CB_CASSANDRA_HOSTS", UNREACHABLE)
-    assert not any(n.reachable for n in data.probe_nodes(timeout=0.2))
+    assert not any(n.reachable for n in live.probe_nodes(timeout=0.2))
 
 
 def test_missing_credentials_is_clean(monkeypatch):
     monkeypatch.setattr(data.config, "load_dotenv", lambda *_: None)
     monkeypatch.delenv("CB_MONITOR_PASSWORD", raising=False)
-    with pytest.raises(data.SourceMissing, match="Falta CB_MONITOR_PASSWORD"):
-        data.LiveClient().status()
+    client = live.LiveClient()
+    # cb_analytics sí puede tener contraseña (de un `.env` que otra prueba cargó): sin red (R08).
+    monkeypatch.setattr(client, "_connect", lambda u, p: (_ for _ in ()).throw(OSError("sin red")))
+    snap = client.observe([])
+    assert snap.status_error == "Falta CB_MONITOR_PASSWORD (ver .env.example)"
+    assert snap.status is None and not snap.observation_ok
 
 
 def test_admin_role_is_refused():
     with pytest.raises(ValueError, match="rol no permitido"):
-        data.LiveClient().session("admin")
+        live.LiveClient().session("admin")
 
 
 def test_describe_error_hides_details():
@@ -264,6 +268,17 @@ def test_describe_error_hides_details():
 def test_missing_evidence_file(tmp_path):
     with pytest.raises(data.SourceMissing, match="No se encontró"):
         data.parse_fault_log(tmp_path / "no_existe.txt")
+
+
+def test_capture_report_from_another_run_is_rejected(monkeypatch, tmp_path):
+    """El resumen de captura junta el reporte del colector y el ETL: deben ser la misma corrida."""
+    report = json.loads(data.CAPTURE_REPORT.read_text(encoding="utf-8"))
+    report["run_id"] = "collect-otra-corrida"
+    other = tmp_path / "collect.json"
+    other.write_text(json.dumps(report), encoding="utf-8")
+    monkeypatch.setattr(data, "CAPTURE_REPORT", other)
+    with pytest.raises(data.SourceMissing, match=r"collect-otra-corrida.*analizó"):
+        data.load_capture()
 
 
 def test_no_destructive_code_in_dashboard():
@@ -334,6 +349,31 @@ def test_missing_evidence_degrades_only_its_panel(monkeypatch, tmp_path):
     assert not analytics.exception and "Q1" in " ".join(t.label for t in analytics.tabs)
 
 
+BROKEN = {
+    "vacío": "",
+    "JSON inválido": "{no es json",
+    "forma equivocada": '{"run_id": "collect-20261123T184518Z"}',  # sin stream ni ingestion
+}
+
+
+@pytest.mark.parametrize("kind", list(BROKEN))
+@pytest.mark.parametrize("page", PAGES)
+def test_broken_evidence_never_kills_a_page(page, kind, monkeypatch, tmp_path):
+    """Reporte de captura y registros de falla dañados: cada página sigue y nombra lo que falta."""
+    for name in ("collect_x.json", "cassandra_node_down.txt", "cassandra_two_nodes_down.txt",
+                 "reconcile_capture.json", "reconcile_capture_before_replay.json"):  # fmt: skip
+        (tmp_path / name).write_text(BROKEN[kind], encoding="utf-8")
+    monkeypatch.setattr(data, "EVIDENCE", tmp_path)
+    monkeypatch.setattr(data, "CAPTURE_REPORT", tmp_path / "collect_x.json")
+    at = _run(page, forced=True)
+    assert not at.exception
+    text = _all_text(at)
+    assert "Traceback" not in text
+    assert "GRABADO" in _header(at)
+    if page != "views/analytics.py":  # analítica solo lee results/
+        assert "no disponible" in text
+
+
 def _secrets() -> list[str]:
     env = ROOT / ".env"
     if not env.exists():
@@ -347,16 +387,21 @@ def _secrets() -> list[str]:
 
 
 def _cluster_up() -> bool:
-    return any(n.reachable for n in data.probe_nodes(timeout=0.3))
+    return any(n.reachable for n in live.probe_nodes(timeout=0.3))
 
 
-@pytest.mark.integration
+@pytest.mark.live_readonly
 @pytest.mark.skipif(not os.path.exists(ROOT / ".env"), reason="sin .env")
 def test_connected_mode_against_real_cluster():
     if not _cluster_up():
         pytest.skip("clúster apagado")
-    status = data.LiveClient().status()
-    assert status["release_version"].startswith("5.0") and status["data_center"] == "dc1"
+    client = live.LiveClient()
+    try:
+        snap = client.observe(live.probe_nodes(), budget_s=5, connect_wait_s=4)
+    finally:
+        client.close()
+    assert snap.status is not None, snap.failure()
+    assert snap.status["release_version"].startswith("5.0") and snap.status["data_center"] == "dc1"
     for page in PAGES:
         at = _run(page, forced=False)
         assert not at.exception
@@ -374,7 +419,10 @@ def test_mode_label_names_the_failing_signal():
     live, stale, none = data.Freshness.LIVE, data.Freshness.STALE, data.Freshness.NONE
     mode = data.overall_mode
     common = {"forced_recorded": False, "cassandra_ok": True}
-    assert "COLECTOR DETENIDO" in mode(**common, collector=stale, newest_tick=live).label
+    assert (
+        "SIN ESTADO RECIENTE DEL COLECTOR"
+        in mode(**common, collector=stale, newest_tick=live).label
+    )
     assert "SIN TICKS RECIENTES" in mode(**common, collector=live, newest_tick=stale).label
     assert (
         "PRECIOS FALLÓ"
@@ -419,4 +467,256 @@ def test_empty_bars_are_counted_from_null_close():
 
 def test_malformed_hosts_do_not_crash_probe(monkeypatch):
     monkeypatch.setenv("CB_CASSANDRA_HOSTS", "sin-puerto")
-    assert not any(n.reachable for n in data.probe_nodes(timeout=0.1))
+    assert not any(n.reachable for n in live.probe_nodes(timeout=0.1))
+
+
+# --- Fuentes independientes: una evidencia ausente no apaga paneles que no la necesitan --------
+
+FAULT_LOGS = ("cassandra_node_down.txt", "cassandra_two_nodes_down.txt")
+
+
+def _evidence_copy(tmp_path: Path) -> Path:
+    import shutil
+
+    target = tmp_path / "evidence"
+    shutil.copytree(ROOT / "evidence", target, ignore=shutil.ignore_patterns("*/"))
+    return target
+
+
+@pytest.mark.parametrize("damage", ["ausente", "vacío", "inválido"])
+@pytest.mark.parametrize("log", FAULT_LOGS)
+def test_reconciliation_survives_a_missing_or_invalid_fault_log(log, damage, monkeypatch, tmp_path):
+    """F10: la reconciliación 960 → 0 tiene su propia evidencia; el registro de falla es aparte."""
+    evidence = _evidence_copy(tmp_path)
+    if damage == "ausente":
+        (evidence / log).unlink()
+    else:
+        (evidence / log).write_text("" if damage == "vacío" else "basura\nsin pasos\n", "utf-8")
+    monkeypatch.setattr(data, "EVIDENCE", evidence)
+    monkeypatch.setattr(data, "CAPTURE_REPORT", evidence / data.CAPTURE_REPORT.name)
+    at = _run("views/resilience.py", forced=True)
+    assert not at.exception
+    text = _all_text(at)
+    assert "Experimentos de falla</b> · no disponible" in text  # este sí depende de los registros
+    assert "Reconciliación</b> · no disponible" not in text
+    assert "Faltantes antes del replay" in text and "Faltantes después de cb replay" in text
+    assert ">960<" in text and "pendientes registrados en el diario" in text  # sin comparación
+    assert "960 pendientes → 0 tras replay" in text  # el flujo de ingesta también sigue
+    assert len(at.get("plotly_chart")) >= 1
+
+
+def test_trace_explorer_works_without_the_verified_trace(monkeypatch, tmp_path):
+    """F12: sin docs/TRACE.md, la traza verificada falla sola y el explorador sigue usable."""
+    monkeypatch.setattr(data, "TRACE_MD", tmp_path / "TRACE.md")
+    at = _run("views/trace.py", forced=True)
+    assert not at.exception
+    assert "Traza</b> · no disponible" in _all_text(at)  # la verificada nombra lo que falta
+    at.segmented_control(key="trace_view").set_value("Rastrear otro evento").run()
+    assert not at.exception
+    assert "no disponible" not in _all_text(at)
+    # Valor inicial: la primera sugerencia de Q3 (XRP, el |z| más alto), no la traza verificada.
+    assert at.session_state["tr_product"] == "XRP-USD"
+    submit = next(b for b in at.get("button") if getattr(b, "label", "") == "Rastrear")
+    submit.click().run()
+    assert not at.exception
+    text = _all_text(at)
+    assert "Etapa 1" in text and "Traza</b> · no disponible" not in text
+
+
+# --- Una observación por ciclo: cabecera y paneles vivos dicen lo mismo (F06, F07, F08) ----------
+
+
+def _live_snap(now: datetime, *, ok: bool = True) -> live.LiveSnapshot:
+    probe = [live.NodeProbe(n, "127.0.0.1", 19041 + i, True, 0.2) for i, n in enumerate(data.NODES)]
+    if not ok:
+        return live.LiveSnapshot(fetched_at=now, probe=probe, status_error="t", latest_error="t")
+    tick = lambda age, run: {  # noqa: E731
+        "event_time": now - timedelta(seconds=age), "price": 100.0, "ingest_run_id": run,
+    }  # fmt: skip
+    latest = dict.fromkeys(data.PRODUCTS)
+    latest.update({"BTC-USD": tick(3, "collect-A"), "ETH-USD": tick(1, "collect-B"),
+                   "SOL-USD": tick(2, None)})  # fmt: skip
+    return live.LiveSnapshot(
+        fetched_at=now, probe=probe,
+        status={"collectors": [{"run_id": "collect-A", "updated_at": now - timedelta(seconds=2),
+                                "pending": 0}], "release_version": "5.0.9", "data_center": "dc1"},
+        status_at=now, latest=latest, latest_at=now,
+        quorum=live.QuorumRead(True, "lectura de collector_status a LOCAL_QUORUM", "puerto 19041", now),
+        nodes=[live.NodeCheck(p.name, p.port, True, 0.2, 1, 3.0) for p in probe],
+    )  # fmt: skip
+
+
+def test_observation_is_reused_within_a_cycle_even_if_the_cache_or_clock_moves(monkeypatch):
+    """F07: dentro del ciclo, la segunda lectura no vuelve a observar: misma foto y misma hora."""
+    from dashboard import runtime
+
+    t0 = datetime.now(UTC)
+    snaps = iter([_live_snap(t0), _live_snap(t0, ok=False), _live_snap(t0)])
+    monkeypatch.setattr(runtime, "live_snapshot", lambda: next(snaps))
+    monkeypatch.setattr(runtime, "forced_recorded", lambda: False)
+    store: dict = {}
+    first = runtime.observation(refresh=True, store=store)  # el fragmento de cabecera
+    assert first.mode.kind is data.ModeKind.LIVE and first.runs == {"collect-A"}
+    # La caché de 5 s ya devolvería otra foto (fallida) y el reloj avanzó más allá del umbral de
+    # 30 s de un tick: los paneles del mismo ciclo siguen viendo exactamente lo mismo.
+    later = t0 + timedelta(seconds=40)
+    monkeypatch.setattr(
+        runtime, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: later)})
+    )
+    assert runtime.observation(store=store) is first
+    nxt = runtime.observation(refresh=True, store=store)  # siguiente ciclo: foto nueva
+    assert nxt is not first and nxt.mode.kind is data.ModeKind.RECORDED
+    # Cambiar «Forzar modo grabado» invalida la observación guardada.
+    monkeypatch.setattr(runtime, "forced_recorded", lambda: True)
+    assert runtime.observation(store=store).forced is True
+
+
+def test_header_and_market_panel_share_one_observation(monkeypatch):
+    """F06 + F07 en la app: una sola observación por ejecución; cada tarjeta, su propia procedencia."""
+    from dashboard import runtime
+
+    calls = []
+
+    def snapshot():
+        calls.append(1)  # si un panel observara por su cuenta, la 2.ª foto sería la fallida
+        return _live_snap(datetime.now(UTC), ok=len(calls) == 1)
+
+    now = datetime.now(UTC)
+    ticks = pd.DataFrame({
+        "event_time": [now - timedelta(seconds=s) for s in (40, 30, 5, 2)],
+        "price": [1.0, 2.0, 3.0, 4.0],
+        "ingest_run_id": ["collect-B", None, "collect-A", "collect-A"],
+    })  # fmt: skip
+    monkeypatch.setattr(runtime, "live_snapshot", snapshot)
+    monkeypatch.setattr(runtime, "recent_ticks", lambda product: (ticks, False))
+    at = _run(PAGES[0], forced=False)
+    assert not at.exception and len(calls) == 1
+    header, text = _header(at), _all_text(at)
+    assert "EN VIVO" in header and "decidido" in header
+    cards = re.findall(r'<div class="cc-card tight">.*?</div></div>', text, re.S)
+    by = {p: next(c for c in cards if p.split("-")[0] in c and "evento" in c) for p in ("BTC-USD", "ETH-USD", "SOL-USD")}  # fmt: skip
+    assert ">EN VIVO" in by["BTC-USD"]
+    assert (
+        "ALMACENADO" in by["ETH-USD"] and "corrida sin estado reciente (collect-B)" in by["ETH-USD"]
+    )
+    assert "ALMACENADO" in by["SOL-USD"] and "sin corrida registrada" in by["SOL-USD"]
+    assert "ESTADO RECIENTE" in text and "COLECTOR ACTIVO" not in text
+    assert "(2 de otra corrida o sin corrida, en gris) · EN VIVO" in text
+
+
+def test_infrastructure_probe_without_cql_is_never_labeled_live(monkeypatch):
+    """F08: sin sesión CQL autenticada, el diagnóstico dice SONDEO ACTUAL y CQL SIN VERIFICAR."""
+    from dashboard import runtime
+
+    def snapshot():
+        snap = _live_snap(datetime.now(UTC), ok=False)
+        snap.connecting, snap.nodes = True, []
+        return snap
+
+    monkeypatch.setattr(runtime, "live_snapshot", snapshot)
+    at = _run(PAGES[1], forced=False)
+    assert not at.exception
+    assert "GRABADO" in _header(at)
+    card = next(m.value for m in at.markdown if "SONDEO ACTUAL" in m.value)
+    assert "TCP DISPONIBLE en 3 de 3 nodos · CQL SIN VERIFICAR" in card
+    assert "EN VIVO" not in card and "CQL sin verificar (sin sesión autenticada" in card
+    ring = next(m.value for m in at.markdown if "Anillo Cassandra" in m.value)
+    assert ">TCP disponible</tspan>" in ring and ">CQL sin verificar</tspan>" in ring
+    assert "lectura CQL confirmada" not in ring
+
+
+def test_recorded_launcher_starts_each_session_in_forced_recorded_mode(monkeypatch):
+    """`scripts/dashboard.sh` (grabado) exporta CB_DASHBOARD_RECORDED=1: la sesión nueva arranca con
+    el toggle encendido, sin observar Cassandra. Las demás pruebas fijan el estado a mano y no lo
+    cubrían (regresión hallada en Chromium sobre un clon limpio)."""
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    from dashboard import runtime
+
+    monkeypatch.setenv("CB_DASHBOARD_RECORDED", "1")
+    monkeypatch.setattr(runtime, "live_snapshot", lambda: pytest.fail("grabado forzado no observa"))
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    assert not at.exception
+    assert at.toggle(key=runtime.FORCE_KEY).value is True
+    assert "GRABADO" in _header(at) and "decidido" not in _header(at)
+
+
+def test_live_footers_never_say_en_vivo_when_the_header_does_not(monkeypatch):
+    """Colector con estado reciente pero sin ticks recientes de su corrida: la cabecera dice
+    CONECTADO y ningún pie del panel puede decir EN VIVO (revisión: pie del colector)."""
+    from dashboard import runtime
+
+    def snapshot():
+        snap = _live_snap(datetime.now(UTC))
+        snap.latest["BTC-USD"]["event_time"] -= timedelta(seconds=120)
+        return snap
+
+    monkeypatch.setattr(runtime, "live_snapshot", snapshot)
+    at = _run(PAGES[0], forced=False)
+    assert not at.exception
+    assert _header(at).count("CONECTADO") >= 1 and ">EN VIVO<" not in _header(at)
+    text = _all_text(at)
+    assert "<b>EN VIVO</b>" not in text
+    assert "<b>LECTURA ACTUAL</b> · <code>crypto.collector_status" in text
+
+
+def test_cluster_panel_does_not_claim_recorded_mode_when_the_probe_failed(monkeypatch):
+    """Sin forzar grabado, una observación sin sondeo es una falla, no «modo grabado»."""
+    from dashboard import runtime
+
+    monkeypatch.setattr(
+        runtime,
+        "live_snapshot",
+        lambda: live.LiveSnapshot(fetched_at=datetime.now(UTC), status_error="error del cliente"),
+    )
+    at = _run(PAGES[1], forced=False)
+    assert not at.exception
+    text = _all_text(at)
+    assert "sondeo no disponible" in text and "error del cliente" in text
+    assert "En modo grabado el tablero no toca la red" not in text
+
+
+def test_flow_note_uses_absolute_time_not_a_relative_age(monkeypatch):
+    """El pie del flujo queda fuera del fragmento que se refresca: nunca «hace N s»."""
+    from dashboard import runtime
+
+    monkeypatch.setattr(runtime, "live_snapshot", lambda: _live_snap(datetime.now(UTC)))
+    # La primera carga pasa por Mercado, que en EN VIVO pide la gráfica: también va con doble
+    # (antes llegaba al driver real; la barrera de tests/conftest.py lo detectó, R08).
+    monkeypatch.setattr(runtime, "recent_ticks", lambda product: (pd.DataFrame(), False))
+    at = _run(PAGES[1], forced=False)
+    note = next(m.value for m in at.markdown if "<b>collector_status</b>" in m.value)
+    assert re.search(r"estado del colector \(publicado \d\d:\d\d:\d\d UTC\)", note)
+    assert "hace" not in note.split("<b>collector_status</b>")[1]
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "broken", "intact"),
+    [
+        ("analytics_meta.json", lambda d: d["q5"].pop("fast"), "Q5", ["Q1", "Q3", "Capas"]),
+        ("etl_summary.json", lambda d: d["counts"].pop("gold_bars"), "Capas", ["Q1", "Q5"]),
+    ],
+    ids=["sin-q5-fast", "sin-gold-bars"],
+)
+def test_broken_metadata_takes_down_only_its_panel(
+    monkeypatch, tmp_path, name, change, broken, intact
+):
+    """R07: la revisión previa falla con estos daños, pero en la página cae solo el panel afectado."""
+    import shutil
+
+    results = tmp_path / "results"
+    shutil.copytree(ROOT / "results", results)
+    doc = json.loads((results / name).read_text(encoding="utf-8"))
+    change(doc)
+    (results / name).write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(data, "RESULTS", results)
+    at = _run("views/analytics.py", forced=True)
+    assert not at.exception
+    text = _all_text(at)
+    assert f"<b>{broken}</b> · no disponible" in text
+    for title in intact:
+        assert f"<b>{title}</b> · no disponible" not in text

@@ -1,0 +1,51 @@
+# Pruebas del código final (tests/ de ec9d9fa) contra el código de 012b075
+# Copia desechable: git archive 012b075, con tests/ del código final EXCEPTO los conftest, que se
+# restauraron de 012b075 (tests/conftest.py, tests/integration/conftest.py, tests/dashboard/conftest.py:
+# son parte del código bajo prueba en R02, R03 y R08). Sin red: CB_CASSANDRA_HOSTS=127.0.0.1:9.
+#   pytest -q -p no:cacheprovider --continue-on-collection-errors
+#
+# Clasificación:
+#  conducta (detecta el defecto)
+#   R04  test_open_queued_before_close_never_connects_after_it
+#   R05  test_stalled_driver_shutdown_disables_the_role_and_says_how_to_recover  (el código anterior decía «se reabre en el próximo ciclo»)
+#   R05  test_stalled_opening_cleanup_is_not_reported_as_connecting  (el anterior mostraba «abriendo sesión» para siempre)
+#   R06  test_slow_chart_transformation_is_cut_at_the_deadline_without_duplicate_work
+#   R07  test_missing_or_invalid_nested_metadata_fails_preflight[q5-fast|gold-bars|umbral-texto|gold-bars-bool|sin-doge|conteo-texto|corrida-nula]  (la revisión previa daba OK)
+#   R08  tests/unit/test_connection_guard.py (2)  (sin barrera, el doble incompleto, el puerto prohibido y el intento entre pruebas conectan; una sesión mezclada no se rechaza)
+#  solo de texto o interfaz (no prueban el defecto por sí solas)
+#   R05  test_held_driver_shutdown_keeps_refreshes_fast_and_recovers_when_it_finishes  (la recuperación finita ya existía; falla por el texto nuevo)
+#   R06  test_two_sessions_asking_for_charts_at_once_both_get_them y test_chart_cancelled_by_close_reports_the_closed_client
+#        (cubren defectos que introdujo 878aa7e, no 012b075: allí la gráfica corría en el hilo de la página; fallan por _chart_pool / _chart_job)
+#   R07  test_missing_or_invalid_nested_metadata_fails_preflight[counts-lista]  (el anterior ya fallaba por la captura; falta el texto nuevo)
+#   R07  test_every_contract_path_is_present_in_the_versioned_results  (data.JSON_CONTRACT no existe)
+#   F05  test_recent_ticks_respects_one_end_to_end_deadline[x3]  (afirma sobre _chart_pool, que no existe; el plazo F05 ya se cumplía)
+#   R01–R03, R09, R10  ERROR de colección de test_disposable_cluster.py y test_integration_guard.py (API nueva).
+#        Su conducta anterior se reproduce aparte con la API de cada versión: wrapper_old_vs_new_out.txt y r09_no_daemon_out.txt.
+#
+# Las regresiones de la segunda tanda (tras la revisión de solo lectura) también se corrieron contra
+# ea29ba9 (el código revisado): fallan 5 de 5 (dos de live.py de R06/R05, una de cancelación y las dos
+# de la barrera); test_integration_guard.py: 2 de 3 nuevas fallan con el recorte de plazos quitado.
+21 failed, 314 passed, 2 skipped, 6 deselected, 2 errors in 51.77s
+ERROR tests/unit/test_disposable_cluster.py
+ERROR tests/unit/test_integration_guard.py
+FAILED tests/dashboard/test_live.py::test_chart_cancelled_by_close_reports_the_closed_client
+FAILED tests/dashboard/test_live.py::test_held_driver_shutdown_keeps_refreshes_fast_and_recovers_when_it_finishes
+FAILED tests/dashboard/test_live.py::test_open_queued_before_close_never_connects_after_it
+FAILED tests/dashboard/test_live.py::test_recent_ticks_respects_one_end_to_end_deadline[consulta lenta-10-5.0-0.0]
+FAILED tests/dashboard/test_live.py::test_recent_ticks_respects_one_end_to_end_deadline[solo la cubeta anterior lenta-10-query_delay1-0.0]
+FAILED tests/dashboard/test_live.py::test_recent_ticks_respects_one_end_to_end_deadline[tabla lenta-4000-0.0-0.002]
+FAILED tests/dashboard/test_live.py::test_slow_chart_transformation_is_cut_at_the_deadline_without_duplicate_work
+FAILED tests/dashboard/test_live.py::test_stalled_driver_shutdown_disables_the_role_and_says_how_to_recover
+FAILED tests/dashboard/test_live.py::test_stalled_opening_cleanup_is_not_reported_as_connecting
+FAILED tests/dashboard/test_live.py::test_two_sessions_asking_for_charts_at_once_both_get_them
+FAILED tests/dashboard/test_preflight.py::test_every_contract_path_is_present_in_the_versioned_results
+FAILED tests/dashboard/test_preflight.py::test_missing_or_invalid_nested_metadata_fails_preflight[conteo-texto]
+FAILED tests/dashboard/test_preflight.py::test_missing_or_invalid_nested_metadata_fails_preflight[corrida-nula]
+FAILED tests/dashboard/test_preflight.py::test_missing_or_invalid_nested_metadata_fails_preflight[counts-lista]
+FAILED tests/dashboard/test_preflight.py::test_missing_or_invalid_nested_metadata_fails_preflight[gold-bars-bool]
+FAILED tests/dashboard/test_preflight.py::test_missing_or_invalid_nested_metadata_fails_preflight[gold-bars]
+FAILED tests/dashboard/test_preflight.py::test_missing_or_invalid_nested_metadata_fails_preflight[q5-fast]
+FAILED tests/dashboard/test_preflight.py::test_missing_or_invalid_nested_metadata_fails_preflight[sin-doge]
+FAILED tests/dashboard/test_preflight.py::test_missing_or_invalid_nested_metadata_fails_preflight[umbral-texto]
+FAILED tests/unit/test_connection_guard.py::test_a_session_mixing_real_and_simulated_tests_is_refused
+FAILED tests/unit/test_connection_guard.py::test_guard_blocks_simulated_tests_and_only_authorizes_marked_real_paths

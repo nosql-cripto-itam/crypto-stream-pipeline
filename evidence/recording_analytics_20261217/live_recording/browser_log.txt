@@ -1,0 +1,25 @@
+19:26:18Z clic en Iniciar
+19:26:34Z fase visible: ?
+19:26:50Z fase visible: ?
+19:27:05Z fase visible: ?
+19:27:21Z fase visible: ?
+19:27:37Z fase visible: ?
+19:27:52Z fase visible: ?
+19:28:07Z fase visible: ?
+19:28:23Z fase visible: ?
+19:28:38Z fase visible: ?
+19:28:54Z fase visible: ?
+19:29:09Z fase visible: ?
+19:29:25Z fase visible: ?
+19:29:40Z fase visible: ?
+19:29:56Z fase visible: ?
+19:30:11Z fase visible: ?
+19:30:27Z fase visible: ?
+19:30:43Z fase visible: ?
+19:30:58Z fase visible: ?
+19:31:14Z fase visible: ?
+19:31:30Z fase visible: ?
+19:31:45Z fase visible: ?
+19:32:01Z fase visible: ?
+19:32:01Z final=None · peticiones fuera de 127.0.0.1 bloqueadas=0
+19:26:18Z clic en Iniciar (2 min) · fases leídas de las capturas: GRABANDO 1:01/2:00 recibidos 1 536 = escritos 1 536 (05_estado.png) · COMPLETADA 2 min 4 s, 4 208 = 4 208, pendientes 0 (12_estado.png). El detector de fase del arnés no las reconoció (el CSS las pone en mayúsculas); corregido después en live_recording.py. Peticiones fuera de 127.0.0.1: 0.

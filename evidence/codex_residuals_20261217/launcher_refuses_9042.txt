@@ -1,0 +1,2 @@
+dashboard.sh grabar: no se arranca: CB_CASSANDRA_HOSTS no aprobado para grabar: '127.0.0.1:9042'; solo se permite 127.0.0.1:19041, 127.0.0.1:19042, 127.0.0.1:19043 (el clúster de este proyecto).
+exit 2

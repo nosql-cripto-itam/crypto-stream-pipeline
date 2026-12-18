@@ -1,0 +1,17 @@
+# offline_browse.py sobre un clon limpio de 65aa377 (UV_OFFLINE=1, CB_DASHBOARD_RECORDED=1, gancho de auditoría)
+mercado | GRABADO | no disponible: 0 | Traceback: False
+resiliencia | GRABADO | no disponible: 0 | Traceback: False
+analitica | GRABADO | no disponible: 0 | Traceback: False
+traza | GRABADO | no disponible: 0 | Traceback: False
+trace verified: True
+blocked non-loopback requests: []
+failed requests: []
+fonts loaded: ['Material Symbols Rounded', 'Source Code Pro', 'Source Sans', 'Source Serif']
+
+# gancho de auditoría del servidor
+eventos registrados: 4536
+aperturas bajo el directorio original del repositorio: 0
+sockets:  1 socket.bind	('127.0.0.1', 8530)
+archivos abiertos fuera del clon, de /usr, /proc, /dev, /etc y la caché de uv:
+  <scratchpad>/hook/sitecustomize.py
+  ~/.streamlit/secrets.toml

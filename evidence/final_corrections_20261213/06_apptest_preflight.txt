@@ -1,0 +1,20 @@
+$ uv run --locked --group dashboard pytest -q -p no:cacheprovider tests/dashboard/test_dashboard.py tests/dashboard/test_preflight.py
+........................................................................ [ 69%]
+...............................                                          [100%]
+103 passed, 1 deselected in 17.99s
+$ bash scripts/dashboard.sh revisar
+Modo grabado (evidencia versionada):
+  OK    captura (colector + ETL): collect-20261123T184518Z: 16 266 tickers, 2026-11-23
+  OK    resumen del ETL: bronze 16 266 → silver 16 266 → 366 barras gold (Spark 3.5.8)
+  OK    barras gold: 366 barras de 5 activos
+  OK    análisis Q1–Q5: 10 archivos de results/ con su contrato; Q3: 0 de 217 evaluados superan |z| > 3 (resultado válido, no falta de datos)
+  OK    experimentos de falla: 2 experimentos (14 pasos): 1 nodo caído, 0 pendientes; 2 nodos caídos, 960 pendientes al final
+  OK    reconciliación diario vs Cassandra: 960 pendientes → 0 tras replay en 5 productos
+  OK    experimento 2 vs reconciliación: 960 pendientes al final del experimento 2 = 960 faltantes antes del replay
+  OK    traza verificada: docs/TRACE.md: 6 secciones, σ BTC 2.311 bps
+  OK    diario local (opcional): 1 archivo(s) en data/journal/capture-20261123T184518Z
+  OK    lago local (opcional): data/lake/silver presente
+Servidor:
+  OK    127.0.0.1:8501 libre
+Resultado: el modo grabado está listo
+exit=0

@@ -1,0 +1,9 @@
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
++ docker --host unix:///var/run/docker.sock compose --project-name coinbase-pipeline-test --project-directory /home/fvillalobos/itam/bases-no-relacionales/coinbase_project --file /home/fvillalobos/itam/bases-no-relacionales/coinbase_project/compose.test.yaml --env-file /dev/null down
+ Container cb-test-cassandra Stopping 
+ Container cb-test-cassandra Stopped 
+ Container cb-test-cassandra Removing 
+ Container cb-test-cassandra Removed 
+ Network coinbase-pipeline-test_cbtest Removing 
+ Network coinbase-pipeline-test_cbtest Removed 
+exit 0

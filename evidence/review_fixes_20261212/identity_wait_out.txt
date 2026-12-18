@@ -1,0 +1,41 @@
+05:50:17.186 contenedor cb-test-delayauth arrancado (retraso de roles 45000 ms)
+05:50:17.189 el puerto 19142 acepta TCP: empieza wait_for_identity
+05:50:27.427 intento 1: reintentable · servidor no disponible
+05:50:29.432 intento 2: reintentable · servidor no disponible
+05:50:31.436 intento 3: reintentable · servidor no disponible
+05:50:33.439 intento 4: reintentable · servidor no disponible
+05:50:35.443 intento 5: reintentable · servidor no disponible
+05:50:41.026 intento 6: reintentable · servidor no disponible
+05:50:43.036 intento 7: reintentable · servidor no disponible
+05:50:55.039 intento 8: reintentable · servidor no disponible
+05:51:07.042 intento 9: reintentable · servidor no disponible
+05:51:09.070 intento 10: reintentable · servidor no disponible
+05:51:11.080 intento 11: reintentable · servidor no disponible
+05:51:26.677 intento 12: reintentable · servidor no disponible
+05:51:29.748 intento 13: reintentable · autenticación aún sin inicializar
+05:51:31.798 intento 14: reintentable · autenticación aún sin inicializar
+05:51:33.830 intento 15: reintentable · autenticación aún sin inicializar
+05:51:35.892 intento 16: reintentable · autenticación aún sin inicializar
+05:51:37.942 intento 17: reintentable · autenticación aún sin inicializar
+05:51:39.990 intento 18: reintentable · autenticación aún sin inicializar
+05:51:42.042 intento 19: reintentable · autenticación aún sin inicializar
+05:51:44.119 intento 20: reintentable · autenticación aún sin inicializar
+05:51:46.224 intento 21: reintentable · autenticación aún sin inicializar
+05:51:51.960 intento 22: reintentable · autenticación aún sin inicializar
+05:51:54.022 intento 23: reintentable · autenticación aún sin inicializar
+05:51:56.060 intento 24: reintentable · autenticación aún sin inicializar
+05:51:58.096 intento 25: reintentable · autenticación aún sin inicializar
+05:52:00.111 intento 26: reintentable · autenticación aún sin inicializar
+05:52:02.131 intento 27: reintentable · autenticación aún sin inicializar
+05:52:04.157 intento 28: reintentable · autenticación aún sin inicializar
+05:52:06.203 intento 29: reintentable · autenticación aún sin inicializar
+05:52:08.272 intento 30: reintentable · autenticación aún sin inicializar
+05:52:10.320 intento 31: reintentable · autenticación aún sin inicializar
+05:52:12.338 intento 32: reintentable · autenticación aún sin inicializar
+05:52:14.357 intento 33: reintentable · autenticación aún sin inicializar
+05:52:16.621 intento 34: autenticado · cluster_name='cb-test-cluster'
+05:52:16.621 identidad tras 108.7 s y 34 intentos: 'cb-test-cluster'; el código anterior (un solo intento) habría fallado en el 1.º
+  log de Cassandra: 2026-12-12T05:51:26,085 PipelineConfigurator.java:148 - Starting listening for CQL clients on /0.0.0.0:19142 (unencrypted)...
+  log de Cassandra: 2026-12-12T05:52:14,626 CassandraRoleManager.java:454 - Created default superuser role 'cassandra'
+  la propiedad -Dcassandra.superuser_setup_delay_ms está en la línea del JVM
+05:52:22.851 contenedor cb-test-delayauth detenido (--rm: se elimina solo)

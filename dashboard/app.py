@@ -1,7 +1,9 @@
-"""Crypto Market Command Center: tablero de demostración del pipeline Coinbase → Cassandra → Spark.
+"""Monitor de mercado cripto: tablero de demostración del pipeline Coinbase → Cassandra → Spark.
 
 Arranque: `bash scripts/dashboard.sh` (equivale a `uv run --group dashboard streamlit run
 dashboard/app.py`). Solo lectura: no hay controles que escriban, detengan nodos ni ejecuten replay.
+La única excepción es opt-in: con `bash scripts/dashboard.sh grabar` (CB_DASHBOARD_RECORDING=1),
+01 · Mercado puede lanzar una grabación de duración fija (`dashboard/recording.py`).
 """
 
 from __future__ import annotations
@@ -16,14 +18,15 @@ if str(ROOT) not in sys.path:  # Streamlit solo agrega la carpeta del script
 import streamlit as st  # noqa: E402
 
 from dashboard import components as ui  # noqa: E402
-from dashboard import runtime  # noqa: E402
-from dashboard.data import ModeKind  # noqa: E402
+from dashboard import data, recording, runtime  # noqa: E402
 
 st.set_page_config(
-    page_title="Crypto Market Command Center",
+    page_title="Monitor de mercado cripto",
     page_icon="◆",
     layout="wide",
-    initial_sidebar_state="expanded",
+    # La barra lateral (interruptor de grabado y leyenda) queda a un clic del chevron del
+    # encabezado: la pantalla proyectada es para el contenido.
+    initial_sidebar_state="collapsed",
 )
 ui.inject_css()
 
@@ -35,64 +38,64 @@ if st.get_option("server.address") not in ("127.0.0.1", "localhost", "::1"):
         "warn",
     )
 
-MODE_PILL = {ModeKind.LIVE: "live", ModeKind.CONNECTED: "connected", ModeKind.RECORDED: "recorded"}
-
-
-def _live_every():
-    """Refresco automático solo cuando hay algo vivo que refrescar."""
-    return None if runtime.forced_recorded() else 5
-
-
-@st.fragment(run_every=_live_every())
-def header() -> None:
-    mode, _ = runtime.current()
-    try:
-        cap = runtime.capture()
-        window = f"Captura {cap.start:%Y-%m-%d %H:%M}–{cap.end:%H:%M} UTC · {cap.run_id}"
-    except Exception:
-        window = "Captura no disponible"
-    ui.html_block(
-        f"""<div class="cc-top"><div class="l">
-        <div class="cc-brand">ITAM · Bases de Datos No Relacionales</div>
-        <div class="cc-title">Crypto Market Command Center</div>
-        <div class="cc-sub">Coinbase WebSocket → colector → Cassandra 3 nodos (RF=3) → Spark 3.5 → Parquet → Q1–Q5</div>
-        </div><div class="r">{ui.pill(MODE_PILL[mode.kind], mode.label)}
-        <div class="cc-sub">{ui.esc(mode.detail)}</div>
-        <div class="cc-sub">{ui.esc(window)}</div></div></div>"""
-    )
-
 
 def sidebar() -> None:
+    # La fecha es la de la corrida elegida en esta sesión (la que leen Mercado, Spark y Traza).
+    try:
+        capture_day = f" ({runtime.capture(runtime.bundle()).start:%Y-%m-%d})"
+    except Exception:  # la leyenda no depende de que la evidencia cargue
+        capture_day = ""
+    # La traza también es la de la corrida elegida (o ninguna: una grabación corta no la trae).
+    try:
+        trace_md = data.resolve(runtime.bundle()).trace_md
+        verified = (
+            f"traza de {data.rel(trace_md)}"
+            if trace_md is not None
+            else "esta corrida no tiene traza verificada"
+        )
+    except Exception:
+        verified = "traza verificada de la corrida elegida"
+    # Antes del toggle: fija el valor inicial de la sesión (CB_DASHBOARD_RECORDED=1 → grabado).
+    # Si el widget se crea primero, deja la clave en False y el lanzador «grabado» no tiene efecto.
+    runtime.forced_recorded()
     with st.sidebar:
         st.toggle(
             "Forzar modo grabado",
             key=runtime.FORCE_KEY,
-            help="Ignora Cassandra y muestra solo evidencia histórica versionada. "
-            "Útil si la infraestructura falla antes de presentar.",
+            help="No consulta Cassandra ni la red: usa la evidencia versionada y, si existe, el "
+            "diario local. Útil si la infraestructura falla antes de presentar.",
         )
         ui.html_block(
             '<div class="cc-label" style="margin-top:14px">Cómo leer las etiquetas</div>'
             '<div class="cc-legend">'
-            f'<div>{ui.pill("live", "EN VIVO")}<div class="d">estado del colector ≤15 s y ticks ≤30 s</div></div>'
-            f'<div>{ui.pill("connected", "CONECTADO")}<div class="d">Cassandra responde, el colector no escribe</div></div>'
-            f'<div>{ui.pill("recorded", "HISTÓRICO / GRABADO")}<div class="d">evidencia de la captura del 2026-11-23</div></div>'
-            f'<div>{ui.pill("verified", "VERIFICADO")}<div class="d">docs/VERIFICATION.md y docs/TRACE.md</div></div>'
+            f'<div>{ui.pill("live", "EN VIVO")}<div class="d">estado del colector ≤15 s, ticks ≤30 s que declaran esa corrida y lectura actual correcta</div></div>'
+            f'<div>{ui.pill("connected", "CONECTADO")}<div class="d">Cassandra responde, pero falta una señal de EN VIVO (estado del colector, ticks de su corrida o lectura actual)</div></div>'
+            f'<div>{ui.pill("recorded", "HISTÓRICO / GRABADO")}<div class="d">evidencia versionada de la corrida elegida{capture_day}; Resiliencia muestra siempre el experimento histórico</div></div>'
+            f'<div>{ui.pill("verified", "VERIFICADO")}<div class="d">{ui.esc(verified)}</div></div>'
             "</div>"
         )
-        ui.html_block(
-            '<div class="cc-src" style="margin-top:18px">Solo lectura. Roles: '
-            "<code>cb_monitor</code> (estado) y <code>cb_analytics</code> (lecturas puntuales). "
-            "Nunca <code>cb_admin</code>. Servidor en 127.0.0.1.</div>"
+        roles = (
+            "Roles: <code>cb_monitor</code> (estado) y <code>cb_analytics</code> (lecturas "
+            "puntuales). Nunca <code>cb_admin</code>. Servidor en 127.0.0.1."
         )
+        if recording.enabled():
+            access = (
+                "<b>Grabación habilitada</b> (<code>CB_DASHBOARD_RECORDING=1</code>): "
+                "01 · Mercado puede lanzar <code>cb collect</code>, que escribe en Cassandra con "
+                "el rol de ingesta de <code>.env</code>. Todo lo demás es de solo lectura. "
+            )
+        else:
+            access = "Solo lectura. "
+        ui.html_block(f'<div class="cc-src" style="margin-top:18px">{access}{roles}</div>')
 
 
+# Numeradas porque son la secuencia de la demo; las rutas no cambian (guiones y evidencia las usan).
 pages = [
-    st.Page("views/market.py", title="Mercado", icon=":material/candlestick_chart:", url_path="mercado", default=True),
-    st.Page("views/resilience.py", title="Infraestructura y resiliencia", icon=":material/hub:", url_path="resiliencia"),
-    st.Page("views/analytics.py", title="Analítica Spark", icon=":material/insights:", url_path="analitica"),
-    st.Page("views/trace.py", title="Traza de un evento", icon=":material/route:", url_path="traza"),
+    st.Page("views/market.py", title="01  Mercado", url_path="mercado", default=True),
+    st.Page("views/resilience.py", title="02  Resiliencia", url_path="resiliencia"),
+    st.Page("views/analytics.py", title="03  Spark", url_path="analitica"),
+    st.Page("views/trace.py", title="04  Trazabilidad", url_path="traza"),
 ]  # fmt: skip
-navigation = st.navigation(pages, position="sidebar")
+navigation = st.navigation(pages, position="top")
 sidebar()
-header()
-navigation.run()
+navigation.run()  # cada página abre con `shell.page_top` (cabecera y paneles vivos juntos)

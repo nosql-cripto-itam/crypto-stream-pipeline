@@ -1,0 +1,11 @@
+{
+  "run_id": "collect-20261217T192618Z",
+  "pid": 2640891,
+  "minutes": 2,
+  "started_at": "2026-12-17T19:26:19.077105+00:00",
+  "phase": "done",
+  "exit_code": 0,
+  "finished_at": "2026-12-17T19:28:23.260637+00:00",
+  "journal_dir": "/home/fvillalobos/itam/bases-no-relacionales/coinbase_project/data/journal/collect-20261217T192618Z",
+  "error": null
+}

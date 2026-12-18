@@ -33,6 +33,8 @@ build-backend = "uv_build"
 line-length = 100
 target-version = "py312"
 src = ["src", "tests", "spark_jobs"]
+# evidence/ guarda los scripts de diagnóstico tal como se ejecutaron: no se reformatean.
+extend-exclude = ["evidence"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
@@ -41,6 +43,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
 # El tablero arma HTML/CSS en plantillas largas y su texto de interfaz usa tipografía
 # deliberada (σ, ×, –, ≤): no son caracteres ambiguos sino contenido.
 "dashboard/**/*.py" = ["E501", "RUF001", "RUF002", "RUF003"]
+"tests/dashboard/*.py" = ["E501", "RUF001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -48,7 +51,12 @@ pythonpath = ["tests", "."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-    "integration: requiere el clúster Cassandra del proyecto levantado (docker compose)",
+    "integration: escribe y prueba permisos; SOLO contra el clúster desechable (compose.test.yaml)",
+    "live_readonly: lecturas de solo lectura contra el clúster académico (compose.yaml), si está arriba",
     "spark: se ejecuta dentro del contenedor Spark 3.5, no en el host",
+    "docker_daemon: lee el daemon Docker local (sin mutar nada); se pide con `-m docker_daemon`",
+    "real_driver: abre conexiones REALES del driver, solo a sockets locales de la propia prueba",
 ]
-addopts = "-ra"
+# Por omisión, nada que dependa de un clúster: `-m integration` o `-m live_readonly` lo pide
+# explícitamente (el último `-m` de la línea de comandos sustituye a este).
+addopts = "-ra -m 'not integration and not live_readonly and not spark and not docker_daemon'"

@@ -1,4 +1,8 @@
-"""Pruebas contra el clúster propio (`docker compose up -d --wait && uv run cb setup-db`)."""
+"""Pruebas que ESCRIBEN y prueban permisos, solo contra el clúster desechable de pruebas.
+
+`uv run python scripts/disposable_cluster.py up`, luego `... disposable_cluster.py test`.
+`conftest.py` fija el entorno, verifica `cluster_name` y aplica `setup_db` antes de empezar.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,6 @@ import json
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 from cassandra import Unauthorized
@@ -17,16 +20,12 @@ from coinbase_pipeline.store import connect, latest_price, prepare_insert, row_v
 from coinbase_pipeline.ticker import parse_ticker
 
 pytestmark = pytest.mark.integration
-FIXTURE = Path(__file__).parents[1] / "fixtures"
 TEST_PRODUCT = "ZZTEST-USD"  # producto ficticio: nunca se mezcla con datos reales de Coinbase
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _env() -> None:
-    config.load_dotenv(Path(__file__).parents[2] / ".env")
-
-
 def _session(role: str):
+    # Segunda barrera, además de la identidad verificada en conftest: nunca otro destino.
+    assert config.hosts() == [("127.0.0.1", 19141)], config.hosts()
     return connect(*config.credentials(role))
 
 

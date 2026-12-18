@@ -1,0 +1,7 @@
+$ uv run python scripts/disposable_cluster.py test -k roundtrip   # C01: rechazado
+test no acepta argumentos extra: ['-k', 'roundtrip']
+exit=2
+$ uv run python scripts/disposable_cluster.py test   # con el clúster abajo
+cb-test-cassandra no existe en unix:///var/run/docker.sock; primero `disposable_cluster.py up`
+daemon 1c2a63e2-648e-4352-8529-f10930fea351 en unix:///var/run/docker.sock · proyecto coinbase-pipeline-test · servicio cassandra-test · contenedor cb-test-cassandra · 127.0.0.1:19141 · verificado
+exit=3

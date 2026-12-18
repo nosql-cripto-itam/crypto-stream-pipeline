@@ -1,0 +1,33 @@
+{
+  "journal_dir": "data/journal/collect-20261217T211945Z",
+  "keyspace": "crypto",
+  "consistency": "LOCAL_QUORUM",
+  "journal_unique_valid_tickers": 2912,
+  "found_in_cassandra": 2912,
+  "missing": 0,
+  "by_product": {
+    "BTC-USD": {
+      "journal": 1928,
+      "cassandra": 1928
+    },
+    "DOGE-USD": {
+      "journal": 9,
+      "cassandra": 9
+    },
+    "ETH-USD": {
+      "journal": 557,
+      "cassandra": 557
+    },
+    "SOL-USD": {
+      "journal": 220,
+      "cassandra": 220
+    },
+    "XRP-USD": {
+      "journal": 198,
+      "cassandra": 198
+    }
+  },
+  "missing_sample": {},
+  "matches": true,
+  "note": "Cuenta pares únicos (product_id, trade_id); un ticker repetido tras reconectar es la misma fila (idempotencia)."
+}

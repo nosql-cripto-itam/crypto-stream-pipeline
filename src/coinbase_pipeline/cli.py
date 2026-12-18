@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,15 @@ from coinbase_pipeline.feed import DEFAULT_PRODUCTS, URI
 from coinbase_pipeline.probe import run_probe
 
 _STAMP = "%Y%m%dT%H%M%SZ"
+# El run_id termina siendo un componente de ruta (diario y evidencia): solo dígitos ASCII, sin `$`
+# (que aceptaría un salto de línea final).
+RUN_ID_RE = re.compile(r"collect-[0-9]{8}T[0-9]{6}Z")
+
+
+def _run_id(value: str) -> str:
+    if not RUN_ID_RE.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"{value!r} no tiene la forma collect-AAAAMMDDTHHMMSSZ")
+    return value
 
 
 def _dump(report: object, evidence: Path | None = None) -> None:
@@ -33,12 +43,32 @@ def _setup_db(args: argparse.Namespace) -> int:
     return 0
 
 
+def _evidence_path(stamp: str) -> Path:
+    """Evidencia versionada de una captura (relativa al directorio de trabajo, como el diario)."""
+    return Path("evidence") / f"collect_{stamp}.json"
+
+
 def _collect(args: argparse.Namespace) -> int:
     from coinbase_pipeline.collector import run_collector
     from coinbase_pipeline.store import connect
 
-    stamp = datetime.now(UTC).strftime(_STAMP)
-    run_id = f"collect-{stamp}"
+    if args.run_id:
+        # Quien lanza la corrida (el tablero) ya fijó su identidad: diario y evidencia la comparten.
+        run_id = args.run_id
+        stamp = run_id.removeprefix("collect-")
+        # Una identidad dada a mano puede ser la de una corrida que ya existe: se anexaría a su
+        # diario, se reescribiría su evidencia versionada y sus filas quedarían mezcladas en
+        # Cassandra bajo el mismo ingest_run_id (el filtro de Spark). Se rechaza antes de conectar.
+        taken = [
+            str(p)
+            for p in (args.out or Path("data/journal") / run_id, _evidence_path(stamp))
+            if p.exists()
+        ]
+        if taken:
+            raise SystemExit(f"{run_id} ya se usó (existe {', '.join(taken)}); elige otro run_id")
+    else:
+        stamp = datetime.now(UTC).strftime(_STAMP)
+        run_id = f"collect-{stamp}"
     cluster, session = connect(*config.credentials("ingest"))
     try:
         report = asyncio.run(
@@ -53,7 +83,7 @@ def _collect(args: argparse.Namespace) -> int:
         )
     finally:
         cluster.shutdown()
-    _dump(report, Path("evidence") / f"collect_{stamp}.json")
+    _dump(report, _evidence_path(stamp))
     return 0
 
 
@@ -187,6 +217,12 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument("--products", nargs="+", default=list(DEFAULT_PRODUCTS))
     collect.add_argument("--out", type=Path, default=None, help="carpeta del diario")
     collect.add_argument("--queue-size", type=int, default=10_000)
+    collect.add_argument(
+        "--run-id",
+        type=_run_id,
+        default=None,
+        help="identidad de la corrida (collect-AAAAMMDDTHHMMSSZ); por omisión, el sello de ahora",
+    )
     collect.set_defaults(func=_collect)
 
     for name, helptext in (

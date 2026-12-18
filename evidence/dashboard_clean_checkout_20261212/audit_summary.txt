@@ -1,0 +1,43 @@
+# líneas registradas: 3399
+# aperturas bajo el directorio original (itam/bases-no-relacionales/coinbase_project): 0
+# sockets (connect/bind):
+      1 socket.bind	('127.0.0.1', 8520)
+# aperturas fuera del clon, de .venv y del sistema (/usr /proc /sys /dev /etc):
+     10 ~/.streamlit/secrets.toml
+      4 <scratchpad>/audithook/sitecustomize.py
+# archivos del clon leídos (sin .venv ni __pycache__):
+      2 .streamlit/config.toml
+     10 .streamlit/secrets.toml
+     10 dashboard/.streamlit/secrets.toml
+      5 dashboard/__init__.py
+     10 dashboard/app.py
+      5 dashboard/claims.py
+      6 dashboard/components.py
+      5 dashboard/data.py
+      5 dashboard/live.py
+      6 dashboard/runtime.py
+      5 dashboard/views/analytics.py
+      5 dashboard/views/market.py
+      5 dashboard/views/resilience.py
+      5 dashboard/views/trace.py
+      1 docs/TRACE.md
+      1 evidence/cassandra_node_down.txt
+      1 evidence/cassandra_two_nodes_down.txt
+      1 evidence/collect_20261123T184518Z.json
+      1 evidence/reconcile_capture.json
+      1 evidence/reconcile_capture_before_replay.json
+      3 results/analytics_meta.json
+      1 results/bars_10s.csv
+      2 results/etl_summary.json
+      1 results/q1_volatility.csv
+      1 results/q2_correlation.csv
+      1 results/q2_pair_n.csv
+      1 results/q3_abrupt_by_product.csv
+      1 results/q3_zscore_series.csv
+      1 results/q4_spread_vs_vol.csv
+      1 results/q5_crossovers.csv
+      1 results/q5_ma_series.csv
+      1 src/coinbase_pipeline/__init__.py
+      1 src/coinbase_pipeline/config.py
+      1 src/coinbase_pipeline/store.py
+      1 src/coinbase_pipeline/ticker.py
