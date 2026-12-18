@@ -463,7 +463,7 @@ El estado vigente y los comandos con su salida están en [`docs/VERIFICATION.md`
 ## Créditos
 
 - **Equipo:** Tamara Terroba Schnaas y Fernando Villalobos Betancourt.
-- **Curso:** Bases de Datos No Relacionales, ITAM, otoño 2026; profesor Marco Vasquez Bletran.
+- **Curso:** Bases de Datos No Relacionales, ITAM, otoño 2026; profesor Marco Vasquez Beltran.
 - **Datos:** Coinbase Exchange, feed público de mercado.
 - **Software:** Apache Cassandra, Apache Spark, Spark Cassandra Connector (DataStax), DataStax Python Driver, `websockets`, `uv`.
 - **Punto de partida:** el código inicial proporcionado se documenta en [`docs/provenance/STARTER.md`](docs/provenance/STARTER.md).
