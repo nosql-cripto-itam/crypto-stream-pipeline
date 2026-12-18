@@ -8,6 +8,9 @@ Contrato de una observación (`LiveClient.observe`):
   «conectando» y la siguiente recoge la sesión ya abierta.
 - **Solo lectura y sin `cb_admin`.** `cb_monitor` lee `collector_status` y metadatos del clúster;
   `cb_analytics`, lecturas puntuales por clave de partición. Nunca un escaneo completo.
+- **Al grabar, solo el clúster del proyecto.** Con `CB_DASHBOARD_RECORDING=1` y un destino no
+  aprobado (`data.recording_destination_block`), ni el sondeo TCP ni la apertura de sesiones tocan
+  la red: el tablero queda en modo grabado y dice por qué.
 - **Qué se afirma.** Cada parte (estado, precios, chequeo por nodo, lectura LOCAL_QUORUM) registra
   si tuvo éxito *en esta observación*. Reutilizar la última lectura válida es una decisión aparte
   (`merge_last_good`) y queda marcada; nunca se presenta como una observación exitosa.
@@ -51,6 +54,7 @@ from dashboard.data import (
     describe_error,
     human_age,
     overall_mode,
+    recording_destination_block,
 )
 
 log = logging.getLogger(__name__)
@@ -343,8 +347,11 @@ def probe_nodes(timeout: float = PROBE_TIMEOUT_S) -> list[NodeProbe]:
     """¿Acepta conexiones el puerto CQL de cada nodo? En paralelo: ≤ `timeout` en total.
 
     Es la señal más barata disponible: un puerto abierto no prueba que el nodo atienda CQL ni
-    que esté `UN` en el anillo (L14), y así se rotula en la interfaz.
+    que esté `UN` en el anillo (L14), y así se rotula en la interfaz. Al grabar con un destino no
+    aprobado no se abre ningún socket: todos quedan como inalcanzables.
     """
+    if recording_destination_block() is not None:
+        return [NodeProbe(name, "?", 0, False, None) for name in NODES]
     try:
         targets = config.hosts()
     except ValueError:  # CB_CASSANDRA_HOSTS mal formado: se trata como inalcanzable
@@ -544,8 +551,12 @@ class LiveClient:
 
         Sin token-aware y con ejecución especulativa: si un coordinador no responde en 300 ms, la
         misma lectura idempotente va al siguiente nodo. La consistencia no cambia. Sin metadatos de
-        esquema ni de tokens: el tablero no los usa y descargarlos alarga cada conexión.
+        esquema ni de tokens: el tablero no los usa y descargarlos alarga cada conexión. Al grabar
+        con un destino no aprobado se rechaza antes de crear el `Cluster` (ni un socket).
         """
+        blocked = recording_destination_block()
+        if blocked is not None:
+            raise SourceMissing(blocked)
         from cassandra import ConsistencyLevel
         from cassandra.auth import PlainTextAuthProvider
         from cassandra.cluster import EXEC_PROFILE_DEFAULT, Cluster, ExecutionProfile

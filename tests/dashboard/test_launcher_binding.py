@@ -28,6 +28,7 @@ pytestmark = pytest.mark.skipif(REAL_UV is None, reason="dashboard.sh usa uv")
 LOOPBACK = "127.0.0.1"
 HOSTILE = "0.0.0.0"
 CLOSED = "127.0.0.1:9"
+APPROVED = "127.0.0.1:19041,127.0.0.1:19042,127.0.0.1:19043"
 
 
 def _uv_dirs() -> dict[str, str]:
@@ -52,7 +53,9 @@ def launcher(tmp_path):
         'for a in "$@"; do\n'
         '  if [[ "$a" == streamlit ]]; then\n'
         f'    python3 -c \'import json, os, sys; json.dump({{"argv": sys.argv[1:], '
-        f'"env_address": os.environ.get("STREAMLIT_SERVER_ADDRESS")}}, open("{record}", "w"))\' "$@"\n'
+        f'"env_address": os.environ.get("STREAMLIT_SERVER_ADDRESS"), '
+        f'"env_hosts": os.environ.get("CB_CASSANDRA_HOSTS"), '
+        f'"env_recording": os.environ.get("CB_DASHBOARD_RECORDING")}}, open("{record}", "w"))\' "$@"\n'
         "    exit 0\n"
         "  fi\n"
         "done\n"
@@ -172,6 +175,44 @@ def test_grabar_refuses_unapproved_cassandra_destination_before_starting(launche
     assert "CB_CASSANDRA_HOSTS" in done.stderr
 
 
+def test_grabar_passes_the_validated_destination_and_a_later_dotenv_cannot_move_it(
+    launcher, tmp_path, monkeypatch, network_spy
+):
+    """F03 (re-revisión sobre `2d15287`): el destino que validó la revisión previa llega a
+    Streamlit en CB_CASSANDRA_HOSTS. Si `.env` cambia después (127.0.0.1:9042) y el tablero lo
+    vuelve a leer al arrancar, con ese entorno solo se intentan los puertos aprobados (y el espía
+    los rechaza: no se contacta ningún Cassandra)."""
+    from tests.dashboard.test_recording_destination_pin import (
+        _REAL_LOAD_DOTENV,
+        dashboard_startup,
+        exercise_live,
+        hostile_dotenv,
+        outside_allowlist,
+        recording_process,
+    )
+
+    from coinbase_pipeline import config
+
+    done, launched = launcher("grabar", "--corrida", "collect-20261217T170221Z")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert launched is not None and launched["env_recording"] == "1"
+    before = dict(os.environ)
+    try:
+        recording_process(monkeypatch, hosts=launched["env_hosts"])  # el entorno de Streamlit
+        changed = hostile_dotenv(tmp_path)
+        monkeypatch.setattr(config, "load_dotenv", lambda _p=None: _REAL_LOAD_DOTENV(changed))
+        dashboard_startup()
+        exercise_live()
+        unapproved = outside_allowlist(network_spy)
+        effective = os.environ.get("CB_CASSANDRA_HOSTS")
+    finally:
+        os.environ.clear()
+        os.environ.update(before)
+    assert unapproved == [], f"intentos no aprobados: {network_spy}"
+    assert launched["env_hosts"] == APPROVED
+    assert effective == APPROVED
+
+
 # --- La revisión previa por sí sola (sin el lanzador) -----------------------------------------
 
 
@@ -193,7 +234,9 @@ def test_check_accepts_the_fixed_binding(launcher):
     env = {k: v for k, v in launcher.env.items() if k != "STREAMLIT_SERVER_ADDRESS"}
     done = check([*FIXED, "--server.port", "8502"], env)
     assert done.returncode == 0, done.stderr
-    assert LOOPBACK in done.stdout
+    # stdout: solo el destino validado (lo que el lanzador le pasa a Streamlit); el resumen, en stderr
+    assert done.stdout.strip() == APPROVED
+    assert LOOPBACK in done.stderr
 
 
 @pytest.mark.parametrize(

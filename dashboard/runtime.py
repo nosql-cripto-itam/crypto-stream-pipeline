@@ -355,8 +355,16 @@ def _live_snapshot() -> live.LiveSnapshot:
 
     Si ningún puerto CQL acepta TCP, ni siquiera intenta conectar (respuesta inmediata). Si una
     lectura falla, se rellena con la última válida (≤30 s) y queda marcada como reutilizada: el
-    modo deja de ser EN VIVO (`data.overall_mode`).
+    modo deja de ser EN VIVO (`data.overall_mode`). Al grabar con un destino de Cassandra no
+    aprobado no se sondea ni se conecta: queda en GRABADO con el motivo.
     """
+    blocked = data.recording_destination_block()
+    if blocked is not None:
+        return live.LiveSnapshot(
+            fetched_at=datetime.now(UTC),
+            status_error=f"no se consulta Cassandra: {blocked}",
+            latest_error="destino de Cassandra no aprobado para grabar",
+        )
     probe = node_probe()
     if not any(n.reachable for n in probe):
         return live.LiveSnapshot(

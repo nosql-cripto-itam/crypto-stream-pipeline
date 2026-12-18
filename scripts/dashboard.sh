@@ -22,6 +22,8 @@
 #   - la dirección es fija, 127.0.0.1: se rechaza `--server.address` en cualquier forma, no se hereda
 #     STREAMLIT_SERVER_ADDRESS y se comprueba la dirección efectiva con el cargador de Streamlit;
 #   - CB_CASSANDRA_HOSTS (entorno + .env) debe ser del clúster del proyecto (127.0.0.1:19041–19043).
+#     El destino validado se le pasa a Streamlit en CB_CASSANDRA_HOSTS: un `.env` que cambie después
+#     ya no lo mueve (el tablero no pisa variables ya puestas y, al grabar, lo vuelve a validar).
 #
 # Las banderas extra pasan a Streamlit (p. ej. `--server.port 8502`).
 # `env -u PYTHONPATH`: el ROS del equipo contamina el entorno de Python (LESSONS.md L5).
@@ -80,9 +82,13 @@ if [[ "$mode" == "grabar" ]]; then
         exit 2 ;;
     esac
   done
-  env -u PYTHONPATH -u STREAMLIT_SERVER_ADDRESS uv run --locked --group dashboard \
-    python -m dashboard.launch_check -- "${st_args[@]}" || exit 2
-  exec env -u PYTHONPATH -u STREAMLIT_SERVER_ADDRESS uv run --locked --group dashboard \
-    streamlit run "${st_args[@]}"
+  hosts="$(env -u PYTHONPATH -u STREAMLIT_SERVER_ADDRESS uv run --locked --group dashboard \
+    python -m dashboard.launch_check -- "${st_args[@]}")" || exit 2
+  if [[ -z "$hosts" || "$hosts" == *$'\n'* ]]; then
+    echo "dashboard.sh grabar: la revisión previa no devolvió un destino de Cassandra" >&2
+    exit 2
+  fi
+  exec env -u PYTHONPATH -u STREAMLIT_SERVER_ADDRESS CB_CASSANDRA_HOSTS="$hosts" \
+    uv run --locked --group dashboard streamlit run "${st_args[@]}"
 fi
 run streamlit run "${st_args[@]}"

@@ -31,3 +31,53 @@ def approved_destination(monkeypatch):
     approved = ",".join(config.RECORDING_HOSTS)
     monkeypatch.setattr(config, "recording_hosts", lambda: approved)
     return approved
+
+
+@pytest.fixture
+def network_spy(monkeypatch):
+    """Registra cada intento de conexión (TCP o del driver) y lo rechaza SIN llamar al real.
+
+    Cubre `socket.create_connection` (sondeo TCP), `socket.socket.connect`/`connect_ex` (cualquier
+    otro socket, también los del reactor del driver) y `Cluster.connect` (apertura de sesión, con
+    sus puntos de contacto). Nada sale del proceso: sirve para probar destinos prohibidos (p. ej.
+    127.0.0.1:9042, el clúster del curso) sin contactarlos. Devuelve la lista de `(host, puerto)`.
+    """
+    import errno
+    import socket
+
+    attempts: list[tuple[str, int | None]] = []
+
+    def where(address) -> tuple[str, int | None]:
+        if isinstance(address, tuple) and len(address) >= 2:
+            return str(address[0]), int(address[1])
+        return str(address), None
+
+    def create_connection(address, *args, **kwargs):
+        attempts.append(where(address))
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "rechazado por network_spy")
+
+    def connect(self, address):
+        attempts.append(where(address))
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "rechazado por network_spy")
+
+    def connect_ex(self, address):
+        attempts.append(where(address))
+        return errno.ECONNREFUSED
+
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    try:
+        from cassandra.cluster import Cluster
+    except ImportError:  # sin driver no hay sesiones que espiar
+        return attempts
+
+    def cluster_connect(self, *args, **kwargs):
+        for point in self.contact_points:
+            attempts.append(
+                (str(getattr(point, "address", point)), getattr(point, "port", self.port))
+            )
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "rechazado por network_spy")
+
+    monkeypatch.setattr(Cluster, "connect", cluster_connect)
+    return attempts

@@ -16,6 +16,7 @@ import csv
 import json
 import logging
 import math
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -31,12 +32,45 @@ from coinbase_pipeline import config
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
-# `.env` se carga una vez y sin pisar el entorno: CB_CASSANDRA_HOSTS debe valer también para el
-# sondeo TCP, no solo para las sesiones.
-try:
-    config.load_dotenv(ROOT / ".env")
-except OSError:
-    log.warning("no se pudo leer .env; se usan las variables del entorno")
+RECORDING_FLAG = "CB_DASHBOARD_RECORDING"  # = recording.ENV_FLAG (recording importa este módulo)
+
+
+def recording_destination_block() -> str | None:
+    """Con la grabación habilitada, por qué no se toca Cassandra; None si se puede (o si no se graba).
+
+    En modo grabación el tablero solo habla con el clúster del proyecto (127.0.0.1:19041–19043):
+    `live.probe_nodes`, `live.LiveClient._connect` y `runtime._live_snapshot` lo preguntan antes
+    de abrir cualquier socket o sesión, así que un destino no aprobado no se contacta nunca, ni
+    siquiera con un `streamlit run` directo que no pase por `scripts/dashboard.sh`. Los destinos se
+    siguen leyendo de `config.hosts()`; aquí solo se valida.
+    """
+    if os.environ.get(RECORDING_FLAG) != "1":
+        return None
+    try:
+        config.recording_hosts()
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def load_env(path: Path | None = None) -> None:
+    """Carga `.env` sin pisar el entorno y, al grabar, fija el destino de Cassandra ya validado.
+
+    CB_CASSANDRA_HOSTS debe valer también para el sondeo TCP, no solo para las sesiones. Al grabar
+    se escribe explícitamente (también el de por omisión): así una carga posterior de `.env` (la de
+    `LiveClient`, o un `.env` que cambió después de arrancar) ya no puede cambiarlo, porque
+    `config.load_dotenv` solo rellena variables ausentes. Si no está aprobado no se fija nada y
+    `recording_destination_block` lo bloquea.
+    """
+    try:
+        config.load_dotenv(ROOT / ".env" if path is None else path)
+    except OSError:
+        log.warning("no se pudo leer .env; se usan las variables del entorno")
+    if os.environ.get(RECORDING_FLAG) == "1" and recording_destination_block() is None:
+        os.environ["CB_CASSANDRA_HOSTS"] = config.recording_hosts()
+
+
+load_env()
 RESULTS = ROOT / "results"
 EVIDENCE = ROOT / "evidence"
 TRACE_MD = ROOT / "docs" / "TRACE.md"

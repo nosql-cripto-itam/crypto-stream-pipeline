@@ -1,9 +1,13 @@
 # MEMORY.md — estado del proyecto (handoff)
 
-Actualizado: 2026-12-17, al cerrar las correcciones F01–F06 de la revisión de Codex sobre `ac511ce`. Es un registro de estado, no un diario: reescribir, no acumular.
+Actualizado: 2026-12-17, al cerrar los residuos F03/F05 de la re-revisión de Codex sobre `2d15287`. Es un registro de estado, no un diario: reescribir, no acumular.
 
 ## Estado actual
-- **Correcciones F01–F06 (Codex sobre `ac511ce`): hechas y verificadas, en un commit sobre `ac511ce` en `feat/recording-analytics`. Sin publicar. Siguiente: re-revisión de Codex solo de este diff.**
+- **Residuos F03/F05 (re-revisión de Codex sobre `2d15287`; F01, F02, F04 y F06 pasaron): hechos y verificados, un commit sobre `2d15287`. Sin publicar. Siguiente: lo que diga Codex.**
+  - F03: `launch_check` imprime en stdout solo el destino validado y `dashboard.sh grabar` lo pasa a Streamlit en `CB_CASSANDRA_HOSTS`; `data.load_env` (antes, código de importación) lo fija al grabar; `data.recording_destination_block` bloquea sondeo (`live.probe_nodes`), sesiones (`LiveClient._connect`) y foto (`runtime._live_snapshot`) al grabar con destino no aprobado, también con `streamlit run` directo. Pruebas con `network_spy` (conftest del tablero): registra y rechaza toda conexión.
+  - F05: `docs/DEMO_DASHBOARD.md` con el texto descriptivo de Codex (sin «chicas frente al error»). Queda `claims.q2_note` («A 10 s el efecto Epps tiende a subestimar…; no se midió a otras frecuencias»): no se muestra en la app (solo `preflight` la arma como comprobación) y contradice que x4 sí midió 30/60 s; sin tocar.
+  - Pruebas: 9 nuevas o cambiadas; en `2d15287` 8 fallan (4 por intentos a 127.0.0.1:9042, 3 `AttributeError` de nombres nuevos, 1 stdout) y 1 control pasa; ahora suite 998 passed, 2 skipped (pyspark), 7 deselected; ruff limpio; `revisar` «listo»; arranque real de la demo con «Grabar» habilitado y el destino fijado en el entorno de Streamlit. Matriz §11j; evidencia `evidence/codex_residuals_20261217/`.
+- **Correcciones F01–F06 (Codex sobre `ac511ce`): hechas y verificadas (`67ebf09`, `2d15287`); re-revisadas: quedaron los residuos de arriba.**
   - F01: captura con código 0 y 0 tickers válidos → `failed`/`failure: empty` (diario e informe intactos), franja «Falló» sin oferta de procesar; `process_run.sh` la rechaza antes de escribir. Regla única: `coinbase_pipeline.recording.empty_capture_reason`.
   - F02: `grabar` fija `--server.address 127.0.0.1` justo después del script, rechaza cualquier `--server.address`, quita `STREAMLIT_SERVER_ADDRESS` y corre `python -m dashboard.launch_check` (click + cargador de config de Streamlit, sin servidor). En la app, `views.market.loopback_problem` deshabilita «Grabar».
   - F03: `config.recording_hosts()` solo acepta 127.0.0.1:19041–19043 literales; se valida en `launch_check` (con `.env`), `rec.start`/`start_blocked` y el envoltorio; el hijo recibe el destino validado fijado en su `env`. Pruebas de interfaz: fixture `approved_destination` (no cambia `CB_CASSANDRA_HOSTS`).
@@ -104,7 +108,7 @@ Actualizado: 2026-12-17, al cerrar las correcciones F01–F06 de la revisión de
 - `cb setup-db` no rota contraseñas de roles ya existentes (Cassandra limita los cambios de contraseña a uno cada 5 s).
 
 ## Siguiente acción
-1. Codex: re-revisar solo el diff de las correcciones F01–F06 (`ac511ce..HEAD`). Usuario: revisar la rama `feat/recording-analytics` (capturas `evidence/recording_analytics_20261217/final/`, guía `docs/DEMO_DASHBOARD.md` §«Demo del 18 dic») y decidir si se fusiona con `feat/dashboard-presentation-design` / `main` (no se hizo push ni PR).
+1. Codex: verificar los residuos F03/F05 (`2d15287..HEAD`). Usuario: revisar la rama `feat/recording-analytics` (capturas `evidence/recording_analytics_20261217/final/`, guía `docs/DEMO_DASHBOARD.md` §«Demo del 18 dic») y decidir si se fusiona con `feat/dashboard-presentation-design` / `main` (no se hizo push ni PR).
 2. Mañana antes de la demo: `bash scripts/dashboard.sh revisar` y `revisar --vivo`; arrancar `bash scripts/dashboard.sh grabar --corrida collect-20261217T170221Z`; ensayar una grabación de 2 min.
 3. Equipo: decidir si se hace un reinicio escalonado del clúster antes de la demo (L14); no se ejecutó.
 4. Opcional: pasar `docs/review/demo_reliability_brief.md` §«Residuos de C01–C03» a Codex.

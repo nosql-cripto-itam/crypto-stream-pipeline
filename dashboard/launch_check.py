@@ -16,7 +16,12 @@ Recibe exactamente los argumentos con los que el lanzador va a ejecutar `streaml
   (sin pisar el entorno), `CB_CASSANDRA_HOSTS` debe ser uno o varios de 127.0.0.1:19041–19043. La
   foto del rol monitor ya es una conexión relacionada con la grabación: se valida antes.
 
-Dentro de la app, `views.market.loopback_problem` y `recording.start` vuelven a comprobarlo.
+Si todo está bien, sale con 0 e imprime en stdout SOLO el destino validado (el resumen va a
+stderr): el lanzador se lo pasa a Streamlit como `CB_CASSANDRA_HOSTS`, así que lo que use el
+tablero es lo que se validó aquí aunque `.env` cambie entre esta revisión y el arranque.
+
+Dentro de la app, `views.market.loopback_problem`, `data.recording_destination_block` y
+`recording.start` vuelven a comprobarlo.
 """
 
 from __future__ import annotations
@@ -98,7 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     except Unsafe as exc:
         print(f"dashboard.sh grabar: no se arranca: {exc}.", file=sys.stderr)
         return 2
-    print(f"grabar: el tablero escuchará en {address}; Cassandra: {hosts}")
+    print(f"grabar: el tablero escuchará en {address}; Cassandra: {hosts}", file=sys.stderr)
+    print(hosts)
     return 0
 
 
